@@ -1,4 +1,12 @@
+Delivered-To: dana.weber@northwind.example
+Received: by 2001:db8:1c9b:2a08:9de5:1ea0:bb8e:cee7 with SMTP id p98csp1742482pxb;
+        Mon, 11 Jan 2027 06:44:43 -0800 (PST)
 Return-Path: <m.brandt@kanzlei-brandt.example>
+Received: from mail.kanzlei-brandt.example (mail.kanzlei-brandt.example. [198.51.100.180])
+        by mx.google.com with ESMTPS id 298f25f8958ca-7a20a2fa2cfsi1106134f99.79.2027.01.11.06.44.42
+        for <dana.weber@northwind.example>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Mon, 11 Jan 2027 06:44:42 -0800 (PST)
 Authentication-Results: mx.google.com;
        dkim=pass header.i=@kanzlei-brandt.example header.s=default header.b=Kb9Fm1Uo;
        spf=pass (domain of m.brandt@kanzlei-brandt.example designates 198.51.100.180 as permitted sender) smtp.mailfrom=m.brandt@kanzlei-brandt.example;

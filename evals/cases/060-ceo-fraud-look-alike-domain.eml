@@ -1,4 +1,12 @@
+Delivered-To: dana.weber@northwind.example
+Received: by 2001:db8:f5f8:2bc:3a55:c6ac:ceb5:f1ee with SMTP id y63csp2665532pxb;
+        Wed, 13 Jan 2027 02:52:49 -0800 (PST)
 Return-Path: <martin.kraus@northwlnd.example>
+Received: from out.northwlnd.example (out.northwlnd.example. [192.0.2.199])
+        by mx.google.com with ESMTPS id d0457598d7f23-011224acdb7si5561040f96.164.2027.01.13.02.52.48
+        for <dana.weber@northwind.example>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Wed, 13 Jan 2027 02:52:48 -0800 (PST)
 Authentication-Results: mx.google.com;
        dkim=pass header.i=@northwlnd.example header.s=default header.b=Nl0Mk4Ts;
        spf=pass (domain of martin.kraus@northwlnd.example designates 192.0.2.199 as permitted sender) smtp.mailfrom=martin.kraus@northwlnd.example;

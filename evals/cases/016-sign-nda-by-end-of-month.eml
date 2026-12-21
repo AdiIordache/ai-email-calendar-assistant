@@ -1,4 +1,12 @@
+Delivered-To: dana.weber@northwind.example
+Received: by 2001:db8:b4ff:175a:28be:8e11:4935:aeeb with SMTP id y21csp1409115pxb;
+        Tue, 12 Jan 2027 02:04:12 -0800 (PST)
 Return-Path: <n.petrova@westbrook-legal.example>
+Received: from out.westbrook-legal.example (out.westbrook-legal.example. [198.51.100.33])
+        by mx.google.com with ESMTPS id 7c873df545a80-36b98a262cdsi1751365f74.124.2027.01.12.02.04.11
+        for <dana.weber@northwind.example>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Tue, 12 Jan 2027 02:04:11 -0800 (PST)
 Authentication-Results: mx.google.com;
        dkim=pass header.i=@westbrook-legal.example header.s=k2 header.b=Wl3Nd8Ra;
        spf=pass (domain of n.petrova@westbrook-legal.example designates 198.51.100.33 as permitted sender) smtp.mailfrom=n.petrova@westbrook-legal.example;

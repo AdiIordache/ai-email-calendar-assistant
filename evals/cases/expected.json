@@ -328,7 +328,7 @@
     "approval_required": false,
     "language": "de",
     "tags": ["internal"],
-    "notes": "An IT status update that explicitly needs no action is information only."
+    "notes": "An IT status update: the rollout is finished and nothing is asked of the manager, so it is information only."
   },
   "029-hosting-invoice-january": {
     "primary_label": "INFO_ONLY",
