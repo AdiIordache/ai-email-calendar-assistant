@@ -108,7 +108,7 @@ class MemoryStore(Store):
             other.token == request.token and other.request_id != request.request_id
             for other in self._all_approvals()
         ):
-            raise PermanentError("save_approval failed: the token belongs to another request")
+            raise PermanentError("save_approval: the token belongs to another request")
         self._approvals[request.request_id] = text
 
     async def get_approval(self, request_id: str) -> ApprovalRequest | None:

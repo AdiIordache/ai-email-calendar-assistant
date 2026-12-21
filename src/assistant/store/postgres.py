@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import Any
 
 import psycopg
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, AsyncCursor
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, ValidationError
@@ -81,9 +81,11 @@ _APPROVAL_COLUMNS = (
     "decided_at",
 )
 
-# A decided request is never changed, and a retried save without a thread keeps the
-# known one, so replies to the approval email still reach the request.
-_SAVE_APPROVAL = """
+# Saving is an insert, then an update when the insert met a conflict. Not one upsert:
+# ON CONFLICT (request_id) DO UPDATE arbitrates on request_id only, so two saves of one
+# new request that start together can fail on the token's unique index. DO NOTHING with
+# no target waits on, then absorbs, a conflict on any unique index.
+_INSERT_APPROVAL = """
 INSERT INTO approvals (
     request_id, token, message_id, workflow_id, approval_thread_id,
     status, payload, created_at, expires_at, decided_at
@@ -91,17 +93,28 @@ INSERT INTO approvals (
     %(request_id)s, %(token)s, %(message_id)s, %(workflow_id)s, %(approval_thread_id)s,
     %(status)s, %(payload)s::jsonb, %(created_at)s, %(expires_at)s, %(decided_at)s
 )
-ON CONFLICT (request_id) DO UPDATE SET
-    token = EXCLUDED.token,
-    message_id = EXCLUDED.message_id,
-    workflow_id = EXCLUDED.workflow_id,
-    approval_thread_id = COALESCE(EXCLUDED.approval_thread_id, approvals.approval_thread_id),
-    status = EXCLUDED.status,
-    payload = EXCLUDED.payload,
-    created_at = EXCLUDED.created_at,
-    expires_at = EXCLUDED.expires_at,
-    decided_at = EXCLUDED.decided_at
-WHERE approvals.status = 'pending'
+ON CONFLICT DO NOTHING
+RETURNING request_id
+"""
+
+# A decided request is never changed, and a save without a thread keeps the known one,
+# so replies to the approval email still reach the request. When no row has this id,
+# the insert's conflict was on the token alone: it belongs to another request.
+_UPDATE_APPROVAL = """
+WITH updated AS (
+    UPDATE approvals SET
+        token = %(token)s,
+        message_id = %(message_id)s,
+        workflow_id = %(workflow_id)s,
+        approval_thread_id = COALESCE(%(approval_thread_id)s, approval_thread_id),
+        status = %(status)s,
+        payload = %(payload)s::jsonb,
+        created_at = %(created_at)s,
+        expires_at = %(expires_at)s,
+        decided_at = %(decided_at)s
+    WHERE request_id = %(request_id)s AND status = 'pending'
+)
+SELECT EXISTS (SELECT 1 FROM approvals WHERE request_id = %(request_id)s) AS known
 """
 
 _SELECT_APPROVALS = """
@@ -253,15 +266,10 @@ class PostgresStore(Store):
     # ------------------------------------------------------------------ side-effect ledger
 
     async def ledger_begin(self, key: str, kind: str) -> LedgerEntry:
-        # Insert, then select, as two statements of one READ COMMITTED transaction. When
-        # the insert waits on another caller's uncommitted row and that row commits, only
-        # a statement started afterwards can see it; one CTE statement would not.
-        async with (
-            self._connection("ledger_begin") as conn,
-            conn.transaction(),
-            conn.cursor(row_factory=dict_row) as cursor,
-        ):
-            await cursor.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        # Insert, then select, as two statements: when the insert waits on another
+        # caller's uncommitted row and that row commits, only a statement started
+        # afterwards can see it. One CTE statement would not.
+        async with self._read_committed("ledger_begin") as cursor:
             await cursor.execute(
                 "INSERT INTO ledger (key, kind) VALUES (%(key)s, %(kind)s)"
                 " ON CONFLICT (key) DO NOTHING RETURNING key",
@@ -299,7 +307,14 @@ class PostgresStore(Store):
         params = {name: getattr(request, name) for name in _APPROVAL_COLUMNS}
         params["status"] = request.status.value
         params["payload"] = encode_json(payload, what="approval request")
-        await self._execute("save_approval", _SAVE_APPROVAL, params)
+        async with self._read_committed("save_approval") as cursor:
+            await cursor.execute(_INSERT_APPROVAL, params)
+            if await cursor.fetchone() is not None:
+                return
+            await cursor.execute(_UPDATE_APPROVAL, params)
+            row = await cursor.fetchone()
+        if row is None or not row["known"]:
+            raise PermanentError("save_approval: the token belongs to another request")
 
     async def get_approval(self, request_id: str) -> ApprovalRequest | None:
         return await self._approval("get_approval", " WHERE request_id = %(value)s", request_id)
@@ -411,6 +426,21 @@ class PostgresStore(Store):
                 yield conn
         except psycopg.Error as exc:
             raise database_error(exc, operation) from None
+
+    @asynccontextmanager
+    async def _read_committed(self, operation: str) -> AsyncIterator[AsyncCursor[dict[str, Any]]]:
+        """A cursor in one READ COMMITTED transaction, whatever the server's default.
+
+        Each statement then sees every row committed before it started, also rows a
+        previous statement of the same transaction had to wait for.
+        """
+        async with (
+            self._connection(operation) as conn,
+            conn.transaction(),
+            conn.cursor(row_factory=dict_row) as cursor,
+        ):
+            await cursor.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            yield cursor
 
     async def _execute(self, operation: str, query: str, params: dict[str, Any]) -> None:
         async with self._connection(operation) as conn:
