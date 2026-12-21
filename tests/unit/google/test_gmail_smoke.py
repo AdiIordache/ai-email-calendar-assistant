@@ -7,7 +7,8 @@ as arguments, and every test hands them the fake.
 from __future__ import annotations
 
 import importlib.util
-from collections.abc import Awaitable, Callable
+import sys
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -26,13 +27,17 @@ RUN = "20261221T093000-ab12cd34"
 
 
 @pytest.fixture(scope="module")
-def smoke() -> ModuleType:
+def smoke() -> Iterator[ModuleType]:
     spec = importlib.util.spec_from_file_location("gmail_smoke_under_test", SCRIPT)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    sys.modules[spec.name] = module  # dataclasses look their module up there
+    try:
+        spec.loader.exec_module(module)
+        yield module
+    finally:
+        del sys.modules[spec.name]
 
 
 @pytest.fixture
