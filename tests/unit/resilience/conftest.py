@@ -33,6 +33,7 @@ from tests.unit.resilience.support import (
 )
 from tests.unit.store.support import ScratchSchema, database_url, scratch_schema
 
+
 @pytest.fixture(scope="session")
 def breaker_schema() -> Iterator[ScratchSchema]:
     with scratch_schema() as schema:
@@ -103,7 +104,9 @@ def clock() -> FakeClock:
 def make_breaker(breaker_store: BreakerStore, clock: FakeClock) -> BreakerFactory:
     """Breakers on the store under test: threshold 3, reset 60 s, the fake clock."""
 
-    def make(name: str = "gmail", store: BreakerStore | None = None, **options: Any) -> CircuitBreaker:
+    def make(
+        name: str = "gmail", store: BreakerStore | None = None, **options: Any
+    ) -> CircuitBreaker:
         settings: dict[str, Any] = {
             "failure_threshold": THRESHOLD,
             "reset_seconds": RESET,
