@@ -82,15 +82,9 @@ def route(
 ) -> Route:
     """Decide what ``email`` is. ``pending`` is the latest approval request of its thread, in
     whatever status, or None when the thread is not an approval thread."""
-    labels = email.label_ids
-    if _DRAFT in labels:
-        return Ignore(IgnoreReason.DRAFT)
-    if _CHAT in labels:
-        return Ignore(IgnoreReason.CHAT)
-    # Outside mail can copy the header but never has the SENT label; Gmail replaces the
-    # Message-ID of sent mail, so that cannot be used.
-    if SYS_SENT in labels and KEY_HEADER.lower() in email.headers:
-        return Ignore(IgnoreReason.OWN_MAIL)
+    not_incoming = not_incoming_reason(email)
+    if not_incoming is not None:
+        return Ignore(not_incoming)
     if pending is not None:
         return _answer(
             email,
@@ -99,9 +93,22 @@ def route(
             manager_address=manager_address,
             manager_is_inbox=manager_is_inbox,
         )
-    if SYS_INBOX not in labels:
+    if SYS_INBOX not in email.label_ids:
         return Ignore(IgnoreReason.NOT_IN_INBOX)
     return NewEmail()
+
+
+def not_incoming_reason(email: Email) -> IgnoreReason | None:
+    """Why the message is ignored wherever it is, or None: nobody sent it to the assistant."""
+    if _DRAFT in email.label_ids:
+        return IgnoreReason.DRAFT
+    if _CHAT in email.label_ids:
+        return IgnoreReason.CHAT
+    # Outside mail can copy the header but never has the SENT label; Gmail replaces the
+    # Message-ID of sent mail, so that cannot be used.
+    if SYS_SENT in email.label_ids and KEY_HEADER.lower() in email.headers:
+        return IgnoreReason.OWN_MAIL
+    return None
 
 
 def _answer(
