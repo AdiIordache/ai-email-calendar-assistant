@@ -1,0 +1,172 @@
+# Operating the assistant
+
+One process does the work: the worker (`python -m assistant.worker`). It polls the inbox, runs the
+email workflows (`docs/workflow.md`) and waits for the manager's answers. All state is in
+PostgreSQL and Temporal, so a worker can be stopped, replaced or multiplied at any time.
+
+| File | Holds |
+|---|---|
+| `src/assistant/worker.py` | start-up, the poll schedule, the metrics endpoint, `--check`, the stop |
+| `src/assistant/workflows/poller.py` | one poll: list the new messages, route each one, move the cursor |
+| `src/assistant/workflows/routing.py` | what a message is: a new email, an answer to an approval request, or nothing |
+| `src/assistant/logging_setup.py` | JSON log lines, and what is removed from them |
+
+## Start
+
+1. Fill in `.env` (see `.env.example`).
+2. Apply the migrations: `python -m assistant.store.migrate`. Compose does this before it starts the
+   worker. The worker does not start while one is missing.
+3. Test the set-up: `python -m assistant.worker --check`.
+4. Start the worker: `python -m assistant.worker`, or `docker compose up`.
+
+A worker that cannot start logs one `worker_failed` line that names the variable or the service,
+and exits with code 1. The container is then restarted.
+
+At its start the worker creates the Temporal schedule `poll-inbox`, or updates it when
+`POLL_INTERVAL_SECONDS` or the task queue changed. A schedule you paused stays paused. Polls never
+overlap.
+
+**First start on an inbox that already has mail:** the assistant starts from "now". Mail that arrived
+before the first poll is not handled. There is no option to go back in time.
+
+**Stop:** on SIGTERM or SIGINT the worker takes no new work and gives running steps 25 seconds.
+A step that is cut off is repeated by the next worker, and the ledger keeps it from acting twice.
+The container's stop period must be longer than that (Docker's default is 10 seconds: set
+`stop_grace_period`).
+
+**Several workers:** `docker compose up --scale worker=3` works. They share the work, and one
+schedule serves them all. Each worker runs at most 4 steps at a time, so a backlog after an outage
+does not hit a provider all at once.
+
+## `--check`
+
+One line per check; exit code 0 when all pass, 1 otherwise. It changes nothing in the mailbox or the
+calendar. Like every call, its calls to Google and the model count in the circuit breakers.
+
+| Line | Passes when |
+|---|---|
+| `configuration` | every required variable is set and valid |
+| `database` | PostgreSQL answers and every migration is applied |
+| `temporal` | the server answers and the namespace exists |
+| `gmail` | the signed-in account is `GMAIL_ADDRESS` |
+| `calendar` | the calendar can be read; `warning` when its time zone is not `MANAGER_TIMEZONE` |
+| `model`, `fallback model` | only with `--check --llm`: each endpoint answered one tiny request |
+
+`--llm` costs a little money and is never done by itself. It is refused for the development bridge.
+A `skipped` line needs the database, which did not answer.
+
+## Logs
+
+One JSON object per line on stdout: `timestamp`, `level`, `logger`, `event`, and `message_id` and
+`workflow_id` when known. `LOG_LEVEL` sets the level of the assistant's own lines. Libraries log
+from WARNING on whatever it says, because at DEBUG they write whole prompts.
+
+| Event | Meaning |
+|---|---|
+| `worker_started`, `worker_stopping`, `worker_stopped` | the life of the process |
+| `worker_failed` (CRITICAL) | the worker could not start or broke; `error` says why |
+| `poll_completed` | one finished poll, see below |
+| `list_new`, `route_message`, `save_cursor`, `give_up_on`, `record_failure` | one attempt of a step of the poll |
+| the names in `docs/workflow.md`, "Steps" | one attempt of a step of an email workflow |
+| `already_handled` | the message had a workflow before, so none was started |
+| `failure_not_recorded` (ERROR) | a message could not be routed and the store refused its id: look for it in Gmail |
+| `circuit_changed` | a circuit breaker opened, half-opened or closed: `dependency`, `old`, `new`, `reason`. ERROR when the reason is `endpoint_error`, because only a person can repair that |
+| `model_failover` | a model call was handed to the fallback model |
+| `log` | plain text, mostly from a library |
+
+Step lines carry `attempt`, `duration_ms`, `outcome` (`ok` or the kind of error) and `error`.
+
+**What never appears:** the subject or body of an email, the part of an address before the `@`,
+tokens and keys. The code does not log them, and the formatter removes them again: the secrets of
+the settings, whatever looks like a token, and values under names such as `subject`. An exception
+shows its types and code places, not its text. The text of libraries other than Temporal's is
+left out, since it may quote a request.
+
+### The `poll_completed` line
+
+Every poll writes one when it ends, whatever its outcome; a poll that was terminated writes none. A
+worker killed right after writing it can cause a second one. **This is a contract:** an alert may
+rely on its name and fields.
+
+| Field | Meaning |
+|---|---|
+| `outcome` | `ok`; `skipped_open_circuit` (a circuit breaker refused the calls); `failed` |
+| `listed` | messages this poll took on, at most 100 |
+| `started` | email workflows started |
+| `signalled` | answers handed to a waiting workflow |
+| `unclear` | answers that were neither APPROVE nor REJECT; the manager is asked again, at most 3 times per request |
+| `late` | answers to a request that was already closed; one notice per request |
+| `ignored`, `ignored_reasons` | messages that need nothing, and their number by reason |
+| `failed` | messages that could not be routed; each was recorded for review |
+| `more` | more messages are waiting for the next poll |
+| `duration_ms`, `error` | how long the poll took, and why it did not end `ok` |
+
+Alert when no line with `"outcome": "ok"` appeared for several minutes. The line alone is not
+enough: polls also end during an outage. A poll with many failing messages can take long.
+
+The reasons for `ignored`: `own_mail`, `draft`, `chat`, `not_in_inbox`, `deleted`,
+`automatic_reply`, and for messages in an approval thread `wrong_sender`, `unverified_sender` and
+`missing_token`. Those last three may be somebody trying to forge an approval. They are neither
+obeyed nor answered.
+
+## Metrics
+
+Prometheus text on `http://<worker>:9464/metrics` (`METRICS_PORT`; 0 takes any free port), and
+`/healthz`, which says only that the process is alive.
+
+| Metric | Source |
+|---|---|
+| `assistant_emails{label,outcome}` | database, last 500 emails |
+| `assistant_actions{type,status}` | database, last 500 emails |
+| `assistant_model_calls{provider,model}`, `assistant_model_tokens{provider,model,direction}` | database, last 500 emails |
+| `assistant_last_email_timestamp_seconds` | database |
+| `assistant_approvals{status}` | database, last 500 requests |
+| `assistant_pending_approvals`, `assistant_oldest_pending_approval_age_seconds` | database |
+| `assistant_circuit_state{dependency,state}` | database; 1 for the current state |
+| `assistant_database_up` | 0 when the database did not answer; the rows above are then missing |
+| `assistant_polls_total{outcome}` | this process |
+| `assistant_activity_failures_total{activity}` | this process; attempts, most of which are retried |
+| `assistant_model_failovers_total` | this process; not counted when `LOG_LEVEL` is above WARNING |
+
+**With several workers** no port is published on the host. Scrape inside the compose network and let
+Prometheus find every worker (`dns_sd_configs` with the name `worker`, type `A`, port 9464). Add
+up the counters with `sum`. The database metrics are the same in every worker: use `max`.
+
+**Access:** the endpoint has no login. Do not publish its port. It answers only when the request
+names its own address, `worker`, or a host in `DASHBOARD_ALLOWED_HOSTS`.
+
+## What to do when
+
+**An email is labelled `NeedsReview`.** Open it on the dashboard: the entry says why, and which
+actions were done. Do what is missing by hand, then remove the label. The assistant does not take
+the email up again.
+
+**An approval seems stuck.** The dashboard's approvals page shows what is waiting and until when.
+Reply in the thread of the request, with only APPROVE or REJECT on the first line, from the
+manager's address. No reaction: look for `route_message` lines and the `ignored_reasons`.
+`unverified_sender` means that the mail did not pass DMARC, `missing_token` that the reply lost the
+code of the request (keep the subject). An unanswered request expires after
+`APPROVAL_EXPIRY_HOURS`, and nothing is done.
+
+**A circuit is open.** The dashboard shows which and why. With the reason `threshold` the provider
+is down or slow: wait, it is tried again by itself. Mail that was not routed yet waits for the end
+of the outage. An email workflow that is already running retries its step for
+`RETRY_BUDGET_SECONDS` (one hour); after that the email gets the `NeedsReview` label.
+With `endpoint_error` a person must act: a rejected key, a missing model, an exhausted quota. Repair
+it, restart the worker if a variable changed, and see `docs/resilience.md` for closing a circuit
+by hand.
+
+**`poll_completed` stopped.** Is a worker running? Is the schedule `poll-inbox` paused, or a poll
+hanging (Temporal UI)? A hanging poll is ended after 3 hours; terminating it is safe, since the
+next one starts from the same place.
+
+**A message was routed wrongly or its routing failed.** It has an audit entry with the error. A
+message that cannot be routed is given up on after 5 unexpected errors, or after ending 10 polls,
+so that it does not block the others.
+
+## Private data
+
+The Temporal history holds the trimmed email, the draft and the approval token of every run, for as
+long as the namespace keeps finished runs. Whoever can open the Temporal UI can read them. The UI
+has no login: compose binds it to localhost, and in the cloud it is reached through a tunnel. The
+dashboard has no login either and is reached the same way.
