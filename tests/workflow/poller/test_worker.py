@@ -104,7 +104,7 @@ async def test_the_start_fails_naming_the_missing_variable(
         await worker.run(make_settings(**(COMPLETE | override)), asyncio.Event())
 
 
-def test_the_process_ends_with_an_error_code_when_it_cannot_start(
+async def test_the_process_ends_with_an_error_code_when_it_cannot_start(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("METRICS_PORT", "none")

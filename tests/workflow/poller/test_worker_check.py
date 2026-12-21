@@ -189,7 +189,7 @@ async def test_a_missing_variable_ends_the_check() -> None:
     assert "GOOGLE_REFRESH_TOKEN" in line
 
 
-def test_the_command_ends_with_1_and_prints_a_line(
+async def test_the_command_ends_with_1_and_prints_a_line(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("METRICS_PORT", "none")
@@ -197,7 +197,7 @@ def test_the_command_ends_with_1_and_prints_a_line(
     assert "METRICS_PORT" in capsys.readouterr().out
 
 
-def test_llm_belongs_to_check(capsys: pytest.CaptureFixture[str]) -> None:
+async def test_llm_belongs_to_check(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         worker.main(["--llm"])
     assert "--check" in capsys.readouterr().err
