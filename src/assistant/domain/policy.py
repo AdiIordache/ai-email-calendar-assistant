@@ -25,6 +25,8 @@ from assistant.domain.models import (
     PrimaryLabel,
     ReplyKind,
     Signals,
+    SlotProposal,
+    SlotStatus,
     TemplateId,
 )
 
@@ -56,6 +58,31 @@ def build_plan(decision: Decision, signals: Signals, config: PolicyConfig) -> Ac
         actions.append(Action(type=ActionType.ARCHIVE, remove_labels=[SYS_INBOX]))
     actions.extend(gated)
     return ActionPlan(actions=actions)
+
+
+def refine_meeting_plan(plan: ActionPlan, proposal: SlotProposal) -> ActionPlan:
+    """A new plan whose meeting actions match what the calendar check found.
+
+    Without a usable free slot nothing is booked; the drafted reply instead offers other
+    times or asks the sender for some.
+    """
+    purpose = _REFINED_PURPOSE.get(proposal.status)
+    if purpose is None:
+        return plan.model_copy(deep=True)
+    actions: list[Action] = []
+    for action in plan.actions:
+        if action.type is ActionType.CREATE_CALENDAR_EVENT:
+            continue
+        confirms = action.draft_purpose is DraftPurpose.MEETING_CONFIRM
+        update = {"draft_purpose": purpose} if confirms else {}
+        actions.append(action.model_copy(update=update, deep=True))
+    return ActionPlan(actions=actions)
+
+
+_REFINED_PURPOSE = {
+    SlotStatus.COUNTER_PROPOSAL: DraftPurpose.MEETING_COUNTER,
+    SlotStatus.NO_VALID_TIME: DraftPurpose.MEETING_ASK_TIMES,
+}
 
 
 def _apply_labels(decision: Decision, config: PolicyConfig, *, needs_review: bool) -> Action:
