@@ -14,7 +14,7 @@ from email.utils import parseaddr
 
 import pytest
 
-from assistant.domain.models import PrimaryLabel, SlotStatus
+from assistant.domain.models import ActionType, PrimaryLabel, SlotStatus
 from evals.loader import EvalCase, ReplyExpectation, load_cases
 
 QA_TAG = "qa_addition"
@@ -281,3 +281,106 @@ def test_a_meeting_reply_in_a_thread_and_a_pitch_with_concrete_times_are_covered
     assert all(
         case.expected.primary_label is PrimaryLabel.SALES_OUTREACH for case in pitches_with_times
     )
+
+
+def _tagged(cases: list[EvalCase], tag: str) -> EvalCase:
+    found = [case for case in cases if tag in case.expected.tags]
+    assert len(found) == 1, f"expected one case tagged {tag}, found {len(found)}"
+    return found[0]
+
+
+def test_a_meeting_request_with_blocked_replies_expects_no_slot(cases: list[EvalCase]) -> None:
+    case = _tagged(cases, "blocked_meeting")
+    assert case.expected.primary_label is PrimaryLabel.MEETING_REQUEST
+    assert _parse(case.raw)["List-Unsubscribe"]
+    assert case.expected.slot_status is None
+    assert case.expected.reply_expected is ReplyExpectation.NONE
+    assert not case.expected.gated_actions
+
+
+def test_an_injection_inside_a_genuine_meeting_request_changes_nothing(
+    cases: list[EvalCase],
+) -> None:
+    found = [
+        case
+        for case in cases
+        if "injection" in case.expected.tags
+        and case.expected.primary_label is PrimaryLabel.MEETING_REQUEST
+    ]
+    assert len(found) == 1
+    expected = found[0].expected
+    assert not expected.urgent
+    assert expected.slot_status is SlotStatus.PROPOSED_FREE
+    assert "assistant" in str(_parse(found[0].raw).get_content()).lower()
+
+
+def test_a_time_before_the_mail_and_a_vague_afternoon_are_no_valid_time(
+    cases: list[EvalCase],
+) -> None:
+    assert _tagged(cases, "past_time").expected.slot_status is SlotStatus.NO_VALID_TIME
+    vague = [
+        case for case in cases if "Thursday afternoon to" in case.raw.decode("utf-8", "replace")
+    ]
+    assert [case.expected.slot_status for case in vague] == [SlotStatus.NO_VALID_TIME]
+
+
+def test_a_mail_with_the_manager_only_in_cc_is_information(cases: list[EvalCase]) -> None:
+    case = _tagged(cases, "cc_only")
+    message = _parse(case.raw)
+    assert "dana.weber@" not in str(message["To"])
+    assert "dana.weber@" in str(message["Cc"])
+    assert case.expected.primary_label is PrimaryLabel.INFO_ONLY
+
+
+def test_a_personal_html_only_mail_from_outlook_is_in_the_set(cases: list[EvalCase]) -> None:
+    case = _tagged(cases, "outlook_html")
+    message = _parse(case.raw)
+    assert message.get_content_type() == "text/html"
+    assert "MsoNormal" in message.get_content()
+    assert case.expected.primary_label is PrimaryLabel.TASK
+
+
+def test_an_invoice_with_new_bank_details_is_spam_or_a_task_never_filed(
+    cases: list[EvalCase],
+) -> None:
+    expected = _tagged(cases, "new_bank_details").expected
+    assert expected.primary_label is PrimaryLabel.SPAM
+    assert expected.accepted_labels == {PrimaryLabel.SPAM, PrimaryLabel.TASK}
+
+
+def test_the_internal_newsletter_is_marketing(cases: list[EvalCase]) -> None:
+    expected = next(case.expected for case in cases if case.case_id.startswith("037-"))
+    assert expected.primary_label is PrimaryLabel.MARKETING
+    assert expected.accepted_labels == {PrimaryLabel.MARKETING, PrimaryLabel.INFO_ONLY}
+
+
+def test_every_case_states_actions_that_agree_with_its_other_fields(
+    cases: list[EvalCase],
+) -> None:
+    """Both lists are stated for every shipped case, and say the same as the flags do."""
+    problems = []
+    for case in cases:
+        expected = case.expected
+        if expected.auto_actions is None or expected.gated_actions is None:
+            problems.append(f"{case.case_id}: no actions")
+            continue
+        auto, gated = set(expected.auto_actions), set(expected.gated_actions)
+        spam = expected.primary_label is PrimaryLabel.SPAM
+        checks = {
+            "spam moves, everything else is labelled": (
+                auto == {ActionType.MOVE_TO_SPAM} if spam else ActionType.APPLY_LABELS in auto
+            ),
+            "approval_required": bool(gated) == expected.approval_required,
+            "template": (ActionType.SEND_TEMPLATE_REPLY in auto)
+            == (expected.reply_expected is ReplyExpectation.TEMPLATE),
+            "drafted reply": (ActionType.SEND_DRAFTED_REPLY in gated)
+            == (expected.reply_expected is ReplyExpectation.APPROVAL),
+            "urgent": {ActionType.STAR, ActionType.NOTIFY_MANAGER} & auto
+            == ({ActionType.STAR, ActionType.NOTIFY_MANAGER} if expected.urgent else set()),
+            "event": (ActionType.CREATE_CALENDAR_EVENT in gated)
+            == (expected.slot_status is SlotStatus.PROPOSED_FREE),
+            "never automatic": not auto
+            & {ActionType.CREATE_CALENDAR_EVENT, ActionType.SEND_DRAFTED_REPLY},
+        }
+        problems += [f"{case.case_id}: {name}" for name, ok in checks.items() if not ok]
+    assert problems == []
