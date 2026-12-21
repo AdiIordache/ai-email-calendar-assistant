@@ -7,6 +7,7 @@ message as attacker-controlled: only what the receiving server vouches for is tr
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from urllib.parse import unquote
 
@@ -115,12 +116,15 @@ _FILE_EXTENSIONS = frozenset({
 _SPECIAL_SCHEMES = frozenset({"http", "https", "ftp", "ws", "wss"})
 _SCHEME = re.compile(r"([a-z][a-z0-9+.-]*):", re.IGNORECASE)
 _HTTP_SCHEME = re.compile(r"https?://", re.IGNORECASE)
+_PROTOCOL_RELATIVE = re.compile(r"[/\\]{2}")
 _AUTHORITY_END = re.compile(r"[/\\?#]")
 _URL_NOISE = re.compile(r"[\t\n\r]")
 _C0_AND_SPACE = "".join(chr(code) for code in range(0x21))
 # A last label browsers read as a number, so the host is an IPv4 address in decimal, hex
 # or octal spelling (http://3405803777/, http://0xcb007101/).
 _NUMERIC_LABEL = re.compile(r"[0-9]+|0x[0-9a-f]*")
+_IDEOGRAPHIC_STOPS = str.maketrans({"\u3002": ".", "\uff61": "."})
+_ENCLOSING = "()[]{}<>\"'\u00ab\u00bb\u201c\u201d\u2018\u2019"
 _DOMAIN_TEXT = re.compile(
     r"(?:[^\W_](?:[\w-]*[^\W_])?\.)+[^\W\d_]{2,63}\.?(?::[0-9]+)?(?:[/?#]\S*)?"
 )
@@ -169,8 +173,8 @@ def _target(url: str) -> _Target | None:
             rest = rest[2:]
         else:
             return None
-    elif url.startswith("//"):
-        rest = url[2:]
+    elif _PROTOCOL_RELATIVE.match(url):  # against a web mail page "\" is read as "/"
+        rest = url.lstrip("/\\")
     else:
         return None
     authority = _AUTHORITY_END.split(rest, maxsplit=1)[0]
@@ -209,7 +213,7 @@ def _text_names_another_domain(text: str, target: _Target) -> bool:
 
 def _text_host(text: str) -> str | None:
     """The host named by link text that itself looks like a URL or a domain name."""
-    text = text.strip()
+    text = _as_read(text)
     if not text or any(char.isspace() for char in text):
         return None
     if _HTTP_SCHEME.match(text):
@@ -221,6 +225,15 @@ def _text_host(text: str) -> str | None:
     if shown is None or shown.host.rpartition(".")[2] in _FILE_EXTENSIONS:
         return None
     return shown.host
+
+
+def _as_read(text: str) -> str:
+    """Link text as a reader takes it in: compatibility forms folded (fullwidth letters and
+    dots), invisible format characters such as zero-width spaces and soft hyphens removed,
+    ideographic full stops read as dots, and enclosing brackets or quotes dropped."""
+    folded = unicodedata.normalize("NFKC", text).translate(_IDEOGRAPHIC_STOPS)
+    visible = "".join(char for char in folded if unicodedata.category(char) != "Cf")
+    return visible.strip().strip(_ENCLOSING).strip()
 
 
 def _registrable(host: str) -> str:
@@ -236,6 +249,7 @@ def _registrable(host: str) -> str:
 
 # --------------------------------------------------------------------------- authentication
 
+_FOLDING_SPACE = re.compile(r"[ \t]+")
 _METHOD_RESULT = re.compile(r"([a-z0-9_-]+)(?:/[0-9]+)?\s*=\s*([a-z0-9_-]+)", re.IGNORECASE)
 _FAILURES = frozenset({"fail", "softfail", "permerror"})
 
@@ -246,8 +260,10 @@ def _authentication(header: str, auth_serv_id: str) -> tuple[AuthResult, AuthRes
     instance is the real one; later ones claiming the same id are forgeries."""
     for instance in header.split("\n"):
         segments = _segments(instance)
-        authserv = segments[0].split()
-        if authserv and authserv[0].lower() == auth_serv_id.lower():
+        # Only ASCII space and tab separate tokens here (RFC 8601 CFWS); a split on
+        # Unicode white space would turn "mx.google.com<NBSP>" into the trusted id.
+        authserv = _FOLDING_SPACE.split(segments[0].strip(" \t"))
+        if authserv[0].lower() == auth_serv_id.lower():
             return _results(segments[1:])
     return AuthResult.NONE, AuthResult.NONE, AuthResult.NONE
 

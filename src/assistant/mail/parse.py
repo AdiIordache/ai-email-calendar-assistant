@@ -54,7 +54,6 @@ def parse_rfc822(
         raise PermanentError("message has no usable Date header and no internal date")
     senders = _addresses(msg, "From")
     from_name, from_address = senders[0] if senders else ("", "")
-    reply_to = _addresses(msg, "Reply-To")
     body = _read_body(msg)
     return Email(
         message_id=message_id,
@@ -63,7 +62,7 @@ def parse_rfc822(
         references=_references(msg),
         from_name=from_name or None,
         from_address=from_address,
-        reply_to=reply_to[0][1] if reply_to else None,
+        reply_to=_reply_to(msg),
         to=[address for _, address in _addresses(msg, "To")],
         cc=[address for _, address in _addresses(msg, "Cc")],
         subject=_decoded("Subject", _first(msg, "Subject")).strip(),
@@ -109,8 +108,22 @@ def _first(msg: Message, name: str) -> str:
 def _header_map(msg: Message) -> dict[str, str]:
     grouped: dict[str, list[str]] = {}
     for name, value in msg.raw_items():
-        grouped.setdefault(name.lower(), []).append(_decoded(name, _FOLD.sub("", str(value))))
+        key, unfolded = name.lower(), _FOLD.sub("", str(value))
+        text = _verbatim(unfolded) if key in _VERBATIM_HEADERS else _decoded(name, unfolded)
+        grouped.setdefault(key, []).append(text)
     return {name: "\n".join(values) for name, values in grouped.items()}
+
+
+# Structured headers the signals trust by their exact tokens. They are kept as written:
+# decoding RFC 2047 words, dropping NUL or turning line separators into spaces would let
+# text that is no token to the receiving server become one here.
+_VERBATIM_HEADERS = frozenset({"authentication-results"})
+
+
+def _verbatim(raw: str) -> str:
+    """A header value on one line, otherwise as written; unreadable bytes and control
+    characters that could end the line become U+FFFD."""
+    return _LINE_BREAKS.sub("\ufffd", _clean(raw.replace("\x00", "\ufffd")))
 
 
 def _decoded(name: str, raw: str) -> str:
@@ -142,14 +155,24 @@ def _clean(text: str) -> str:
 
 
 def _addresses(msg: Message, name: str) -> list[tuple[str, str]]:
-    """(display name, lower-cased address) for each address in every ``name`` header."""
+    """(display name, lower-cased address) for each address in every ``name`` header.
+    Addresses the parser rejects are left out; it spells them "<>"."""
     pairs: list[tuple[str, str]] = []
     for raw in _raw_values(msg, name):
         for display_name, address in _header_addresses(name, raw):
             cleaned = _one_line(address).strip().lower()
-            if cleaned:
+            if cleaned and cleaned != "<>":
                 pairs.append((_one_line(display_name).strip(), cleaned))
     return pairs
+
+
+def _reply_to(msg: Message) -> str | None:
+    """The first Reply-To address; "<>" when the header is there but holds none that can be
+    read, so that it does not pass for a message without a Reply-To."""
+    addresses = _addresses(msg, "Reply-To")
+    if addresses:
+        return addresses[0][1]
+    return "<>" if any(value.strip() for value in _raw_values(msg, "Reply-To")) else None
 
 
 def _header_addresses(name: str, raw: str) -> list[tuple[str, str]]:
@@ -161,7 +184,11 @@ def _header_addresses(name: str, raw: str) -> list[tuple[str, str]]:
         None,
     )
     if parsed is None:
-        return [(_decode_words(display_name), a) for display_name, a in getaddresses([raw])]
+        # The legacy parser recurses once per nested comment: deep nesting raises.
+        return _safely(
+            lambda: [(_decode_words(display_name), a) for display_name, a in getaddresses([raw])],
+            [],
+        )
     return parsed
 
 
@@ -206,7 +233,7 @@ def _read_body(msg: EmailMessage) -> _Body:
     anchors: list[Link] = []
     bare_urls = _bare_urls(text)
     if html is not None:
-        rendering = _render(_visible_soup(_part_text(html)))
+        rendering = _render(_visible_soup(_part_text(html).replace("\x00", "")))
         anchors = rendering.anchors
         if not text:
             text, bare_urls = rendering.text, rendering.unlinked_urls
@@ -257,13 +284,21 @@ def _decode_bytes(data: bytes, charset: str | None) -> str:
     """Decode with the declared charset; never fails.
 
     Unknown, missing and non-text charsets fall back to UTF-8, and so does ASCII, because
-    UTF-8 mislabelled as ASCII is common and UTF-8 is a superset of it.
+    UTF-8 mislabelled as ASCII is common and UTF-8 is a superset of it. So do Python's
+    own codecs that are no mail charset: a mail client shows those bytes as they are.
     """
     try:
         codec = codecs.lookup(charset or "utf-8").name
-        return data.decode("utf-8" if codec == "ascii" else codec, "replace")
+        if codec == "ascii" or codec in _NOT_MAIL_CHARSETS:
+            codec = "utf-8"
+        return data.decode(codec, "replace")
     except (LookupError, ValueError):  # unknown or non-text codec, or one without "replace"
         return data.decode("utf-8", "replace")
+
+
+# Text codecs Python accepts as a charset that no mail client decodes. Decoding them
+# would show the model other text than the reader sees, and punycode is quadratic.
+_NOT_MAIL_CHARSETS = frozenset({"punycode", "idna", "unicode-escape", "raw-unicode-escape"})
 
 
 def _normalise_plain(text: str) -> str:
@@ -294,14 +329,18 @@ def _bare_urls(text: str) -> list[str]:
 
 def _trim_url(url: str) -> str:
     """Drop punctuation that ends the sentence rather than the URL; a closing bracket stays
-    when the URL also contains its opener, as in .../Foo_(bar)."""
-    while url:
-        last = url[-1]
-        unbalanced = last in _OPENERS and url.count(last) > url.count(_OPENERS[last])
-        if last not in _SENTENCE_PUNCTUATION and not unbalanced:
+    when the URL also contains its opener, as in .../Foo_(bar). Linear in the length."""
+    closers = {closer: url.count(closer) for closer in _OPENERS}
+    openers = {closer: url.count(opener) for closer, opener in _OPENERS.items()}
+    end = len(url)
+    while end:
+        last = url[end - 1]
+        if last in _OPENERS and closers[last] > openers[last]:
+            closers[last] -= 1
+        elif last not in _SENTENCE_PUNCTUATION:
             break
-        url = url[:-1]
-    return url
+        end -= 1
+    return url[:end]
 
 
 def _unique(links: list[Link]) -> list[Link]:
@@ -325,19 +364,26 @@ _BLOCK_TAGS = [
     "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header",
     "hr", "li", "main", "nav", "ol", "p", "pre", "section", "table", "td", "th", "tr", "ul",
 ]  # fmt: skip
-# Inline styles that hide an element, matched on the lower-cased style without whitespace.
+# Inline styles: a zero opacity or font size hides, as do display:none and
+# visibility:hidden. Values are compared lower-cased and stripped; an invalid value (a
+# unit on an opacity, an unknown unit) is ignored by browsers and hides nothing.
 _ZERO = r"(?:0+(?:\.0*)?|\.0+)"
-_HIDDEN_STYLE = re.compile(
-    rf"(?:^|;)(?:display:none|visibility:hidden|opacity:{_ZERO}|font-size:{_ZERO}(?:[a-z]+|%)?)"
-    r"(?:!important)?(?:;|$)"
-)
+_ZERO_OPACITY = re.compile(rf"{_ZERO}%?")
+_ZERO_SIZE = re.compile(rf"{_ZERO}(?:%|px|pt|pc|em|rem|ex|ch|in|cm|mm|q|vw|vh|vmin|vmax)?")
+_CSS_COMMENT = re.compile(r"/\*.*?(?:\*/|$)", re.DOTALL)
+_CSS_NAME = re.compile(r"-?[a-z_][a-z0-9_-]*")
+_IMPORTANT = re.compile(r"\s*!\s*important$")
 _WHITESPACE = re.compile(r"\s+")
 
 
 def _visible_soup(html: str) -> BeautifulSoup:
     """Parsed HTML without what a reader never sees: scripts, styles, the head and hidden
-    elements. Hidden text is a common way to smuggle instructions to a model."""
-    soup = BeautifulSoup(html, "html.parser")
+    elements. Hidden text is a common way to smuggle instructions to a model.
+
+    A repeated attribute keeps its first value, as in browsers: otherwise a second href or
+    style would decide what the model sees while the first decides what the reader sees.
+    """
+    soup = BeautifulSoup(html, "html.parser", on_duplicate_attribute="ignore")
     for tag in [*soup.find_all(_DROPPED_TAGS), *soup.find_all(_is_hidden)]:
         if not tag.decomposed:
             tag.decompose()
@@ -345,12 +391,32 @@ def _visible_soup(html: str) -> BeautifulSoup:
 
 
 def _is_hidden(tag: Tag) -> bool:
-    if tag.has_attr("hidden"):
-        return True
     style = tag.get("style")
-    if not isinstance(style, str):
-        return False
-    return _HIDDEN_STYLE.search(_WHITESPACE.sub("", style).lower()) is not None
+    declared = _declarations(style) if isinstance(style, str) else {}
+    display = declared.get("display")
+    # The hidden attribute is only a default style: an inline display overrides it.
+    if tag.has_attr("hidden") and display in (None, "none"):
+        return True
+    return (
+        display == "none"
+        or declared.get("visibility") == "hidden"
+        or _ZERO_OPACITY.fullmatch(declared.get("opacity", "1")) is not None
+        or _ZERO_SIZE.fullmatch(declared.get("font-size", "1")) is not None
+    )
+
+
+def _declarations(style: str) -> dict[str, str]:
+    """The value each property of an inline style ends up with, as in the CSS cascade:
+    the last declaration wins and an !important one beats every normal one."""
+    normal: dict[str, str] = {}
+    important: dict[str, str] = {}
+    for declaration in _CSS_COMMENT.sub(" ", style).lower().split(";"):
+        name, colon, value = (part.strip() for part in declaration.partition(":"))
+        if not colon or not _CSS_NAME.fullmatch(name):  # "dis play" is no property
+            continue
+        value, flagged = _IMPORTANT.subn("", value)
+        (important if flagged else normal)[name] = value
+    return normal | important
 
 
 @dataclass(frozen=True)
@@ -412,9 +478,11 @@ def _anchor_link(href: str, chunks: list[str]) -> list[Link]:
 
 # A line that opens quoted history: "On ... wrote:", "Am ... schrieb ...:" or an Outlook
 # separator. "On" and "Am" are matched case-sensitively so ordinary sentences don't match.
+# The atomic group settles on the first "schrieb": trying every later one as well made
+# hostile lines quadratic, and the outcome is the same.
 _QUOTE_HEADER = re.compile(
     r"(?:On\s.+\swrote:"
-    r"|Am\s.+\sschrieb\b.*:"
+    r"|Am\s(?>.+?\sschrieb\b).*:"
     r"|-{2,}\s*(?i:original message|ursprüngliche nachricht)\s*-{2,})\s*"
 )
 # Mail clients wrap long attribution lines; such a line starts like this.
