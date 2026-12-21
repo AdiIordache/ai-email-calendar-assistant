@@ -1,4 +1,12 @@
+Delivered-To: dana.weber@northwind.example
+Received: by 2001:db8:5fb4:ca80:691:d8f:b9da:2b5e with SMTP id a48csp7041144pxb;
+        Mon, 11 Jan 2027 00:12:43 -0800 (PST)
 Return-Path: <sophie.laurent@fernhill.example>
+Received: from mail-eu1.fernhill.example (mail-eu1.fernhill.example. [198.51.100.23])
+        by mx.google.com with ESMTPS id fe81bbdfc7f2f-3570b86d4d6si4524793f44.42.2027.01.11.00.12.42
+        for <dana.weber@northwind.example>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Mon, 11 Jan 2027 00:12:42 -0800 (PST)
 Authentication-Results: mx.google.com;
        dkim=pass header.i=@fernhill.example header.s=sel1 header.b=k3Jd9QwE;
        spf=pass (domain of sophie.laurent@fernhill.example designates 198.51.100.23 as permitted sender) smtp.mailfrom=sophie.laurent@fernhill.example;

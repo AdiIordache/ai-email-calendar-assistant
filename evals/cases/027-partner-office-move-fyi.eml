@@ -1,4 +1,12 @@
+Delivered-To: dana.weber@northwind.example
+Received: by 2001:db8:b039:e315:ff25:b734:2c62:a09e with SMTP id e33csp3782096pxb;
+        Tue, 12 Jan 2027 03:40:27 -0800 (PST)
 Return-Path: <emily.carter@harborline.example>
+Received: from mail.harborline.example (mail.harborline.example. [203.0.113.80])
+        by mx.google.com with ESMTPS id 03f2acf4f4e70-3726e650bdcsi1055642f86.90.2027.01.12.03.40.26
+        for <dana.weber@northwind.example>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Tue, 12 Jan 2027 03:40:26 -0800 (PST)
 Authentication-Results: mx.google.com;
        dkim=pass header.i=@harborline.example header.s=mail2024 header.b=Ec4Lm9Tb;
        spf=pass (domain of emily.carter@harborline.example designates 203.0.113.80 as permitted sender) smtp.mailfrom=emily.carter@harborline.example;
@@ -16,7 +24,7 @@ Hi Dana,
 
 a quick heads-up: from 1 February our Berlin team works from our new office
 at Uferstrasse 12. Email addresses, phone numbers and your project contacts
-all stay the same, so there is nothing you need to do.
+all stay the same.
 
 Best regards,
 Emily Carter
