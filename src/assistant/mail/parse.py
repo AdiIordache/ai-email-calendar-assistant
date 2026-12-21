@@ -11,6 +11,7 @@ import email
 import email.policy
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.errors import HeaderParseError
 from email.header import decode_header, make_header
@@ -19,7 +20,7 @@ from email.utils import getaddresses, parsedate_to_datetime
 
 from bs4 import BeautifulSoup, NavigableString, Tag
 
-from assistant.domain.models import Email
+from assistant.domain.models import Email, Link
 from assistant.ports import PermanentError
 
 _POLICY = email.policy.default
@@ -53,6 +54,7 @@ def parse_rfc822(
     senders = _addresses(msg, "From")
     from_name, from_address = senders[0] if senders else ("", "")
     reply_to = _addresses(msg, "Reply-To")
+    body = _read_body(msg)
     return Email(
         message_id=message_id,
         thread_id=thread_id,
@@ -65,7 +67,9 @@ def parse_rfc822(
         cc=[address for _, address in _addresses(msg, "Cc")],
         subject=_decoded("Subject", _first(msg, "Subject")).strip(),
         date=date,
-        body_text=_body_text(msg),
+        body_text=body.text,
+        links=body.links,
+        attachment_names=body.attachment_names,
         headers=_header_map(msg),
         label_ids=list(label_ids),
     )
@@ -175,15 +179,36 @@ def _header_date(msg: Message) -> datetime | None:
 # --------------------------------------------------------------------------- body
 
 
-def _body_text(msg: EmailMessage) -> str:
-    """The text/plain body; the readable text of the HTML body when there is no plain text."""
+@dataclass(frozen=True)
+class _Body:
+    text: str
+    links: list[Link]
+    attachment_names: list[str]
+
+
+def _read_body(msg: EmailMessage) -> _Body:
+    """Text, links and attachment names. The text is the text/plain body, or the readable
+    text of the HTML body when there is no plain text. Links are the HTML anchors plus the
+    bare URLs in that text. Attachments contribute their filenames only."""
     leaves = _leaf_parts(msg)
     plain = _text_part(leaves, "text/plain")
     html = _text_part(leaves, "text/html")
     text = _normalise_plain(_part_text(plain)) if plain is not None else ""
-    if not text and html is not None:
-        text = _html_text(_visible_soup(_part_text(html)))
-    return text
+    anchors: list[Link] = []
+    bare_urls = _bare_urls(text)
+    if html is not None:
+        soup = _visible_soup(_part_text(html))
+        anchors = _anchor_links(soup)
+        if not text:
+            bare_urls = _unlinked_urls(soup)
+            text = _html_text(soup)
+    names = [
+        name
+        for part in leaves
+        if part is not plain and part is not html and (name := _filename(part))
+    ]
+    links = _unique([*anchors, *(Link(url=url) for url in bare_urls)])
+    return _Body(text=text, links=links[:_MAX_LINKS], attachment_names=names)
 
 
 def _leaf_parts(msg: EmailMessage) -> list[EmailMessage]:
@@ -235,6 +260,70 @@ def _decode_bytes(data: bytes, charset: str | None) -> str:
 
 def _normalise_plain(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "").strip()
+
+
+def _filename(part: EmailMessage) -> str:
+    name = _safely(part.get_filename, None)
+    return _one_line(name).strip() if name else ""
+
+
+# --------------------------------------------------------------------------- links
+
+_MAX_LINKS = 50
+_BARE_URL = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
+_SENTENCE_PUNCTUATION = ".,;:!?"
+_OPENERS = {")": "(", "]": "["}
+
+
+def _bare_urls(text: str) -> list[str]:
+    urls = []
+    for match in _BARE_URL.finditer(text):
+        url = _trim_url(match.group())
+        if url.partition("://")[2]:
+            urls.append(url)
+    return urls
+
+
+def _trim_url(url: str) -> str:
+    """Drop punctuation that ends the sentence rather than the URL; a closing bracket stays
+    when the URL also contains its opener, as in .../Foo_(bar)."""
+    while url:
+        last = url[-1]
+        unbalanced = last in _OPENERS and url.count(last) > url.count(_OPENERS[last])
+        if last not in _SENTENCE_PUNCTUATION and not unbalanced:
+            break
+        url = url[:-1]
+    return url
+
+
+def _anchor_links(soup: BeautifulSoup) -> list[Link]:
+    links = []
+    for anchor in soup.find_all("a", href=True):
+        href = anchor.get("href")
+        url = href.strip() if isinstance(href, str) else ""
+        if url and not url.lower().startswith("mailto:"):
+            links.append(Link(url=url, text=" ".join(anchor.get_text(" ").split())))
+    return links
+
+
+def _unlinked_urls(soup: BeautifulSoup) -> list[str]:
+    """Bare URLs in visible HTML text outside anchors; mail clients make them clickable."""
+    urls = []
+    for text in soup.find_all(string=_BARE_URL):
+        if type(text) is NavigableString and text.find_parent("a") is None:
+            urls.extend(_bare_urls(text))
+    return urls
+
+
+def _unique(links: list[Link]) -> list[Link]:
+    """Links without repeats of the same (url, text), in first-seen order."""
+    seen: set[tuple[str, str]] = set()
+    unique = []
+    for link in links:
+        if (link.url, link.text) not in seen:
+            seen.add((link.url, link.text))
+            unique.append(link)
+    return unique
 
 
 # --------------------------------------------------------------------------- html
