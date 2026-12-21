@@ -225,7 +225,7 @@ def _read_body(msg: EmailMessage) -> _Body:
     anchors: list[Link] = []
     bare_urls = _bare_urls(text)
     if html is not None:
-        rendering = _render(_visible_soup(_part_text(html)))
+        rendering = _render(_visible_soup(_part_text(html).replace("\x00", "")))
         anchors = rendering.anchors
         if not text:
             text, bare_urls = rendering.text, rendering.unlinked_urls
