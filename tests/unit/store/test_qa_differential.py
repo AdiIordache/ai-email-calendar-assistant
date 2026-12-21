@@ -8,7 +8,7 @@ kept, and every refused call must raise the same error class.
 Left out on purpose, because they are known, reported differences:
 - floats of 1e16 and above in ledger results (jsonb hands them back as int);
 - the order of keys in a ledger result (jsonb sorts them), so dicts compare unordered;
-- indexed text too long for a B-tree row, and numeric cursors over 131072 digits.
+- numeric cursors over 131072 digits.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ HOSTILE = [
     "%s %(key)s {0} $1",
     "nul\x00byte",
     "lone \udc80 surrogate",
-    "x" * 20_000,  # long, but compresses below the B-tree row limit
+    "x" * 20_000,  # refused as a key, stored as free text
     "\u202eevil\u2028\ufeff\uffff\U0010ffff",
     "",
     "\u01c4 \u0130 \u00df \u212a",

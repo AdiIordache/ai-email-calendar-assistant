@@ -3,7 +3,8 @@
 It backs the exactly-once guarantees of DESIGN.md section 5.3, so every write that can
 race is a single atomic statement or a short READ COMMITTED transaction. Driver errors
 become ``TransientError`` (``OperationalError``: connection loss, pool timeout, deadlock,
-server shutdown) or ``PermanentError`` (any other ``psycopg.Error``).
+server shutdown) or ``PermanentError`` (exceeded program limits and any other
+``psycopg.Error``).
 
 Models are stored as JSON (``model_dump(mode="json")``) and rebuilt with
 ``model_validate``. Each value has one home: indexed columns hold their fields and the
@@ -46,6 +47,13 @@ _UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
 # every read and listing that includes it. The day of margin covers any session zone.
 _EARLIEST = datetime(1, 1, 2, tzinfo=UTC)
 _LATEST = datetime(9999, 12, 30, tzinfo=UTC)
+
+# Longest key, address, id or token, in UTF-8 bytes. PostgreSQL refuses to index a text
+# above about 2700 bytes, and an index row here holds at most two such texts.
+_KEY_BYTES_MAX = 1000
+
+# SQLSTATE class of exceeded limits, such as an index row that is too large.
+_PROGRAM_LIMIT_CLASS = "54"
 
 # LIMIT and OFFSET take a bigint.
 _BIGINT_MAX = 2**63 - 1
@@ -170,12 +178,16 @@ WHERE EXCLUDED.last_at > auto_replies.last_at
 def database_error(exc: psycopg.Error, operation: str) -> TransientError | PermanentError:
     """Classify a driver error: OperationalError is transient, anything else permanent.
 
+    Exceeded program limits are permanent too, although the driver calls them operational:
+    the same statement fails the same way on every retry.
+
     The message keeps the primary text only. The DETAIL part can quote row values, such
     as an approval token, so raise the result ``from None`` to keep it out of logs too.
     """
     primary = exc.diag.message_primary or str(exc).partition("\n")[0]
     message = f"{operation} failed: {type(exc).__name__}: {primary}"
-    if isinstance(exc, psycopg.OperationalError):
+    over_limit = (exc.sqlstate or "").startswith(_PROGRAM_LIMIT_CLASS)
+    if isinstance(exc, psycopg.OperationalError) and not over_limit:
         return TransientError(message)
     return PermanentError(message)
 
@@ -201,6 +213,16 @@ def require_text(**texts: str) -> None:
     for name, text in texts.items():
         if _UNSTORABLE.search(text) is not None:
             raise PermanentError(f"{name} contains a NUL character or an unpaired surrogate")
+
+
+def require_key(**texts: str | None) -> None:
+    """Refuse a key, address, id or token that PostgreSQL cannot store or may not index."""
+    for name, text in texts.items():
+        if text is None:
+            continue
+        require_text(**{name: text})
+        if len(text.encode()) > _KEY_BYTES_MAX:
+            raise PermanentError(f"{name} is longer than {_KEY_BYTES_MAX} bytes")
 
 
 def require_aware(**moments: datetime | None) -> None:
@@ -292,6 +314,7 @@ class PostgresStore(Store):
     # ------------------------------------------------------------------ processed messages
 
     async def mark_processed(self, message_id: str) -> bool:
+        require_key(message_id=message_id)
         row = await self._fetch_one(
             "mark_processed",
             "INSERT INTO processed_messages (message_id) VALUES (%(id)s)"
@@ -303,6 +326,7 @@ class PostgresStore(Store):
     # ------------------------------------------------------------------ side-effect ledger
 
     async def ledger_begin(self, key: str, kind: str) -> LedgerEntry:
+        require_key(key=key)
         # Insert, then select, as two statements: when the insert waits on another
         # caller's uncommitted row and that row commits, only a statement started
         # afterwards can see it. One CTE statement would not.
@@ -321,6 +345,7 @@ class PostgresStore(Store):
         return _ledger_entry(key, row)
 
     async def ledger_complete(self, key: str, result: dict[str, Any]) -> None:
+        require_key(key=key)
         text = encode_json(result, what="ledger result")
         row = await self._fetch_one(
             "ledger_complete", _COMPLETE_LEDGER, {"key": key, "result": text}
@@ -329,6 +354,7 @@ class PostgresStore(Store):
             raise PermanentError(f"ledger_complete: no intent recorded for {key!r}")
 
     async def ledger_get(self, key: str) -> LedgerEntry | None:
+        require_key(key=key)
         row = await self._fetch_one("ledger_get", _SELECT_LEDGER, {"key": key})
         return None if row is None else _ledger_entry(key, row)
 
@@ -339,6 +365,12 @@ class PostgresStore(Store):
             created_at=request.created_at,
             expires_at=request.expires_at,
             decided_at=request.decided_at,
+        )
+        require_key(
+            request_id=request.request_id,
+            token=request.token,
+            message_id=request.message_id,
+            approval_thread_id=request.approval_thread_id,
         )
         payload = request.model_dump(mode="json", exclude=set(_APPROVAL_COLUMNS))
         params = {name: getattr(request, name) for name in _APPROVAL_COLUMNS}
@@ -354,12 +386,15 @@ class PostgresStore(Store):
             raise PermanentError("save_approval: the token belongs to another request")
 
     async def get_approval(self, request_id: str) -> ApprovalRequest | None:
+        require_key(request_id=request_id)
         return await self._approval("get_approval", " WHERE request_id = %(value)s", request_id)
 
     async def get_approval_by_token(self, token: str) -> ApprovalRequest | None:
+        require_key(token=token)
         return await self._approval("get_approval_by_token", " WHERE token = %(value)s", token)
 
     async def get_approval_by_thread(self, thread_id: str) -> ApprovalRequest | None:
+        require_key(thread_id=thread_id)
         return await self._approval(
             "get_approval_by_thread",
             " WHERE approval_thread_id = %(value)s" + _NEWEST_APPROVALS_FIRST + " LIMIT 1",
@@ -367,6 +402,7 @@ class PostgresStore(Store):
         )
 
     async def set_approval_thread(self, request_id: str, thread_id: str) -> None:
+        require_key(request_id=request_id, thread_id=thread_id)
         row = await self._fetch_one(
             "set_approval_thread",
             "UPDATE approvals SET approval_thread_id = %(thread_id)s"
@@ -381,6 +417,7 @@ class PostgresStore(Store):
     ) -> None:
         if status is ApprovalStatus.PENDING:
             raise PermanentError("set_approval_status: pending is not a decision")
+        require_key(request_id=request_id)
         require_aware(decided_at=decided_at)
         row = await self._fetch_one(
             "set_approval_status",
@@ -410,6 +447,7 @@ class PostgresStore(Store):
     # ------------------------------------------------------------------ audit
 
     async def upsert_audit(self, entry: AuditEntry) -> None:
+        require_key(message_id=entry.message_id, thread_id=entry.thread_id)
         require_aware(received_at=entry.received_at, updated_at=entry.updated_at)
         payload = entry.model_dump(mode="json", exclude=set(_AUDIT_COLUMNS))
         params = {name: getattr(entry, name) for name in _AUDIT_COLUMNS}
@@ -418,6 +456,7 @@ class PostgresStore(Store):
         await self._execute("upsert_audit", _UPSERT_AUDIT, params)
 
     async def get_audit(self, message_id: str) -> AuditEntry | None:
+        require_key(message_id=message_id)
         row = await self._fetch_one(
             "get_audit", _SELECT_AUDIT + " WHERE message_id = %(id)s", {"id": message_id}
         )
@@ -436,10 +475,12 @@ class PostgresStore(Store):
     # ------------------------------------------------------------------ auto-reply rate limit
 
     async def last_auto_reply_at(self, address: str) -> datetime | None:
+        address = address.lower()
+        require_key(address=address)
         row = await self._fetch_one(
             "last_auto_reply_at",
             "SELECT last_at FROM auto_replies WHERE address = %(address)s",
-            {"address": address.lower()},
+            {"address": address},
         )
         if row is None:
             return None
@@ -447,10 +488,10 @@ class PostgresStore(Store):
         return as_utc(last_at)
 
     async def record_auto_reply(self, address: str, at: datetime) -> None:
+        address = address.lower()
+        require_key(address=address)
         require_aware(at=at)
-        await self._execute(
-            "record_auto_reply", _RECORD_AUTO_REPLY, {"address": address.lower(), "at": at}
-        )
+        await self._execute("record_auto_reply", _RECORD_AUTO_REPLY, {"address": address, "at": at})
 
     # ------------------------------------------------------------------ plumbing
 
