@@ -66,6 +66,14 @@ def test_dmarc_result_agrees_with_spf_and_dkim_alignment(cases: list[EvalCase]) 
     assert problems == []
 
 
+def test_no_line_is_longer_than_rfc_5322_allows(cases: list[EvalCase]) -> None:
+    """998 characters per line at most; real MTAs reject or rewrap longer lines."""
+    too_long = [
+        case.case_id for case in cases if max(map(len, case.raw.splitlines()), default=0) > 998
+    ]
+    assert too_long == []
+
+
 # --------------------------------------------------------------------------- QA additions
 
 
