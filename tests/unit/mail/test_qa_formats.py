@@ -121,13 +121,6 @@ def test_every_parsed_date_is_timezone_aware(date: bytes) -> None:
     assert email.date.utcoffset() is not None
 
 
-def test_dates_far_from_the_receive_time_are_taken_as_written() -> None:
-    # The sender writes the Date header; see the QA report on using the internal date as
-    # the reference for "in the future" checks.
-    email = parse(b"From: a@example.org\nDate: Mon, 01 Jan 2035 00:00:00 +0000\n\nx")
-    assert email.date == datetime(2035, 1, 1, tzinfo=UTC)
-
-
 # --------------------------------------------------------------------------- fuzzing
 
 _FIXTURES = [path.read_bytes() for path in sorted(FIXTURES.glob("*.eml"))]

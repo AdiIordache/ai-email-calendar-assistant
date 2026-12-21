@@ -96,26 +96,35 @@ def test_missing_subject_becomes_empty() -> None:
 
 
 def test_date_header_is_timezone_aware() -> None:
-    email = parse_fixture("plain_personal.eml")
+    email = parse_fixture("plain_personal.eml", internal_date=None)
     assert email.date == datetime(2024, 12, 3, 18, 12, 40, tzinfo=timezone(timedelta(hours=1)))
     assert email.date.utcoffset() == timedelta(hours=1)
 
 
 def test_date_with_unknown_zone_is_taken_as_utc() -> None:
-    email = parse(b"From: a@example.com\nDate: Tue, 03 Dec 2024 18:12:40 -0000\n\nx")
+    email = parse(b"From: a@example.com\nDate: Tue, 03 Dec 2024 18:12:40 -0000\n\nx", internal_date=None)
     assert email.date == datetime(2024, 12, 3, 18, 12, 40, tzinfo=UTC)
 
 
-def test_missing_date_falls_back_to_the_internal_date() -> None:
+@pytest.mark.parametrize(
+    "date", [b"Tue, 03 Dec 2024 18:12:40 +0100", b"Mon, 01 Jan 2035 00:00:00 +0000", b"nonsense"]
+)
+def test_the_receive_time_counts_and_not_the_date_the_sender_wrote(date: bytes) -> None:
+    # "Tomorrow" and the past or future checks are resolved against Email.date.
+    email = parse(b"From: a@example.com\nDate: " + date + b"\n\nx", internal_date=RECEIVED_AT)
+    assert email.date == RECEIVED_AT
+
+
+def test_missing_date_leaves_the_internal_date() -> None:
     assert parse_fixture("missing_date.eml", internal_date=RECEIVED_AT).date == RECEIVED_AT
 
 
 @pytest.mark.parametrize(
     "date", [b"next Tuesday", b"Mon, 32 Dec 2024 10:00:00 +0000", b"Tue, 03 Dec 2024 10:00 +2500"]
 )
-def test_unparseable_date_falls_back_to_the_internal_date(date: bytes) -> None:
-    email = parse(b"From: a@example.com\nDate: " + date + b"\n\nx", internal_date=RECEIVED_AT)
-    assert email.date == RECEIVED_AT
+def test_unparseable_date_without_an_internal_date_is_a_permanent_error(date: bytes) -> None:
+    with pytest.raises(PermanentError):
+        parse(b"From: a@example.com\nDate: " + date + b"\n\nx", internal_date=None)
 
 
 def test_no_date_at_all_is_a_permanent_error() -> None:
