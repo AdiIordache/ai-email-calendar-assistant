@@ -243,8 +243,8 @@ async def test_46_a_bug_in_the_fallback_client_is_not_hidden() -> None:
     assert raised.value is bug
 
 
-@pytest.mark.parametrize(("primary_wait", "fallback_wait"), [(300, 40), (40, 300)])
-async def test_47_with_both_circuits_open_the_primarys_wait_is_raised(
+@pytest.mark.parametrize(("primary_wait", "fallback_wait"), [(300, 40), (40, 300), (40, 40)])
+async def test_47_with_both_circuits_open_the_primarys_error_carries_the_shorter_wait(
     primary_wait: float, fallback_wait: float
 ) -> None:
     primary, fallback = FakeModel("first"), FakeModel("second")
@@ -258,9 +258,23 @@ async def test_47_with_both_circuits_open_the_primarys_wait_is_raised(
         await model.complete(REQUEST)
 
     assert raised.value.name == "llm"
-    assert raised.value.retry_after_seconds == primary_wait
+    assert raised.value.reason == f"asked to wait {primary_wait} s"
+    assert raised.value.retry_after_seconds == 40
+    assert "next trial in 40.0 s" in str(raised.value)
     assert isinstance(raised.value.__cause__, CircuitOpenError)
+    assert raised.value.__cause__.name == "llm_fallback"
     assert primary.requests == fallback.requests == []
+
+
+async def test_47_a_fallback_that_was_asked_and_failed_does_not_shorten_the_primarys_wait() -> None:
+    first = CircuitOpenError("llm", 300)
+    second = TransientError("429", retry_after_seconds=20)
+
+    with pytest.raises(CircuitOpenError) as raised:
+        await FailoverLLM(FakeModel("first", first), FakeModel("second", second)).complete(REQUEST)
+
+    assert raised.value is first
+    assert raised.value.retry_after_seconds == 300
 
 
 async def test_48_no_prompt_text_in_reasons_errors_or_log(
