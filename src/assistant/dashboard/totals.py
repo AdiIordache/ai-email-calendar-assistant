@@ -88,8 +88,14 @@ def summarize(entries: Sequence[AuditEntry]) -> Totals:
         needs_review=sum(1 for entry in entries if needs_review(entry)),
         failed=by_outcome[Outcome.FAILED],
         usage=_usage(entries),
-        last_received=max((entry.received_at for entry in entries), default=None),
+        last_received=max((_received(entry) for entry in entries), default=None),
     )
+
+
+def _received(entry: AuditEntry) -> datetime:
+    """When the email arrived, at the latest when it was processed: ``received_at`` is the
+    Date header, so the sender chooses it and could place it in the future."""
+    return min(entry.received_at, entry.updated_at)
 
 
 def _bucket(entry: AuditEntry) -> LabelBucket:
