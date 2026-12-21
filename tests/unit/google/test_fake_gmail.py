@@ -425,13 +425,17 @@ async def test_find_sent_returns_the_newest_match(gmail: FakeGmail) -> None:
 
 
 async def test_find_sent_without_a_thread_looks_back_three_days(gmail: FakeGmail) -> None:
+    # Like the adapter: newest first, and the first sent mail older than three days is
+    # the last one read.
     now = [NOW]
     gmail = FakeGmail(OWN, clock=lambda: now[0])
     sent = await gmail.send(_mail())
+    now[0] = NOW + timedelta(minutes=1)
+    await gmail.send(_mail(message_id="<later@assistant.example.com>"))
 
-    now[0] = NOW + timedelta(days=3) - timedelta(minutes=1)
+    now[0] = NOW + timedelta(days=3)
     assert await gmail.find_sent(KEY) == sent
-    now[0] = NOW + timedelta(days=3, minutes=1)
+    now[0] = NOW + timedelta(days=3, minutes=2)
     assert await gmail.find_sent(KEY) is None
     assert await gmail.find_sent(KEY, thread_id=sent.thread_id) == sent  # the thread: no limit
 
@@ -546,8 +550,12 @@ async def test_a_reply_arrives_in_the_thread_with_a_re_subject(gmail: FakeGmail)
     assert reply.to == [OWN]
     assert reply.body_text == "APPROVE"
     assert reply.date == NOW
-    assert reply.references == ["<approval-a1@assistant.example.com>"]
-    assert reply.headers["in-reply-to"] == "<approval-a1@assistant.example.com>"
+    # The reply refers to the Message-ID Gmail gave the approval request.
+    gmail_id = gmail.messages[approval.message_id].rfc822_message_id
+    assert gmail_id is not None
+    assert gmail_id.endswith("@mail.gmail.com>")
+    assert reply.references == [gmail_id]
+    assert reply.headers["in-reply-to"] == gmail_id
     assert reply.rfc822_message_id
     assert gmail.labels_of(reply_id) == {"INBOX"}
     assert (await gmail.list_new_messages(start)).message_ids == [approval.message_id, reply_id]

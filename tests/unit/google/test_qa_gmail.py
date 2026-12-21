@@ -381,6 +381,14 @@ async def test_requests_run_in_call_order_after_a_caller_was_cancelled(
     service.respond("getProfile", {"emailAddress": "a@example.com", "historyId": "1"})
     service.respond("messages.send", SENT)
     service.respond("messages.list", {"messages": [SENT]})
+    service.respond(
+        "messages.get",
+        {
+            **SENT,
+            "labelIds": ["SENT"],
+            "payload": {"headers": [{"name": "X-Assistant-Key", "value": REAL_ID[1:-1]}]},
+        },
+    )
 
     slow = asyncio.create_task(adapter.get_profile_address())
     await asyncio.to_thread(gate.started.wait, 5)
@@ -395,7 +403,7 @@ async def test_requests_run_in_call_order_after_a_caller_was_cancelled(
     await asyncio.gather(send, lookup)
 
     assert gate.peak == 1
-    assert service.methods == ["getProfile", "messages.send", "messages.list"]
+    assert service.methods == ["getProfile", "messages.send", "messages.list", "messages.get"]
 
 
 # --------------------------------------------------------------------------- error mapping

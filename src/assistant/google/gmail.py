@@ -28,7 +28,7 @@ from google.auth.exceptions import RefreshError, TransportError
 from googleapiclient.errors import HttpError
 from httplib2.error import ServerNotFoundError  # type: ignore[import-untyped]
 
-from assistant.domain.models import Email, NewMessages, OutgoingEmail, SentMessage
+from assistant.domain.models import SYS_SENT, Email, NewMessages, OutgoingEmail, SentMessage
 from assistant.google.transport import RequestNotRepeated
 from assistant.ports import (
     EndpointUnavailableError,
@@ -44,6 +44,10 @@ SYSTEM_LABELS: Final = frozenset(
 )
 
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
+# find_sent without a usable thread: how far back and how many SENT messages it reads.
+_FIND_SENT_WINDOW: Final = timedelta(days=3)
+_FIND_SENT_MAX: Final = 100
+_FIND_SENT_PAGE: Final = 50
 logger = logging.getLogger(__name__)
 
 _MAX_PAGE_SIZE: Final = 500  # Gmail's limit for maxResults, also the full-sync cap
@@ -120,11 +124,38 @@ _RESERVED_HEADERS: Final = frozenset(
 )
 _RESERVED_PREFIXES: Final = ("resent-", "content-")
 _FIELD_NAME: Final = re.compile(r"[!-9;-~]+")  # RFC 5322 ftext: printable ASCII except ":"
-# RFC 5322 dot-atom-text on both sides of the "@", without the atext characters a Gmail
-# search gives a meaning to (' { } |). The stdlib truncates an id with other specials on
-# output ("<a(b)@x>" goes out as "<a"), and find_sent could then never find the mail.
+# The idempotency key: OutgoingEmail.message_id, "<id@domain>", goes out without its angle
+# brackets as this header. Gmail replaces the Message-ID of every mail sent through
+# messages.send (measured live), but keeps a custom header unchanged.
+KEY_HEADER: Final = "X-Assistant-Key"
+# RFC 5322 dot-atom-text on both sides of the "@", without the atext characters that
+# mean something in a Gmail search (' { } |): no whitespace, quotes or specials, so the
+# value is one token that every mail system keeps as it is.
 _ID_ATOM: Final = r"[A-Za-z0-9!#$%&*+/=?^_`~-]+"
 _MESSAGE_ID: Final = re.compile(rf"<{_ID_ATOM}(?:\.{_ID_ATOM})*@{_ID_ATOM}(?:\.{_ID_ATOM})*>")
+_MAX_KEY_LENGTH: Final = 900  # the header line stays well under RFC 5322's 998 octets
+
+
+class _ComposePolicy(email.policy.EmailPolicy):
+    """``email.policy.SMTP``, except that the key header is written verbatim on one line.
+
+    The stdlib turns an unstructured value longer than a line into RFC 2047 encoded words;
+    the key is compared with the value Gmail stores, so it must go out as it is. The key
+    is checked to be one short ASCII token before it gets here.
+    """
+
+    def fold(self, name: str, value: str) -> str:
+        if name.lower() == KEY_HEADER.lower():
+            return f"{name}: {value}{self.linesep}"
+        return str(super().fold(name, value))
+
+    def fold_binary(self, name: str, value: str) -> bytes:
+        if name.lower() == KEY_HEADER.lower():
+            return f"{name}: {value}{self.linesep}".encode("ascii")
+        return super().fold_binary(name, value)
+
+
+_COMPOSE_POLICY: Final = _ComposePolicy(linesep="\r\n")
 
 
 def _is_control(char: str) -> bool:
@@ -173,10 +204,14 @@ def _recipient(to: str) -> Address:
     return address
 
 
-def _check_message_id(message_id: str) -> None:
-    # find_sent searches for this id later, so it must be one plain bracketed id.
-    if not _MESSAGE_ID.fullmatch(message_id):
-        raise PermanentError("refusing to send: Message-ID must look like <id@domain>")
+def _key_of(message_id: str) -> str:
+    """The X-Assistant-Key value of ``OutgoingEmail.message_id``: the bracketed id
+    ``<id@domain>`` without its brackets."""
+    if not _MESSAGE_ID.fullmatch(message_id) or len(message_id) - 2 > _MAX_KEY_LENGTH:
+        raise PermanentError(
+            "refusing to send: the idempotency key (message_id) must look like <id@domain>"
+        )
+    return message_id[1:-1]
 
 
 def _check_extra_header(name: str, value: str) -> None:
@@ -191,13 +226,14 @@ def _check_extra_header(name: str, value: str) -> None:
 def compose_message(mail: OutgoingEmail) -> bytes:
     """The RFC 5322 bytes Gmail sends for ``mail``: a UTF-8 plain-text message.
 
-    From and Date are left to Gmail. Raises PermanentError, before anything is built, for
-    a header that could inject lines or add recipients, and for text that cannot be encoded.
+    From, Date and Message-ID are left to Gmail; ``mail.message_id`` goes out as the
+    X-Assistant-Key header. Raises PermanentError, before anything is built, for a header
+    that could inject lines or add recipients, and for text that cannot be encoded.
     """
     recipient = _recipient(mail.to)
     _check_header_value("Subject", mail.subject)
-    _check_header_value("Message-ID", mail.message_id)
-    _check_message_id(mail.message_id)
+    _check_header_value(KEY_HEADER, mail.message_id)
+    key = _key_of(mail.message_id)
     if mail.in_reply_to:
         _check_header_value("In-Reply-To", mail.in_reply_to)
     for reference in mail.references:
@@ -206,12 +242,12 @@ def compose_message(mail: OutgoingEmail) -> bytes:
         _check_extra_header(name, value)
 
     try:
-        message = EmailMessage(policy=email.policy.SMTP)
+        message = EmailMessage(policy=_COMPOSE_POLICY)
         # The parsed address, not the given text: the stdlib writes the text out with
         # encoded words decoded, which can turn a display name into a second address.
         message["To"] = Address(recipient.display_name, recipient.username, recipient.domain)
         message["Subject"] = mail.subject
-        message["Message-ID"] = mail.message_id
+        message[KEY_HEADER] = key
         if mail.in_reply_to:
             message["In-Reply-To"] = mail.in_reply_to
         if mail.references:
@@ -224,34 +260,44 @@ def compose_message(mail: OutgoingEmail) -> bytes:
         raw = message.as_bytes()
     except ValueError as exc:  # e.g. a lone surrogate that UTF-8 cannot encode
         raise PermanentError(f"refusing to send: the message cannot be encoded: {exc}") from exc
-    _verify_composed(raw, list(message.keys()), recipient, mail.message_id)
+    _verify_composed(raw, list(message.keys()), recipient, key)
     return raw
 
 
-def _verify_composed(raw: bytes, names: list[str], recipient: Address, message_id: str) -> None:
+def _verify_composed(raw: bytes, names: list[str], recipient: Address, key: str) -> None:
     """Read the bytes back as a receiving server would: exactly the headers that were set,
-    the one recipient and the given Message-ID. A last check on the stdlib serializer."""
+    the one recipient and the key, verbatim. A last check on the stdlib serializer."""
     sent = email.message_from_bytes(raw, policy=email.policy.SMTP)
     to = sent["To"]
+    head = raw.partition(b"\r\n\r\n")[0].split(b"\r\n")
     if (
         sorted(name.lower() for name in sent) != sorted(name.lower() for name in names)
         or to is None
         or [address.addr_spec.lower() for address in to.addresses] != [recipient.addr_spec.lower()]
-        or str(sent["Message-ID"]).strip() != message_id
+        or head.count(f"{KEY_HEADER}: {key}".encode("ascii")) != 1
     ):
         raise PermanentError("refusing to send: the composed message differs from the request")
 
 
-def bare_message_id(rfc822_message_id: str) -> str:
-    """The Message-ID without angle brackets, as Gmail's ``rfc822msgid:`` search takes it.
+def idempotency_key(key: str) -> str:
+    """The X-Assistant-Key value for ``key``, given with or without its angle brackets.
 
-    PermanentError for an id ``send`` would refuse (whitespace, quotes, brackets, braces,
-    control characters...): such an id was never sent, and would change the search.
+    PermanentError for a key ``send`` would refuse (whitespace, quotes, brackets, braces,
+    control characters...): no mail was ever sent with it.
     """
-    bare = rfc822_message_id.removeprefix("<").removesuffix(">")
-    if not _MESSAGE_ID.fullmatch(f"<{bare}>"):
-        raise PermanentError(f"cannot search for Message-ID {rfc822_message_id!r}")
+    bare = key.removeprefix("<").removesuffix(">")
+    if not _MESSAGE_ID.fullmatch(f"<{bare}>") or len(bare) > _MAX_KEY_LENGTH:
+        raise PermanentError(f"invalid idempotency key {key!r}: expected <id@domain>")
     return bare
+
+
+def carries_key(headers: list[dict[str, Any]], key: str) -> bool:
+    """Whether a Gmail ``payload.headers`` list has X-Assistant-Key ``key``."""
+    return any(
+        str(header.get("name", "")).lower() == KEY_HEADER.lower()
+        and str(header.get("value", "")).strip() == key
+        for header in headers
+    )
 
 
 # --------------------------------------------------------------------------- errors
@@ -367,6 +413,20 @@ def _map_error(exc: Exception, operation: str) -> PermanentError | TransientErro
     return None
 
 
+def _is_sent_with_key(message: dict[str, Any], key: str) -> bool:
+    """Only mail this account sent counts: mail from outside may copy the header."""
+    headers = message.get("payload", {}).get("headers", [])
+    return SYS_SENT in message.get("labelIds", []) and carries_key(headers, key)
+
+
+def _sent_message(message: dict[str, Any]) -> SentMessage:
+    return SentMessage(message_id=str(message["id"]), thread_id=str(message["threadId"]))
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 def _gone(message_id: str) -> NotFoundError:
     return NotFoundError(f"Gmail message {message_id} does not exist (any more)")
 
@@ -389,6 +449,7 @@ class GmailAdapter(GmailPort):
         user_id: str = "me",
         full_sync_query: str = FULL_SYNC_QUERY,
         full_sync_max: int = _MAX_PAGE_SIZE,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         if not 1 <= full_sync_max <= _MAX_PAGE_SIZE:
             raise ValueError(f"full_sync_max must be 1 to {_MAX_PAGE_SIZE}, got {full_sync_max}")
@@ -397,6 +458,7 @@ class GmailAdapter(GmailPort):
         self._user_id = user_id
         self._full_sync_query = full_sync_query
         self._full_sync_max = full_sync_max
+        self._clock = clock or _utc_now
         # One request at a time, in call order: held from before a request starts until its
         # worker thread has finished, also when the caller was cancelled meanwhile.
         self._lock = asyncio.Lock()
@@ -546,23 +608,82 @@ class GmailAdapter(GmailPort):
         )
         return SentMessage(message_id=str(sent["id"]), thread_id=str(sent["threadId"]))
 
-    async def find_sent(self, rfc822_message_id: str) -> SentMessage | None:
-        # Spam and trash included: a sent mail that was trashed must not be sent again.
-        listing = await self._execute(
-            self._users()
-            .messages()
-            .list(
-                userId=self._user_id,
-                q=f"rfc822msgid:{bare_message_id(rfc822_message_id)}",
-                maxResults=1,
-                includeSpamTrash=True,
-            ),
-            "messages.list",
-        )
-        matches = listing.get("messages", [])
-        if not matches:
-            return None
-        return SentMessage(message_id=str(matches[0]["id"]), thread_id=str(matches[0]["threadId"]))
+    async def find_sent(self, key: str, *, thread_id: str | None = None) -> SentMessage | None:
+        """The newest SENT message with X-Assistant-Key ``key``: first in ``thread_id``, then
+        among the most recent sent mail. Label listings and metadata reads only, no search,
+        so a mail sent a moment ago is found at once (the search index lags)."""
+        wanted = idempotency_key(key)
+        if thread_id:
+            found = await self._find_in_thread(wanted, thread_id)
+            if found is not None:
+                return found
+        # Also with a thread id: Gmail starts a new thread when the subject or the reply
+        # headers do not match, and a reply found nowhere would be sent a second time.
+        return await self._find_in_recent_sent(wanted)
+
+    async def _find_in_thread(self, key: str, thread_id: str) -> SentMessage | None:
+        try:
+            thread = await self._execute(
+                self._users()
+                .threads()
+                .get(
+                    userId=self._user_id,
+                    id=thread_id,
+                    format="metadata",
+                    metadataHeaders=[KEY_HEADER],
+                ),
+                "threads.get",
+            )
+        except _ClientError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        for message in reversed(thread.get("messages", [])):  # oldest first in a thread
+            if _is_sent_with_key(message, key):
+                return _sent_message(message)
+        return None
+
+    async def _find_in_recent_sent(self, key: str) -> SentMessage | None:
+        """Read up to ``_FIND_SENT_MAX`` newest SENT messages, stopping at the first one older
+        than ``_FIND_SENT_WINDOW``. Trash and spam included: a trashed reply was still sent."""
+        oldest_ms = (self._clock() - _FIND_SENT_WINDOW - _EPOCH) // timedelta(milliseconds=1)
+        params: dict[str, Any] = {
+            "userId": self._user_id,
+            "labelIds": [SYS_SENT],
+            "maxResults": _FIND_SENT_PAGE,
+            "includeSpamTrash": True,
+        }
+        read = 0
+        while True:
+            listing = await self._execute(self._users().messages().list(**params), "messages.list")
+            for entry in listing.get("messages", []):
+                if read >= _FIND_SENT_MAX:
+                    return None
+                read += 1
+                try:
+                    message = await self._execute(
+                        self._users()
+                        .messages()
+                        .get(
+                            userId=self._user_id,
+                            id=entry["id"],
+                            format="metadata",
+                            metadataHeaders=[KEY_HEADER],
+                        ),
+                        "messages.get",
+                    )
+                except _ClientError as exc:
+                    if exc.status == 404:  # deleted since the listing
+                        continue
+                    raise
+                if _is_sent_with_key(message, key):
+                    return _sent_message(message)
+                if int(message.get("internalDate", 0)) < oldest_ms:
+                    return None
+            page_token = listing.get("nextPageToken")
+            if not page_token or read >= _FIND_SENT_MAX:
+                return None
+            params["pageToken"] = page_token
 
     # ----------------------------------------------------------------------- labels
 

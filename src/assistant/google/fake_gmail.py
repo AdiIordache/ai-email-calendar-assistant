@@ -1,10 +1,12 @@
 """FakeGmail: an in-memory GmailPort for workflow tests.
 
 It behaves like Gmail where the workflows depend on it: a monotonic history cursor that
-can expire, labels by name, threads, sent mail that shows up in the mailbox (and in the
-inbox when sent to the account itself), lookup by Message-ID, and the same header guards
-as the real adapter. Failures can be injected per method, including a send that succeeds
-and then reports an error, the case the side-effect ledger exists for.
+can expire, labels by name, threads (a reply joins its thread only as Gmail would let
+it), sent mail that shows up in the mailbox with a Message-ID of its own (and in the
+inbox, unread, when sent to the account itself), lookup by the X-Assistant-Key
+idempotency key with the adapter's bounds, and the same header guards as the adapter.
+Failures can be injected per method, including a send that succeeds and then reports an
+error, the case the side-effect ledger exists for.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ import re
 from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Final
 
 from assistant.domain.models import (
@@ -25,9 +27,10 @@ from assistant.domain.models import (
     SentMessage,
 )
 from assistant.google.gmail import (
+    KEY_HEADER,
     SYSTEM_LABELS,
-    bare_message_id,
     compose_message,
+    idempotency_key,
     parse_history_cursor,
     recipient_address,
 )
@@ -44,6 +47,10 @@ _PORT_METHODS: Final = frozenset(
     }
 )
 _DRAFT: Final = "DRAFT"
+_UNREAD: Final = "UNREAD"
+# The adapter's find_sent bounds when the key is not in the given thread.
+_FIND_SENT_WINDOW: Final = timedelta(days=3)
+_FIND_SENT_MAX: Final = 100
 # Reply and forward prefixes Gmail ignores when it compares subjects (English, German,
 # Dutch, Scandinavian, full-width), any number of them, with optional "[n]" counters.
 _SUBJECT_PREFIX: Final = re.compile(
@@ -208,26 +215,28 @@ class FakeGmail(GmailPort):
         self._raise_injected("send")
         compose_message(mail)  # the real adapter's guards
         if any(earlier.message_id == mail.message_id for earlier in self.sent):
-            raise AssertionError(f"duplicate send of Message-ID {mail.message_id}")
+            raise AssertionError(f"duplicate send of idempotency key {mail.message_id}")
         if mail.thread_id and mail.thread_id not in self._thread_ids():
             raise PermanentError(f"thread {mail.thread_id} not found")
         recipient = recipient_address(mail.to)
         message_id = self._new_id()
         thread_id = mail.thread_id if self._joins_thread(mail) else message_id
+        rfc822_message_id = f"<fake-{message_id}@mail.gmail.com>"  # Gmail sets its own
+        to_self = recipient == self.own_address
         self._add(
             Email(
                 message_id=message_id,
                 thread_id=thread_id,
-                rfc822_message_id=mail.message_id,
+                rfc822_message_id=rfc822_message_id,
                 references=list(mail.references),
                 from_address=self.own_address,
                 to=[recipient],
                 subject=mail.subject,
                 date=self._clock(),
                 body_text=mail.body_text,
-                headers=_headers_of(mail),
+                headers=_headers_of(mail, rfc822_message_id),
             ),
-            [SYS_SENT, SYS_INBOX] if recipient == self.own_address else [SYS_SENT],
+            [SYS_SENT, SYS_INBOX, _UNREAD] if to_self else [SYS_SENT],
         )
         self.sent.append(mail.model_copy(deep=True))
         if self._error_after_send is not None:
@@ -235,17 +244,22 @@ class FakeGmail(GmailPort):
             raise error
         return SentMessage(message_id=message_id, thread_id=thread_id)
 
-    async def find_sent(self, rfc822_message_id: str) -> SentMessage | None:
+    async def find_sent(self, key: str, *, thread_id: str | None = None) -> SentMessage | None:
         self._raise_injected("find_sent")
-        wanted = bare_message_id(rfc822_message_id)
-        # Like Gmail search: spam and trash included, newest first (the adapter takes the
-        # first result).
-        for stored in reversed(self._mailbox.values()):
-            found = stored.email.rfc822_message_id
-            if found and found.removeprefix("<").removesuffix(">") == wanted:
-                return SentMessage(
-                    message_id=stored.email.message_id, thread_id=stored.email.thread_id
-                )
+        wanted = idempotency_key(key)
+        newest_first = list(reversed(self._mailbox.values()))  # spam and trash included
+        if thread_id:
+            for stored in newest_first:
+                if stored.email.thread_id == thread_id and _is_sent_with_key(stored, wanted):
+                    return _sent_message(stored)
+        # Like the adapter: then the newest sent mail, at most 100, back to three days.
+        oldest = self._clock() - _FIND_SENT_WINDOW
+        sent = [stored for stored in newest_first if SYS_SENT in stored.labels]
+        for stored in sent[:_FIND_SENT_MAX]:
+            if _is_sent_with_key(stored, wanted):
+                return _sent_message(stored)
+            if stored.email.date < oldest:
+                return None
         return None
 
     # ----------------------------------------------------------------------- internals
@@ -317,9 +331,25 @@ def _in_full_sync(stored: _Stored) -> bool:
     return SYS_INBOX in stored.labels or (SYS_SENT in stored.labels and approval)
 
 
-def _headers_of(mail: OutgoingEmail) -> dict[str, str]:
-    """The headers of a sent mail, names lower-cased as the parser stores them."""
-    headers = {"to": mail.to, "subject": mail.subject, "message-id": mail.message_id}
+def _is_sent_with_key(stored: _Stored, key: str) -> bool:
+    """Only mail this account sent counts: mail from outside may copy the header."""
+    found = stored.email.headers.get(KEY_HEADER.lower())
+    return SYS_SENT in stored.labels and found is not None and found.strip() == key
+
+
+def _sent_message(stored: _Stored) -> SentMessage:
+    return SentMessage(message_id=stored.email.message_id, thread_id=stored.email.thread_id)
+
+
+def _headers_of(mail: OutgoingEmail, rfc822_message_id: str) -> dict[str, str]:
+    """The headers of a sent mail as Gmail stores it, names lower-cased as the parser stores
+    them: Gmail's Message-ID, the idempotency key in X-Assistant-Key."""
+    headers = {
+        "to": mail.to,
+        "subject": mail.subject,
+        "message-id": rfc822_message_id,
+        KEY_HEADER.lower(): idempotency_key(mail.message_id),
+    }
     if mail.in_reply_to:
         headers["in-reply-to"] = mail.in_reply_to
     if mail.references:

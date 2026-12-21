@@ -263,7 +263,7 @@ class OutgoingEmail(BaseModel):
     to: str
     subject: str
     body_text: str
-    message_id: str  # deterministic RFC 5322 Message-ID, with angle brackets
+    message_id: str  # deterministic idempotency key <id@domain>, sent as X-Assistant-Key
     thread_id: str | None = None
     in_reply_to: str | None = None
     references: list[str] = Field(default_factory=list)
