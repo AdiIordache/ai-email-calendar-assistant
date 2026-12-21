@@ -8,6 +8,13 @@ from hypothesis import strategies as st
 
 from assistant.mail.parse import strip_quoted_reply
 
+from ._support import parse_fixture
+
+
+def test_reply_fixture_keeps_only_the_new_text() -> None:
+    body = parse_fixture("reply_quoted.eml").body_text
+    assert strip_quoted_reply(body) == "Monday works for me, see you at 10."
+
 
 def test_text_without_a_quote_is_returned_unchanged() -> None:
     text = "Hello,\n\nsee you tomorrow.\n\n"
