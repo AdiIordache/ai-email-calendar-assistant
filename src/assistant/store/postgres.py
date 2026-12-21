@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
-from psycopg import AsyncConnection, AsyncCursor
+from psycopg import AsyncConnection, AsyncCursor, IsolationLevel
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, ValidationError
@@ -280,14 +280,20 @@ async def create_pool(
 
     ``timeout`` bounds both that wait and, later, each wait for a free connection. Every
     connection is checked before it is handed out, so one the server dropped is replaced
-    instead of failing the next query.
+    instead of failing the next query. Every connection runs READ COMMITTED whatever the
+    server's default: a stricter level answers the losers of a race with an error.
     """
+
+    async def configure(conn: AsyncConnection[Any]) -> None:
+        await conn.set_isolation_level(IsolationLevel.READ_COMMITTED)
+
     pool: Pool = AsyncConnectionPool(
         dsn,
         min_size=min_size,
         max_size=max_size,
         timeout=timeout,
         open=False,
+        configure=configure,
         check=AsyncConnectionPool.check_connection,
     )
     try:
