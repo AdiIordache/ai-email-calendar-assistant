@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     azure_openai_endpoint: str = ""
     azure_openai_api_key: str = ""
     azure_openai_api_version: str = ""  # empty = v1 endpoint
+    # Development only: allows LLM_PROVIDER=bridge (answers supplied by hand through a table).
+    llm_allow_dev_bridge: bool = False
     llm_max_spend_usd: float = 5.0
     llm_timeout_seconds: int = 60
 

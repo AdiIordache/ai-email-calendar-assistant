@@ -30,6 +30,11 @@ class PermanentError(Exception):
     """An error that retrying cannot fix (bad request, invalid schema, missing permission)."""
 
 
+class NotFoundError(PermanentError):
+    """The object asked for does not exist (any more), for example a message deleted after it
+    was listed. Callers may skip it; every other PermanentError means something is wrong."""
+
+
 class TransientError(Exception):
     """An error worth retrying (timeout, rate limit, 5xx)."""
 
