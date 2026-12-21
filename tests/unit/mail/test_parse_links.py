@@ -118,10 +118,10 @@ def test_links_are_deduplicated_in_order() -> None:
     ]
 
 
-def test_links_are_capped_at_fifty() -> None:
-    links = _html("".join(f'<a href="https://a.example/{i}">{i}</a>' for i in range(60))).links
-    assert len(links) == 50
-    assert links[-1] == Link(url="https://a.example/49", text="49")
+def test_links_are_capped_at_a_thousand() -> None:
+    links = _html("".join(f'<a href="https://a.example/{i}">{i}</a>' for i in range(1010))).links
+    assert len(links) == 1000
+    assert links[-1] == Link(url="https://a.example/999", text="999")
 
 
 def test_attachment_content_is_never_searched_for_links() -> None:

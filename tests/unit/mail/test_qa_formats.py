@@ -168,7 +168,7 @@ def test_mutated_fixtures_parse_into_a_consistent_email(raw: bytes, with_date: b
         return
     assert email.date.utcoffset() is not None
     assert all(name == name.lower() for name in email.headers)
-    assert len(email.links) <= 50
+    assert len(email.links) <= 1000
     assert "\x00" not in email.body_text + email.subject
     email.model_dump_json()
     strip_quoted_reply(email.body_text)
