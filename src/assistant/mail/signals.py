@@ -58,6 +58,8 @@ _NO_REPLY = re.compile(
 )
 _BULK_PRECEDENCE = frozenset({"bulk", "list", "junk"})
 _AUTO_REPLY_HEADERS = ("x-auto-response-suppress", "x-autoreply", "x-autorespond")
+# Auto-Submitted's keyword is its first token; parameters and comments may follow.
+_KEYWORD_END = re.compile(r"[\s;(]")
 
 
 def _domain_of(address: str) -> str:
@@ -85,9 +87,8 @@ def _is_auto_submitted(headers: dict[str, str]) -> bool:
         return True
     if "auto-submitted" not in headers:
         return False
-    # The keyword is the first token; parameters and comments may follow.
     keywords = (
-        re.split(r"[\s;(]", value.strip(), maxsplit=1)[0]
+        _KEYWORD_END.split(value.strip(), maxsplit=1)[0]
         for value in headers["auto-submitted"].split("\n")
     )
     return any(keyword.lower() != "no" for keyword in keywords)
@@ -312,7 +313,7 @@ def _dmarc(result: str) -> AuthResult:
 
 
 def _any_pass(results: list[AuthResult]) -> AuthResult:
-    """Several DKIM signatures: one valid signature is enough."""
+    """Several DKIM signatures: PASS if any passes, else FAIL if any fails, else NONE."""
     for wanted in (AuthResult.PASS, AuthResult.FAIL):
         if wanted in results:
             return wanted
