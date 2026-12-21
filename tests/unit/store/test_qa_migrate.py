@@ -10,12 +10,14 @@ from pathlib import Path
 import pytest
 
 from assistant.ports import PermanentError
+from assistant.store import migrate as migrate_module
 from assistant.store.migrate import migrate
 from tests.unit.store.support import ScratchSchema, fetch
 
 pytestmark = pytest.mark.postgres
 
 SETS = Path(__file__).parent / "migration_sets"
+MIGRATIONS_DIR = Path(migrate_module.__file__).parent / "migrations"
 PROCESSES = 8
 
 _MIGRATE_DIRECTORY = """
@@ -51,10 +53,13 @@ async def test_qa_eight_processes_starting_together_apply_the_schema_once(
 
     assert [code for code, _, _ in results] == [0] * PROCESSES, [err for _, _, err in results]
     outputs = sorted(out.strip() for _, out, _ in results)
-    assert outputs.count("applied 0001_init.sql") == 1
+    # Exactly one process applies the whole set, each file once; the others find it done.
+    shipped = sorted(path.name for path in MIGRATIONS_DIR.glob("*.sql"))
+    applied = [line for out in outputs for line in out.splitlines() if line.startswith("applied ")]
+    assert sorted(applied) == [f"applied {name}" for name in shipped]
     assert outputs.count("database schema is up to date") == PROCESSES - 1
-    names = await fetch(fresh_schema.dsn(), "SELECT name FROM schema_migrations")
-    assert names == [("0001_init.sql",)]
+    names = await fetch(fresh_schema.dsn(), "SELECT name FROM schema_migrations ORDER BY name")
+    assert names == [(name,) for name in shipped]
 
 
 async def test_qa_eight_processes_apply_each_file_exactly_once(
