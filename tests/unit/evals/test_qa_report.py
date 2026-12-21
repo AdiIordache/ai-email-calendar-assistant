@@ -5,10 +5,6 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from evals.grader import grade_case, never_events, summarize
-from evals.loader import EvalCase, Expected, ReplyExpectation
-from evals.report import render_markdown
-
 from assistant.domain.models import (
     Action,
     ActionPlan,
@@ -25,6 +21,9 @@ from assistant.domain.models import (
     SlotStatus,
     TimeSlot,
 )
+from evals.grader import grade_case, never_events, summarize
+from evals.loader import EvalCase, Expected, ReplyExpectation
+from evals.report import render_markdown
 
 CET = timezone(timedelta(hours=1))
 START = datetime(2027, 1, 13, 10, 0, tzinfo=CET)

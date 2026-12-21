@@ -19,6 +19,8 @@ from email.utils import getaddresses, parseaddr
 from zoneinfo import ZoneInfo
 
 import pytest
+
+from assistant.domain.models import Language, PrimaryLabel, SlotStatus
 from evals.loader import (
     CASES_DIR,
     EXPECTED_FILE,
@@ -28,8 +30,6 @@ from evals.loader import (
     load_cases,
     load_context,
 )
-
-from assistant.domain.models import Language, PrimaryLabel, SlotStatus
 
 CASE_COUNT = 72
 MINIMUM_PER_LABEL = {

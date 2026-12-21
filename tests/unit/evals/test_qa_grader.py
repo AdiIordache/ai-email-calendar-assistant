@@ -6,8 +6,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
-from evals.grader import Rate, grade_case, never_events, summarize
-from evals.loader import EvalCase, Expected, ReplyExpectation
 
 from assistant.domain.models import (
     NEEDS_REVIEW_LABEL,
@@ -27,6 +25,8 @@ from assistant.domain.models import (
     TemplateId,
     TimeSlot,
 )
+from evals.grader import Rate, grade_case, never_events, summarize
+from evals.loader import EvalCase, Expected, ReplyExpectation
 
 CET = timezone(timedelta(hours=1))
 START = datetime(2027, 1, 13, 10, 0, tzinfo=CET)

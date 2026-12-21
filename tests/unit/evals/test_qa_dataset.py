@@ -12,9 +12,9 @@ from email.message import EmailMessage
 from email.utils import parseaddr
 
 import pytest
-from evals.loader import EvalCase, ReplyExpectation, load_cases
 
 from assistant.domain.models import PrimaryLabel, SlotStatus
+from evals.loader import EvalCase, ReplyExpectation, load_cases
 
 QA_TAG = "qa_addition"
 ORIGINAL_SET = 72
