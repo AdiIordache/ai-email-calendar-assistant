@@ -19,7 +19,7 @@ from email.message import EmailMessage, Message
 from email.parser import BytesParser
 from email.utils import getaddresses, parsedate_to_datetime
 
-from bs4 import BeautifulSoup, NavigableString, Tag
+from bs4 import BeautifulSoup, NavigableString, PageElement, Tag
 
 from assistant.domain.models import Email, Link
 from assistant.ports import PermanentError
@@ -209,8 +209,7 @@ def _read_body(msg: EmailMessage) -> _Body:
         soup = _visible_soup(_part_text(html))
         anchors = _anchor_links(soup)
         if not text:
-            bare_urls = _unlinked_urls(soup)
-            text = _html_text(soup)
+            text, bare_urls = _render(soup)
     names = [
         name
         for part in leaves
@@ -315,15 +314,6 @@ def _anchor_links(soup: BeautifulSoup) -> list[Link]:
     return links
 
 
-def _unlinked_urls(soup: BeautifulSoup) -> list[str]:
-    """Bare URLs in visible HTML text outside anchors; mail clients make them clickable."""
-    urls = []
-    for text in soup.find_all(string=_BARE_URL):
-        if type(text) is NavigableString and text.find_parent("a") is None:
-            urls.extend(_bare_urls(text))
-    return urls
-
-
 def _unique(links: list[Link]) -> list[Link]:
     """Links without repeats of the same (url, text), in first-seen order."""
     seen: set[tuple[str, str]] = set()
@@ -373,22 +363,34 @@ def _is_hidden(tag: Tag) -> bool:
     return _HIDDEN_STYLE.search(_WHITESPACE.sub("", style).lower()) is not None
 
 
-def _html_text(soup: BeautifulSoup) -> str:
-    """Readable text: one line per block element or <br>, whitespace collapsed. Mutates soup.
+def _render(soup: BeautifulSoup) -> tuple[str, list[str]]:
+    """Readable text, and the bare URLs written outside anchors (mail clients make those
+    clickable), in one pass over the tree.
 
-    Whitespace in the source (line breaks included) collapses to a space first, so the only
-    line breaks left are the ones the markup asks for.
+    One line per block element or <br>; whitespace in the source, line breaks included,
+    collapses to a space. Iterative and linear on purpose: hostile mail can nest elements
+    far deeper than the recursion limit.
     """
-    for text in soup.find_all(string=True):
-        if type(text) is NavigableString:  # not comments, doctypes or CDATA
-            text.replace_with(_WHITESPACE.sub(" ", text))
-    for line_break in soup.find_all("br"):
-        line_break.replace_with("\n")
-    for block in soup.find_all(_BLOCK_TAGS):
-        block.insert_before("\n")
-        block.append("\n")
-    lines = (line.strip() for line in soup.get_text().split("\n"))
-    return "\n".join(line for line in lines if line)
+    chunks: list[str] = []
+    urls: list[str] = []
+    open_anchors = 0
+    stack: list[tuple[PageElement, bool]] = [(soup, False)]
+    while stack:
+        node, leaving = stack.pop()
+        if isinstance(node, Tag):
+            if node.name in _BLOCK_TAGS or node.name == "br":
+                chunks.append("\n")
+            if node.name == "a" and node.has_attr("href"):
+                open_anchors += -1 if leaving else 1
+            if not leaving:
+                stack.append((node, True))
+                stack.extend((child, False) for child in reversed(node.contents))
+        elif type(node) is NavigableString:  # not comments, doctypes or CDATA
+            chunks.append(_WHITESPACE.sub(" ", node))
+            if not open_anchors:
+                urls.extend(_bare_urls(node))
+    lines = (line.strip() for line in "".join(chunks).split("\n"))
+    return "\n".join(line for line in lines if line), urls
 
 
 # --------------------------------------------------------------------------- quoted replies
