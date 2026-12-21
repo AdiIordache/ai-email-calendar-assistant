@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from zoneinfo import ZoneInfoNotFoundError
+
 import pytest
 from prometheus_client import CONTENT_TYPE_LATEST
 from prometheus_client.parser import text_string_to_metric_families
 
+from assistant.dashboard.app import create_app
 from assistant.ports import PermanentError, TransientError
 from assistant.store.memory import MemoryStore
-from tests.unit.dashboard.builders import FixedClock, approval, audit_entry
+from tests.unit.dashboard.builders import FixedClock, approval, audit_entry, settings
 from tests.unit.dashboard.client import CountingStore, FailingStore, html, make_client, seed
 
 CSP = (
@@ -220,3 +223,8 @@ def test_two_apps_keep_separate_metrics() -> None:
 
     assert "assistant_pending_approvals 1.0" in first
     assert "assistant_pending_approvals 0.0" in second
+
+
+def test_an_unknown_manager_time_zone_fails_when_the_app_is_built() -> None:
+    with pytest.raises(ZoneInfoNotFoundError):
+        create_app(MemoryStore(), settings(manager_timezone="Mars/Olympus_Mons"))
