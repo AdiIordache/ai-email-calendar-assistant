@@ -37,18 +37,20 @@ _TOKENS = [
     (re.compile(pattern), replacement)
     for pattern, replacement in (
         (r"(?i)\b(bearer|basic)\s+[^\s\"',;]+", rf"\1 {_HIDDEN}"),
-        (r"(?i)((?:api[_-]?key|token|secret|password))(\"?\s*[=:]\s*\"?)[^\s\"',;&]+",
+        (r"(?i)((?:api[_-]?key|token|secret|password))([\"')]?\s*[=:]\s*[\"'(]?)[^\s\"',;&)]+",
          rf"\1\2{_HIDDEN}"),
         (r"(://[^\s/:@]*:)[^\s/@]+@", rf"\1{_HIDDEN}@"),
-        (rf"{_WORD_START}(?:ya29\.|1//|sk-)[\w./~+-]{{4,}}", _HIDDEN),
+        (rf"{_WORD_START}(?:ya29\.|1//|sk-|GOCSPX-|AIza)[\w./~+-]{{4,}}", _HIDDEN),
         (rf"{_WORD_START}eyJ[\w-]+\.[\w-]+\.[\w-]*", _HIDDEN),
+        # An approval token by itself: 32 characters (domain.ids), not one kind of letter only.
+        (r"(?<![\w-])(?=[\w-]*[a-z])(?=[\w-]*[A-Z])(?=[\w-]*[\d_-])[\w-]{32}(?![\w-])", _HIDDEN),
         (r"(?i)(\[assistant approval )[^\]\s]+", rf"\1{_HIDDEN}"),
         (r"(\bRef: )[\w-]{16,}", rf"\1{_HIDDEN}"),
     )
 ]  # fmt: skip
 _BREAKS = r"\s<>\"'(),:;@\[\]"
 # Starts only where a word starts, so a long text without an "@" is read once.
-_ADDRESS = re.compile(rf"(?:\"[^\"@]{{1,200}}\"|(?<![^{_BREAKS}])[^{_BREAKS}]+)@(?=[\w.-])")
+_ADDRESS = re.compile(rf"(?:\"[^\"@]{{1,200}}\"|(?<![^{_BREAKS}])[^{_BREAKS}]+)(?:@|%40)(?=[\w.-])")
 
 
 def configure_logging(settings: Settings, *, stream: TextIO | None = None) -> None:
