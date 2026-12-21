@@ -109,7 +109,9 @@ async def test_a_negative_limit_or_offset_is_a_permanent_error(
         pytest.param({"updated_at": datetime(2026, 3, 2, 9, 0)}, id="updated_at"),
     ],
 )
-async def test_a_naive_time_is_a_permanent_error(store: Store, changes: dict[str, object]) -> None:
+async def test_a_naive_time_is_a_permanent_error(
+    store: Store, changes: dict[str, datetime]
+) -> None:
     with pytest.raises(PermanentError):
         await store.upsert_audit(audit_entry(**changes))
 

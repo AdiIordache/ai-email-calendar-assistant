@@ -36,7 +36,7 @@ from assistant.ports import PermanentError, Store, TransientError
 
 type Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
-CURSOR_KEY = "gmail_history_cursor"
+_CURSOR_KEY = "gmail_history_cursor"
 
 # Characters PostgreSQL cannot hold in text or jsonb.
 _UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
@@ -245,12 +245,12 @@ class PostgresStore(Store):
 
     async def get_cursor(self) -> str | None:
         row = await self._fetch_one(
-            "get_cursor", "SELECT value FROM kv WHERE key = %(key)s", {"key": CURSOR_KEY}
+            "get_cursor", "SELECT value FROM kv WHERE key = %(key)s", {"key": _CURSOR_KEY}
         )
         return None if row is None else str(row["value"])
 
     async def set_cursor(self, cursor: str) -> None:
-        await self._execute("set_cursor", _SET_CURSOR, {"key": CURSOR_KEY, "value": cursor})
+        await self._execute("set_cursor", _SET_CURSOR, {"key": _CURSOR_KEY, "value": cursor})
 
     # ------------------------------------------------------------------ processed messages
 

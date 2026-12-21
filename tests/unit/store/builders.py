@@ -25,7 +25,7 @@ NOW = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
 BERLIN = ZoneInfo("Europe/Berlin")
 
 
-def approval(request_id: str = "req-1", **changes: Any) -> ApprovalRequest:
+def approval(request_id: str = "req-1", /, **changes: Any) -> ApprovalRequest:
     request = ApprovalRequest(
         request_id=request_id,
         token=f"token-{request_id}-5f1c9a",
@@ -59,7 +59,7 @@ def approval(request_id: str = "req-1", **changes: Any) -> ApprovalRequest:
     return request.model_copy(update=changes)
 
 
-def audit_entry(message_id: str = "msg-1", **changes: Any) -> AuditEntry:
+def audit_entry(message_id: str = "msg-1", /, **changes: Any) -> AuditEntry:
     entry = AuditEntry(
         message_id=message_id,
         thread_id=f"thread-{message_id}",

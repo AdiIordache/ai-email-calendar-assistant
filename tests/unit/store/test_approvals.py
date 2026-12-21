@@ -172,7 +172,9 @@ async def test_deciding_or_threading_an_unknown_request_is_a_permanent_error(
         pytest.param({"decided_at": datetime(2026, 3, 2, 11, 0)}, id="decided_at"),
     ],
 )
-async def test_a_naive_time_is_a_permanent_error(store: Store, changes: dict[str, object]) -> None:
+async def test_a_naive_time_is_a_permanent_error(
+    store: Store, changes: dict[str, datetime]
+) -> None:
     with pytest.raises(PermanentError):
         await store.save_approval(approval(**changes))
 
