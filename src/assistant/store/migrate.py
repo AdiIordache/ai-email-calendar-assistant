@@ -15,6 +15,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 
 import psycopg
+from psycopg.rows import TupleRow
 
 from assistant.config import get_settings
 from assistant.store.postgres import database_error
@@ -55,7 +56,7 @@ def _sql_files(directory: Traversable) -> list[Traversable]:
     return sorted(found, key=lambda f: f.name)
 
 
-async def _apply(conn: psycopg.AsyncConnection[tuple[object, ...]], file: Traversable) -> None:
+async def _apply(conn: psycopg.AsyncConnection[TupleRow], file: Traversable) -> None:
     try:
         async with conn.transaction():
             await conn.execute(file.read_text(encoding="utf-8"))
