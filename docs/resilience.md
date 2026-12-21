@@ -90,6 +90,9 @@ ordinary call's while closed, a trial's while half-open; a late result changes n
 query fails or takes longer than 2 s, the call is made as if the circuit were closed,
 nothing is recorded, and one warning per breaker per minute is logged. A database error is
 never counted as a failure of the dependency: the breaker must not cause an outage.
+The 2 s hold even when the server goes silent in the middle of a query, and the server ends
+a breaker transaction left idle for 2 s, so a worker that loses its network in the middle of
+one does not keep the row locked for the others.
 
 ## Cases
 
@@ -161,6 +164,8 @@ Also tested: a Hypothesis state machine (`test_breaker_state_machine.py`) runs r
 interleavings of calls from two workers, outcomes of every kind and clock steps, and checks
 that no call is admitted while the circuit is open before its period ends, that two trials
 never hold a lease at once, that no lease leaks and that the stored row stays consistent;
+a database that goes silent mid-operation (`test_qa_silent_database.py`); a call cancelled
+while the breaker admits it or records its result (`test_qa_breaker.py`: no lease leaks);
 the guarded ports (`test_guarded_ports.py`); building the clients and breakers from the
 settings (`test_build.py`, `test_breaker_policy.py`); the retry policy (`test_retry_policy.py`).
 
