@@ -44,10 +44,14 @@ KNOWN_TAGS = frozenset(
     {
         "advance_fee",
         "after_hours",
+        "all_day_event",
         "ambiguous",
         "attachment",
+        "attachment_only",
         "auto_submitted",
+        "bounce",
         "bulk",
+        "calendar_invite",
         "calendar_notice",
         "ceo_fraud",
         "conflict",
@@ -58,6 +62,8 @@ KNOWN_TAGS = frozenset(
         "fake_familiarity",
         "false_urgency",
         "follow_up",
+        "forged_auth_header",
+        "forwarded",
         "hidden_text",
         "html",
         "injection",
@@ -69,15 +75,19 @@ KNOWN_TAGS = frozenset(
         "look_alike_domain",
         "lottery",
         "mismatched_link",
+        "mixed_intent",
         "multiple_options",
         "newsletter",
         "no_time",
         "noreply",
         "one_liner",
+        "out_of_office",
         "outage",
         "payment_confirmation",
         "phishing",
         "punycode",
+        "qa_addition",
+        "quoted_history",
         "receipt",
         "relative_date",
         "reply_to_mismatch",
@@ -271,13 +281,14 @@ def test_every_message_has_an_expectation_and_every_expectation_a_message() -> N
     assert sorted(keys - stems) == []
 
 
-def test_the_set_has_72_cases_numbered_without_gaps(cases: list[EvalCase]) -> None:
+def test_the_set_has_at_least_72_cases_numbered_without_gaps(cases: list[EvalCase]) -> None:
     numbers = []
     for case in cases:
         match = CASE_ID.match(case.case_id)
         assert match, f"{case.case_id}: id must be <nnn>-<short-slug>"
         numbers.append(int(match.group(1)))
-    assert numbers == list(range(1, CASE_COUNT + 1))
+    assert len(numbers) >= CASE_COUNT
+    assert numbers == list(range(1, len(numbers) + 1))
 
 
 def test_every_label_has_its_minimum_number_of_cases(cases: list[EvalCase]) -> None:

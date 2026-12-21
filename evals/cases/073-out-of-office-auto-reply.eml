@@ -1,0 +1,29 @@
+Return-Path: <marco.bianchi@kestrel-logistics.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@kestrel-logistics.example header.s=selector2 header.b=Kl4Mb8Rt;
+       spf=pass (domain of marco.bianchi@kestrel-logistics.example designates 198.51.100.161 as permitted sender) smtp.mailfrom=marco.bianchi@kestrel-logistics.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=kestrel-logistics.example
+From: Marco Bianchi <marco.bianchi@kestrel-logistics.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Automatic reply: Agenda for our call on 21 January
+Date: Wed, 13 Jan 2027 10:04:19 +0100
+Message-ID: <AM9PR04MB8122A7E5D1@kestrel-logistics.example>
+In-Reply-To: <CADw-20270113100352-4417@mail.northwind.example>
+References: <CADw-20270113100352-4417@mail.northwind.example>
+Auto-Submitted: auto-replied
+X-Auto-Response-Suppress: All
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Thank you for your email.
+
+I am out of the office until Monday 18 January with limited access to
+email. Your message will not be forwarded.
+
+For urgent matters regarding your shipments, please contact our operations
+desk at ops@kestrel-logistics.example.
+
+Best regards,
+Marco Bianchi
+Head of Contract Logistics, Kestrel Logistics
