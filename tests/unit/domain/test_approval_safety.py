@@ -1,12 +1,21 @@
-"""Manager-facing mail under hostile content: field length caps."""
+"""Manager-facing mail under hostile content: length caps and defanged links."""
 
 from __future__ import annotations
 
 import re
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from assistant.domain.approval import render_approval_request, render_manager_notification
+from assistant.domain.guardrails import (
+    BULK,
+    DMARC_FAIL,
+    RATE_LIMITED,
+    SECURITY_REASONS,
+    SUSPICIOUS_LINK,
+)
 
 from .builders import decision, email
 from .test_approval_render import PROPOSAL, TZ, event, request
@@ -100,3 +109,83 @@ def test_notification_fields_are_capped(label: str) -> None:
     found = fields(render_notification("x" * 1000, address="x" * 1000))
 
     assert found[label] == ["x" * (LIMIT - 1) + "…"]
+
+
+# --------------------------------------------------------------------------- defanged links
+
+LINKS = "Click https://evil.test/login or www.evil.test"
+DESCRIPTIVE_LABELS = ("Sender name", "Subject", "Summary", "Title", "Location", "Note")
+EXACT_LABELS = ("From", "Attendees", "Reply subject")
+HOST_LIKE = re.compile(r"(?:[^\W_]|-)+(?:\.(?:[^\W_]|-)+)*\.[^\W\d_]{2,}")
+
+
+def test_descriptive_fields_have_their_links_defanged() -> None:
+    found = fields(render_all(LINKS))
+
+    for label in DESCRIPTIVE_LABELS:
+        assert found[label] == ["Click hxxps[:]//evil.test/login or www[.]evil.test"], label
+
+
+def test_with_a_security_reason_host_names_are_defanged_too() -> None:
+    found = fields(render_all(LINKS, reasons=(SUSPICIOUS_LINK,)))
+
+    for label in DESCRIPTIVE_LABELS:
+        assert found[label] == ["Click hxxps[:]//evil[.]test/login or www[.]evil[.]test"], label
+
+
+@pytest.mark.parametrize("reason", sorted(SECURITY_REASONS))
+def test_every_security_reason_defangs_host_names(reason: str) -> None:
+    found = fields(render_all("see evil.test", reasons=(reason,)))
+
+    assert found["Summary"] == ["see evil[.]test"]
+
+
+def test_other_block_reasons_leave_host_names_alone() -> None:
+    found = fields(render_all("see evil.test", reasons=(BULK, RATE_LIMITED)))
+
+    assert found["Summary"] == ["see evil.test"]
+
+
+def test_addresses_and_the_draft_are_shown_exactly() -> None:
+    body = render_all(LINKS, address="jane@evil.test", reasons=(SUSPICIOUS_LINK,))
+    found = fields(body)
+
+    assert found["From"] == ["jane@evil.test"]
+    assert found["Attendees"] == [LINKS]
+    assert found["Reply subject"] == [LINKS]
+    assert f"| {LINKS}" in body.splitlines()
+    assert "- Send the reply below to jane@evil.test, confirming the meeting." in body
+
+
+def test_notification_fields_are_defanged_but_the_address_is_not() -> None:
+    found = fields(render_notification(LINKS, address="jane@evil.test", reasons=(DMARC_FAIL,)))
+
+    assert found["From"] == ["jane@evil.test"]
+    for label in ("Sender name", "Subject", "Summary"):
+        assert found[label] == ["Click hxxps[:]//evil[.]test/login or www[.]evil[.]test"]
+
+
+link_heavy = st.lists(
+    st.one_of(
+        st.characters(),
+        st.sampled_from(["https://", "HTTP://", "ftp://", "www.", "evil", ".test", "/a.b", "-"]),
+        st.sampled_from([*".:/w \u3002"]),
+    ),
+    max_size=120,
+).map("".join)
+
+
+@settings(max_examples=150, deadline=None)
+@given(text=link_heavy, suspicious=st.booleans())
+def test_no_descriptive_field_ever_carries_a_live_link(text: str, suspicious: bool) -> None:
+    reasons = (SUSPICIOUS_LINK,) if suspicious else ()
+
+    for body in (render_all(text, reasons=reasons), render_notification(text, reasons=reasons)):
+        for label, values in fields(body).items():
+            for value in values:
+                assert len(value) <= LIMIT or label == "Attendees"
+                if label in EXACT_LABELS:
+                    continue
+                assert "://" not in value, (label, value)
+                if suspicious:
+                    assert HOST_LIKE.search(value) is None, (label, value)

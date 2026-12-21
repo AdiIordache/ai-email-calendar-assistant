@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 
 import pytest
@@ -9,7 +10,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from assistant.domain.models import Language, TemplateId
-from assistant.domain.templates import render_template, reply_subject, single_line
+from assistant.domain.templates import defang_links, render_template, reply_subject, single_line
 
 MANAGER = "Max Mustermann"
 
@@ -71,6 +72,70 @@ def test_single_line_never_contains_line_breaks_or_control_characters(text: str)
     assert len(result.splitlines()) <= 1
     assert all(unicodedata.category(ch) not in {"Cc", "Cf", "Cs"} for ch in result)
     assert "  " not in result
+
+
+# --------------------------------------------------------------------------- defanging
+
+# A host name with an optional path: two or more labels, the last of at least two letters.
+HOST_LIKE = re.compile(r"(?:[^\W_]|-)+(?:\.(?:[^\W_]|-)+)*\.[^\W\d_]{2,}")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("see https://evil.test/a", "see hxxps[:]//evil.test/a"),
+        ("HTTP://Evil.test", "hxxp[:]//Evil.test"),
+        ("hTtPs://x.test", "hxxps[:]//x.test"),
+        ("ftp://files.test", "ftp[:]//files.test"),
+        ("www.evil.test", "www[.]evil.test"),
+        ("WWW.Evil.test", "WWW[.]Evil.test"),
+        ("Meeting on Monday. See you", "Meeting on Monday. See you"),
+    ],
+)
+def test_links_are_always_defanged(text: str, expected: str) -> None:
+    assert defang_links(text, strict=False) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("log in at evil.test/login now", "log in at evil[.]test/login now"),
+        ("www.evil.test", "www[.]evil[.]test"),
+        (
+            "https://a.b-c.example.co.uk/x.html",
+            "hxxps[:]//a[.]b-c[.]example[.]co[.]uk/x[.]html",
+        ),
+        ("jane@evil.test", "jane@evil[.]test"),
+        ("bücher.de", "bücher[.]de"),
+        ("evil\u3002test and evil\uff0etest", "evil[.]test and evil[.]test"),
+        ("Monday. See you", "Monday. See you"),
+    ],
+)
+def test_with_a_security_reason_every_host_dot_is_defanged(text: str, expected: str) -> None:
+    assert defang_links(text, strict=True) == expected
+
+
+url_ish = st.lists(
+    st.one_of(
+        st.characters(),
+        st.sampled_from([*"ab.-/:w \u3002", "https://", "HTTP://", "www.", ".com", "[.]", "[:]//"]),
+    ),
+    max_size=40,
+).map("".join)
+
+
+@given(url_ish, st.booleans())
+def test_defanged_text_has_no_scheme_separator_and_is_stable(text: str, strict: bool) -> None:
+    result = defang_links(text, strict=strict)
+
+    assert "://" not in result
+    assert "www." not in result.lower()
+    assert defang_links(result, strict=strict) == result
+
+
+@given(url_ish)
+def test_strictly_defanged_text_has_no_host_with_a_bare_dot(text: str) -> None:
+    assert HOST_LIKE.search(defang_links(text, strict=True)) is None
 
 
 # --------------------------------------------------------------------------- subjects
