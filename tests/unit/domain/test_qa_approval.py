@@ -286,7 +286,6 @@ def test_a_verdict_typed_inside_an_unmarked_quote_is_not_read() -> None:
         "APPROVE\u00a0!",  # no-break space before the punctuation
         "APPROVE \u2026",  # ellipsis
         "APPROVE\u3002",  # ideographic full stop
-        "\u2068APPROVE\u2069",  # bidi isolate left in by a client
         "APPROVE\u0301",  # combining accent
         "A\u0336PPROVE",  # strikethrough overlay
         "APPROVE\tREJECT",
@@ -296,6 +295,11 @@ def test_a_verdict_typed_inside_an_unmarked_quote_is_not_read() -> None:
 )
 def test_look_alike_verdicts_are_unclear(body: str) -> None:
     assert parse_verdict(body) is UNCLEAR
+
+
+def test_a_bidi_isolate_left_in_by_a_client_is_ignored() -> None:
+    # Changed on purpose: every invisible format character (category Cf) is now removed.
+    assert parse_verdict("\u2068APPROVE\u2069") is APPROVE
 
 
 # --------------------------------------------------------------------------- authenticity

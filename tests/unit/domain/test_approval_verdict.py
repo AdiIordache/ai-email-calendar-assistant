@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import time
+from random import Random
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -99,6 +102,55 @@ def test_zero_width_characters_and_a_byte_order_mark_are_ignored() -> None:
     assert parse_verdict("\ufeffAPPROVE") is APPROVE
     assert parse_verdict("AP\u200bPRO\u200c\u200dVE\u2060") is APPROVE
     assert parse_verdict("\u200b\n\ufeff\nREJECT") is REJECT
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "\u200eAPPROVE",  # left-to-right mark
+        "\u200fAPPROVE\u200e",  # right-to-left mark
+        "AP\u00adPROVE",  # soft hyphen
+        "\u2061APPROVE\u2064",  # invisible operators
+        "\u2068APPROVE\u2069",  # bidi isolates
+        "\U000e0041APPROVE",  # tag character
+    ],
+)
+def test_every_invisible_format_character_is_ignored(body: str) -> None:
+    assert parse_verdict(body) is APPROVE
+
+
+def test_a_format_character_does_not_hide_a_quote_mark() -> None:
+    assert parse_verdict("\u200e> APPROVE") is UNCLEAR
+
+
+@given(st.lists(st.characters(categories=["Cf"]), max_size=10), st.randoms())
+def test_format_characters_anywhere_in_the_word_are_ignored(
+    invisible: list[str], rng: Random
+) -> None:
+    letters = list("Reject")
+    for ch in invisible:
+        letters.insert(rng.randint(0, len(letters)), ch)
+
+    assert parse_verdict("".join(letters)) is REJECT
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Am " + " schrieb" * 125_000,
+        "On " + " wrote" * 170_000,
+        "-" * 1_000_000,
+        "From:" + "x" * 1_000_000,
+        "\u200e" * 1_000_000 + "APPROVE",
+        "APPROVE" + "!" * 1_000_000,
+    ],
+)
+def test_a_one_megabyte_hostile_line_is_read_in_linear_time(line: str) -> None:
+    started = time.perf_counter()
+
+    parse_verdict(f"{line}\nAPPROVE")
+
+    assert time.perf_counter() - started < 1.0
 
 
 @given(st.text())
