@@ -50,7 +50,7 @@ HOSTILE_IDS = [
     "//evil.example/x",
     "a/b?c=d#e f",
     "id\u202eexe.txt",
-    "x" * 3000,
+    "x" * 1000,  # the longest id the store takes
 ]
 
 # Elements a page may contain: anything else would be injected.

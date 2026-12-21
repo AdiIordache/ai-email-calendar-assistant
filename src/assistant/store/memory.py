@@ -167,9 +167,12 @@ class MemoryStore(Store):
             decided = current.model_copy(update={"status": status, "decided_at": decided_at})
             self._approvals[request_id] = _approval_json(decided)
 
-    async def list_approvals(self, status: ApprovalStatus | None = None) -> list[ApprovalRequest]:
+    async def list_approvals(
+        self, status: ApprovalStatus | None = None, limit: int | None = None
+    ) -> list[ApprovalRequest]:
+        require_page("list_approvals", limit=limit)
         matching = [r for r in self._all_approvals() if status is None or r.status is status]
-        return sorted(matching, key=_newest_order, reverse=True)
+        return sorted(matching, key=_newest_order, reverse=True)[:limit]
 
     def _approval(self, request_id: str) -> ApprovalRequest | None:
         require_key(request_id=request_id)
@@ -200,7 +203,7 @@ class MemoryStore(Store):
         return self._audit_entry(message_id)
 
     async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
-        require_page(limit, offset)
+        require_page("list_audit", limit=limit, offset=offset)
         entries = [AuditEntry.model_validate_json(text) for text in self._audit.values()]
         # Same order as PostgresStore: update time, then message id in byte order.
         entries.sort(key=lambda e: (e.updated_at, e.message_id), reverse=True)

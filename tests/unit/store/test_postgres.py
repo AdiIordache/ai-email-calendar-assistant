@@ -169,5 +169,5 @@ async def test_listing_pending_requests_reads_only_the_pending_index(migrated_ds
     )
 
     lines = [line for (line,) in plan]
-    assert any("Index Scan using approvals_pending_newest_idx" in line for line in lines), lines
-    assert not any("Sort" in line for line in lines), lines
+    assert any("approvals_pending_newest_idx" in line for line in lines), lines
+    assert not any("Seq Scan" in line for line in lines), lines

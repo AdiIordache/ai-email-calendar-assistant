@@ -241,10 +241,10 @@ def require_aware(**moments: datetime | None) -> None:
             raise PermanentError(f"{name} is outside the years 1 to 9999 in UTC")
 
 
-def require_page(limit: int, offset: int) -> None:
-    """Refuse page bounds a LIMIT or OFFSET cannot take."""
-    if not (0 <= limit <= _BIGINT_MAX and 0 <= offset <= _BIGINT_MAX):
-        raise PermanentError("list_audit: limit and offset must be between 0 and 2**63 - 1")
+def require_page(operation: str, *, limit: int | None, offset: int = 0) -> None:
+    """Refuse page bounds a LIMIT or OFFSET cannot take. ``limit=None`` is no limit."""
+    if any(not 0 <= bound <= _BIGINT_MAX for bound in (limit or 0, offset)):
+        raise PermanentError(f"{operation}: page bounds must be between 0 and 2**63 - 1")
 
 
 def as_utc(moment: datetime) -> datetime:
@@ -430,17 +430,16 @@ class PostgresStore(Store):
         if row is None or not row["known"]:
             raise PermanentError(f"set_approval_status: unknown request {request_id!r}")
 
-    async def list_approvals(self, status: ApprovalStatus | None = None) -> list[ApprovalRequest]:
-        if status is None:
-            rows = await self._fetch_all(
-                "list_approvals", _SELECT_APPROVALS + _NEWEST_APPROVALS_FIRST, {}
-            )
-        else:
-            rows = await self._fetch_all(
-                "list_approvals",
-                _SELECT_APPROVALS + " WHERE status = %(status)s" + _NEWEST_APPROVALS_FIRST,
-                {"status": status.value},
-            )
+    async def list_approvals(
+        self, status: ApprovalStatus | None = None, limit: int | None = None
+    ) -> list[ApprovalRequest]:
+        require_page("list_approvals", limit=limit)
+        where = "" if status is None else " WHERE status = %(status)s"
+        rows = await self._fetch_all(
+            "list_approvals",
+            _SELECT_APPROVALS + where + _NEWEST_APPROVALS_FIRST + " LIMIT %(limit)s",
+            {"status": status and status.value, "limit": limit},  # LIMIT NULL is no limit
+        )
         return [_approval_from_row(row) for row in rows]
 
     async def _approval(self, operation: str, where: str, value: str) -> ApprovalRequest | None:
@@ -466,7 +465,7 @@ class PostgresStore(Store):
         return None if row is None else _audit_from_row(row)
 
     async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
-        require_page(limit, offset)
+        require_page("list_audit", limit=limit, offset=offset)
         rows = await self._fetch_all(
             "list_audit",
             _SELECT_AUDIT
