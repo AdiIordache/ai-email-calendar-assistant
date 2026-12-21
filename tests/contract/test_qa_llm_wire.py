@@ -517,14 +517,8 @@ async def test_model_refusals_are_content_refused(name: str, extra: dict[str, An
 
 
 @PROVIDERS
-@pytest.mark.parametrize(
-    "extra",
-    [{"stop_reason": "max_tokens"}, {"finish_reason": "length"}],
-    ids=["max_tokens", "length"],
-)
-async def test_truncated_answers_stay_plain_permanent(name: str, extra: dict[str, Any]) -> None:
-    if ("stop_reason" in extra) != (name == "anthropic"):
-        pytest.skip("not this provider's field")
+async def test_truncated_answers_stay_plain_permanent(name: str) -> None:
+    extra = {"stop_reason": "max_tokens"} if name == "anthropic" else {"finish_reason": "length"}
 
     raised = await _raised(name, _ok(name, '{"primary_label": "TA', **extra))
 
