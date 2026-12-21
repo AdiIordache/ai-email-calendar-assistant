@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -13,6 +14,7 @@ from assistant.google.fake_gmail import FakeGmail
 from assistant.ports import NotFoundError, PermanentError, TransientError
 
 OWN = "assistant@example.com"
+KEY = "reply-1@assistant.example.com"
 NOW = datetime(2026, 12, 21, 9, 30, tzinfo=UTC)
 
 
@@ -257,7 +259,11 @@ async def test_a_sent_mail_is_recorded_and_appears_in_the_mailbox(gmail: FakeGma
     assert stored.to == ["bob@client.example.com"]
     assert stored.subject == "Re: Meeting next week"
     assert stored.body_text == "Thanks, Tuesday works."
-    assert stored.rfc822_message_id == "<reply-1@assistant.example.com>"
+    # Like Gmail: its own Message-ID replaces ours; the key travels in X-Assistant-Key.
+    assert stored.rfc822_message_id is not None
+    assert re.fullmatch(r"<fake-[0-9a-f]+@mail\.gmail\.com>", stored.rfc822_message_id)
+    assert stored.headers["message-id"] == stored.rfc822_message_id
+    assert stored.headers["x-assistant-key"] == "reply-1@assistant.example.com"
     assert stored.date == NOW
     assert stored.headers["x-assistant-token"] == "tok-1"
     assert stored.headers["auto-submitted"] == "auto-replied"
@@ -338,10 +344,10 @@ async def test_sending_into_an_unknown_thread_is_a_permanent_error(gmail: FakeGm
     assert gmail.sent == []
 
 
-async def test_mail_to_the_own_address_also_lands_in_the_inbox(gmail: FakeGmail) -> None:
+async def test_mail_to_the_own_address_also_lands_in_the_inbox_unread(gmail: FakeGmail) -> None:
     sent = await gmail.send(_mail(to="The Assistant <ASSISTANT@example.com>"))
 
-    assert gmail.labels_of(sent.message_id) == {"SENT", "INBOX"}
+    assert gmail.labels_of(sent.message_id) == {"SENT", "INBOX", "UNREAD"}
 
 
 async def test_sending_the_same_message_id_twice_fails_the_test(gmail: FakeGmail) -> None:
@@ -373,42 +379,85 @@ async def test_the_same_guards_as_the_real_adapter_apply(
 # --------------------------------------------------------------------------- find_sent
 
 
-@pytest.mark.parametrize(
-    "lookup", ["<reply-1@assistant.example.com>", "reply-1@assistant.example.com"]
-)
-async def test_find_sent_finds_a_sent_mail_by_message_id(lookup: str, gmail: FakeGmail) -> None:
+@pytest.mark.parametrize("lookup", [KEY, f"<{KEY}>"])
+async def test_find_sent_finds_a_sent_mail_by_its_key(lookup: str, gmail: FakeGmail) -> None:
     sent = await gmail.send(_mail())
 
     assert await gmail.find_sent(lookup) == sent
 
 
+async def test_find_sent_with_the_thread_finds_a_reply_in_it(gmail: FakeGmail) -> None:
+    gmail.deliver(_inbound(thread_id="t1"))
+    sent = await gmail.send(_mail(thread_id="t1", in_reply_to="<inbound-1@client.example.com>"))
+
+    assert sent.thread_id == "t1"
+    assert await gmail.find_sent(KEY, thread_id="t1") == sent
+
+
+async def test_find_sent_finds_a_reply_gmail_put_in_a_new_thread(gmail: FakeGmail) -> None:
+    gmail.deliver(_inbound(thread_id="t1"))
+    sent = await gmail.send(_mail(thread_id="t1", subject="Something else"))
+
+    assert sent.thread_id != "t1"
+    assert await gmail.find_sent(KEY, thread_id="t1") == sent
+
+
 async def test_find_sent_still_finds_a_trashed_mail(gmail: FakeGmail) -> None:
     sent = await gmail.send(_mail())
-    await gmail.modify_labels(sent.message_id, ["TRASH"], ["SENT"])
+    await gmail.modify_labels(sent.message_id, ["TRASH"], [])
 
-    assert await gmail.find_sent("<reply-1@assistant.example.com>") == sent
+    assert await gmail.find_sent(KEY) == sent
+
+
+async def test_a_copied_key_on_mail_from_outside_never_matches(gmail: FakeGmail) -> None:
+    gmail.deliver(_inbound(thread_id="t1", headers={"x-assistant-key": KEY}))
+
+    assert await gmail.find_sent(KEY) is None
+    assert await gmail.find_sent(KEY, thread_id="t1") is None
 
 
 async def test_find_sent_returns_the_newest_match(gmail: FakeGmail) -> None:
-    # Gmail search lists newest first and the adapter takes the first result. Two copies
-    # only exist when a mail with this Message-ID also came in, e.g. a send to the inbox.
-    gmail.deliver(_inbound(rfc822_message_id="<reply-1@assistant.example.com>"))
+    # A copy sent earlier by hand with the same key, then the assistant's own send.
+    gmail.deliver(_inbound(label_ids=["SENT"], from_address=OWN, headers={"x-assistant-key": KEY}))
     sent = await gmail.send(_mail())
 
-    assert await gmail.find_sent("<reply-1@assistant.example.com>") == sent
+    assert await gmail.find_sent(KEY) == sent
 
 
-async def test_find_sent_returns_none_for_an_unknown_message_id(gmail: FakeGmail) -> None:
+async def test_find_sent_without_a_thread_looks_back_three_days(gmail: FakeGmail) -> None:
+    now = [NOW]
+    gmail = FakeGmail(OWN, clock=lambda: now[0])
+    sent = await gmail.send(_mail())
+
+    now[0] = NOW + timedelta(days=3) - timedelta(minutes=1)
+    assert await gmail.find_sent(KEY) == sent
+    now[0] = NOW + timedelta(days=3, minutes=1)
+    assert await gmail.find_sent(KEY) is None
+    assert await gmail.find_sent(KEY, thread_id=sent.thread_id) == sent  # the thread: no limit
+
+
+async def test_find_sent_without_a_thread_reads_at_most_100_sent_messages(
+    gmail: FakeGmail,
+) -> None:
+    sent = await gmail.send(_mail())
+    for n in range(100):
+        await gmail.send(_mail(message_id=f"<later-{n}@assistant.example.com>"))
+
+    assert await gmail.find_sent(KEY) is None
+    assert await gmail.find_sent(KEY, thread_id=sent.thread_id) == sent
+
+
+async def test_find_sent_returns_none_for_an_unknown_key(gmail: FakeGmail) -> None:
     await gmail.send(_mail())
 
     assert await gmail.find_sent("<other@assistant.example.com>") is None
 
 
-async def test_find_sent_refuses_ids_with_whitespace_or_quotes(gmail: FakeGmail) -> None:
+async def test_find_sent_refuses_keys_with_whitespace_or_quotes(gmail: FakeGmail) -> None:
     with pytest.raises(PermanentError):
         await gmail.find_sent("<a b@assistant.example.com>")
     with pytest.raises(PermanentError):
-        await gmail.find_sent('<"a"@assistant.example.com>')
+        await gmail.find_sent('<"a"@assistant.example.com>', thread_id="t1")
 
 
 # --------------------------------------------------------------------------- failure injection

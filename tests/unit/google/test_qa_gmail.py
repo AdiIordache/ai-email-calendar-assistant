@@ -187,7 +187,7 @@ async def test_domain_literal_and_dotless_recipients_are_refused(
         "Content-Disposition",
         "content-language",
         "CONTENT-ID",
-        "Message-ID",
+        "Message-ID",  # Gmail replaces it
         "X-Assistant-Key",
         "x-assistant-key",
     ],
@@ -263,21 +263,21 @@ async def test_message_ids_that_would_not_survive_unchanged_are_refused(
     assert service.calls == []
 
 
-async def test_the_deterministic_message_id_goes_out_unchanged_and_is_searched_as_sent(
+async def test_the_deterministic_key_goes_out_verbatim_on_one_line(
     service: FakeGmailService, adapter: GmailAdapter
 ) -> None:
+    # Longer than a 78-character line: the stdlib would write it as encoded words, and
+    # the lookup compares the value Gmail stores.
+    key = f"assistant.{DIGEST}@assistant.example-company-domain.com"
     service.respond("messages.send", SENT)
-    service.respond("messages.list", {"messages": [SENT]})
 
-    await adapter.send(_mail())
-    found = await adapter.find_sent(REAL_ID)
+    await adapter.send(_mail(message_id=f"<{key}>"))
 
     raw, message = _wire(service)
-    assert f"Message-ID: {REAL_ID}\r\n".encode() in raw
-    assert message["Message-ID"] == REAL_ID
-    [search] = service.kwargs_of("messages.list")
-    assert search["q"] == f"rfc822msgid:{REAL_ID[1:-1]}"
-    assert found is not None
+    assert f"\r\nX-Assistant-Key: {key}\r\n".encode() in raw
+    assert message["X-Assistant-Key"] == key
+    assert "Message-ID" not in message
+    assert b"=?" not in raw.split(b"\r\n\r\n")[0]
 
 
 @pytest.mark.parametrize(

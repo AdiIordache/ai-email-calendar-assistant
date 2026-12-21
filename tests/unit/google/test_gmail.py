@@ -18,7 +18,7 @@ import threading
 from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from typing import Any
 
@@ -70,7 +70,7 @@ class _Request:
 
 
 class _Resource:
-    _CHILDREN = frozenset({"messages", "history", "labels"})
+    _CHILDREN = frozenset({"messages", "history", "labels", "threads"})
 
     def __init__(self, service: FakeGmailService, path: tuple[str, ...]) -> None:
         self._service = service
@@ -1068,7 +1068,9 @@ async def test_a_reply_is_sent_as_plain_utf8_text_with_threading_headers(
     message = _sent_message(service)
     assert message["To"] == "Bob Sender <bob@example.com>"
     assert message["Subject"] == "Re: Termin nächste Woche"
-    assert message["Message-ID"].strip() == "<reply.abc123@assistant.example.com>"
+    # Gmail replaces any Message-ID; the idempotency key travels in its own header.
+    assert "Message-ID" not in message
+    assert message["X-Assistant-Key"] == "reply.abc123@assistant.example.com"
     assert message["In-Reply-To"] == "<orig-1@example.com>"
     assert message["References"] == "<root@example.com> <orig-1@example.com>"
     assert message.get_content_type() == "text/plain"
@@ -1246,9 +1248,10 @@ async def test_extra_headers_cannot_set_reserved_headers(
         '<"reply"@assistant.example.com>',
         "<a@example.com> <b@example.com>",
         "<a@b@example.com>",
+        f"<{'k' * 900}@assistant.example.com>",  # the header line would pass 998 octets
     ],
 )
-async def test_the_message_id_must_be_a_bracketed_id_that_find_sent_can_search(
+async def test_the_idempotency_key_must_be_a_bracketed_dot_atom_id(
     message_id: str, service: FakeGmailService, adapter: GmailAdapter
 ) -> None:
     with pytest.raises(PermanentError):
@@ -1278,44 +1281,200 @@ async def test_send_failures_are_mapped(
 
 # --------------------------------------------------------------------------- find_sent
 
+KEY = "reply.abc123@assistant.example.com"
+NOW = datetime(2026, 12, 21, 9, 30, tzinfo=UTC)
+RECENT_MS = str(int((NOW - timedelta(hours=1)).timestamp() * 1000))
+OLD_MS = str(int((NOW - timedelta(days=3, minutes=1)).timestamp() * 1000))
 
-async def test_find_sent_searches_by_message_id_including_spam_and_trash(
-    service: FakeGmailService, adapter: GmailAdapter
+
+def _metadata(
+    message_id: str,
+    *,
+    key: str | None = None,
+    labels: tuple[str, ...] = ("SENT",),
+    internal_date: str = RECENT_MS,
+    thread_id: str = "t1",
+    header_name: str = "X-Assistant-Key",
+) -> dict[str, Any]:
+    headers = [] if key is None else [{"name": header_name, "value": key}]
+    return {
+        "id": message_id,
+        "threadId": thread_id,
+        "labelIds": list(labels),
+        "internalDate": internal_date,
+        "payload": {"headers": headers},
+    }
+
+
+@pytest.fixture
+def clocked(service: FakeGmailService, parser: RecordingParser) -> GmailAdapter:
+    return GmailAdapter(service, parser=parser, clock=lambda: NOW)
+
+
+async def test_find_sent_with_a_thread_reads_only_that_thread(
+    service: FakeGmailService, clocked: GmailAdapter
 ) -> None:
     service.respond(
-        "messages.list", {"messages": [{"id": "s1", "threadId": "t1"}], "resultSizeEstimate": 1}
+        "threads.get",
+        {
+            "id": "t1",
+            "messages": [
+                _metadata("in1", labels=("INBOX",)),
+                _metadata("s1", key=KEY),
+                _metadata("in2", labels=("INBOX", "UNREAD")),
+            ],
+        },
     )
 
-    found = await adapter.find_sent("<reply.abc123@assistant.example.com>")
+    found = await clocked.find_sent(f"<{KEY}>", thread_id="t1")
 
     assert found == SentMessage(message_id="s1", thread_id="t1")
-    assert service.kwargs_of("messages.list") == [
-        {
-            "userId": "me",
-            "q": "rfc822msgid:reply.abc123@assistant.example.com",
-            "maxResults": 1,
-            "includeSpamTrash": True,
-        }
+    assert service.calls == [
+        Call(
+            "threads.get",
+            {
+                "userId": "me",
+                "id": "t1",
+                "format": "metadata",
+                "metadataHeaders": ["X-Assistant-Key"],
+            },
+        )
     ]
 
 
-async def test_find_sent_accepts_an_id_without_angle_brackets(
-    service: FakeGmailService, adapter: GmailAdapter
+async def test_a_copied_key_on_mail_from_outside_never_matches(
+    service: FakeGmailService, clocked: GmailAdapter
 ) -> None:
-    service.respond("messages.list", {"resultSizeEstimate": 0})
+    # Someone quotes the header in a reply: it arrives in the thread, but not as SENT.
+    service.respond(
+        "threads.get", {"id": "t1", "messages": [_metadata("in1", key=KEY, labels=("INBOX",))]}
+    )
+    service.respond("messages.list", {"messages": [{"id": "in1", "threadId": "t1"}]})
+    service.respond("messages.get", _metadata("in1", key=KEY, labels=("INBOX",)))
 
-    await adapter.find_sent("reply.abc123@assistant.example.com")
-
-    [kwargs] = service.kwargs_of("messages.list")
-    assert kwargs["q"] == "rfc822msgid:reply.abc123@assistant.example.com"
+    assert await clocked.find_sent(KEY, thread_id="t1") is None
 
 
-async def test_find_sent_returns_none_when_nothing_matches(
-    service: FakeGmailService, adapter: GmailAdapter
+async def test_a_reply_gmail_put_in_a_new_thread_is_still_found(
+    service: FakeGmailService, clocked: GmailAdapter
 ) -> None:
-    service.respond("messages.list", {"resultSizeEstimate": 0})
+    # Gmail starts a new thread when the subject or the reply headers do not match; the
+    # lookup then goes on to the recent sent mail instead of sending a second copy.
+    service.respond("threads.get", {"id": "t1", "messages": [_metadata("in1", labels=("INBOX",))]})
+    service.respond("messages.list", {"messages": [{"id": "s9", "threadId": "t9"}]})
+    service.respond("messages.get", _metadata("s9", key=KEY, thread_id="t9"))
 
-    assert await adapter.find_sent("<never-sent@assistant.example.com>") is None
+    found = await clocked.find_sent(KEY, thread_id="t1")
+
+    assert found == SentMessage(message_id="s9", thread_id="t9")
+    assert service.methods == ["threads.get", "messages.list", "messages.get"]
+
+
+async def test_a_thread_that_no_longer_exists_falls_back_to_the_recent_sent_mail(
+    service: FakeGmailService, clocked: GmailAdapter
+) -> None:
+    service.respond("threads.get", http_error(404))
+    service.respond("messages.list", {})
+
+    assert await clocked.find_sent(KEY, thread_id="gone") is None
+    assert service.methods == ["threads.get", "messages.list"]
+
+
+async def test_find_sent_without_a_thread_reads_the_newest_sent_mail_by_label(
+    service: FakeGmailService, clocked: GmailAdapter
+) -> None:
+    service.respond(
+        "messages.list",
+        {
+            "messages": [
+                {"id": "s3", "threadId": "t3"},
+                {"id": "s2", "threadId": "t2"},
+                {"id": "s1", "threadId": "t1"},
+            ]
+        },
+    )
+    service.respond(
+        "messages.get",
+        _metadata("s3", key="other@assistant.example.com", thread_id="t3"),
+        _metadata("s2", key=KEY, thread_id="t2", header_name="x-assistant-key"),
+    )
+
+    found = await clocked.find_sent(KEY)
+
+    assert found == SentMessage(message_id="s2", thread_id="t2")
+    # A label listing, not a search: it does not wait for the search index.
+    assert service.kwargs_of("messages.list") == [
+        {"userId": "me", "labelIds": ["SENT"], "maxResults": 50, "includeSpamTrash": True}
+    ]
+    assert service.kwargs_of("messages.get") == [
+        {
+            "userId": "me",
+            "id": message_id,
+            "format": "metadata",
+            "metadataHeaders": ["X-Assistant-Key"],
+        }
+        for message_id in ("s3", "s2")
+    ]
+
+
+async def test_find_sent_stops_at_sent_mail_older_than_three_days(
+    service: FakeGmailService, clocked: GmailAdapter
+) -> None:
+    service.respond(
+        "messages.list",
+        {
+            "messages": [
+                {"id": "s3", "threadId": "t"},
+                {"id": "s2", "threadId": "t"},
+                {"id": "s1", "threadId": "t"},
+            ],
+            "nextPageToken": "p2",
+        },
+    )
+    service.respond("messages.get", _metadata("s3"), _metadata("s2", internal_date=OLD_MS))
+
+    assert await clocked.find_sent(KEY) is None
+    assert service.methods == ["messages.list", "messages.get", "messages.get"]
+
+
+async def test_find_sent_reads_at_most_100_sent_messages_in_pages_of_50(
+    service: FakeGmailService, clocked: GmailAdapter
+) -> None:
+    def page(first: int, token: str) -> dict[str, Any]:
+        ids = [{"id": f"s{n}", "threadId": "t"} for n in range(first, first + 50)]
+        return {"messages": ids, "nextPageToken": token}
+
+    service.respond("messages.list", page(0, "p2"), page(50, "p3"))
+    service.respond("messages.get", *[_metadata(f"s{n}") for n in range(100)])
+
+    assert await clocked.find_sent(KEY) is None
+    assert [kwargs.get("pageToken") for kwargs in service.kwargs_of("messages.list")] == [
+        None,
+        "p2",
+    ]
+    assert len(service.kwargs_of("messages.get")) == 100
+
+
+async def test_sent_mail_deleted_while_it_is_read_is_skipped(
+    service: FakeGmailService, clocked: GmailAdapter
+) -> None:
+    service.respond(
+        "messages.list",
+        {"messages": [{"id": "gone", "threadId": "t"}, {"id": "s1", "threadId": "t1"}]},
+    )
+    service.respond("messages.get", http_error(404), _metadata("s1", key=KEY))
+
+    assert await clocked.find_sent(KEY) == SentMessage(message_id="s1", thread_id="t1")
+
+
+async def test_find_sent_failures_are_mapped(
+    service: FakeGmailService, clocked: GmailAdapter
+) -> None:
+    service.respond("messages.list", {"messages": [{"id": "s1", "threadId": "t1"}]})
+    service.respond("messages.get", http_error(503))
+
+    with pytest.raises(TransientError):
+        await clocked.find_sent(KEY)
 
 
 @pytest.mark.parametrize(
@@ -1331,9 +1490,11 @@ async def test_find_sent_returns_none_when_nothing_matches(
         "<a@example.com> OR in:inbox",
     ],
 )
-async def test_find_sent_refuses_ids_that_would_change_the_search(
+async def test_find_sent_refuses_keys_that_send_would_refuse(
     message_id: str, service: FakeGmailService, adapter: GmailAdapter
 ) -> None:
     with pytest.raises(PermanentError):
         await adapter.find_sent(message_id)
+    with pytest.raises(PermanentError):
+        await adapter.find_sent(message_id, thread_id="t1")
     assert service.calls == []
