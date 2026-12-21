@@ -10,13 +10,15 @@ It has no login: it is bound to localhost and reached through an SSH tunnel in t
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request
@@ -64,7 +66,12 @@ NEWEST_ON_OVERVIEW = 20
 _SCAN_CHUNK = 500
 # How long a request waits for a database connection before the page says unavailable.
 _POOL_TIMEOUT_SECONDS = 5.0
+# How long a health check waits for the store: a database that accepts connections but does
+# not answer must read as unhealthy before the container's 3-second probe gives up.
+_HEALTH_TIMEOUT_SECONDS = 2.0
 _READ = ["GET", "HEAD"]
+# Health checks that ran out of time and are still being cancelled.
+_abandoned: set[asyncio.Task[object]] = set()
 
 _ERROR_MESSAGES = {
     404: "There is nothing at this address.",
@@ -273,7 +280,7 @@ async def _email(request: Request, message_id: str) -> HTMLResponse:
         request,
         "email.html",
         {
-            "title": display(entry.subject, 80) or "Email",
+            "title": display(entry.subject, 80) if entry.subject.strip() else "Email",
             "nav": "emails",
             "zone": dashboard.zone,
             "entry": entry,
@@ -326,11 +333,31 @@ async def _list_page(store: Store, query: ListQuery) -> tuple[list[AuditEntry], 
 
 async def _health(request: Request) -> JSONResponse:
     try:
-        await _dashboard(request).store.get_cursor()
+        await _answer_in_time(_dashboard(request).store.get_cursor())
     except Exception as exc:  # any failure, expected or not, means not healthy
         logger.warning("health check failed: %s: %s", type(exc).__name__, exc)
         return JSONResponse({"status": "unavailable"}, status_code=503)
     return JSONResponse({"status": "ok"})
+
+
+async def _answer_in_time(call: Coroutine[Any, Any, object]) -> None:
+    """Await ``call`` for at most the health timeout. Not ``asyncio.timeout``: that waits for
+    the cancelled query to end, which on a stalled server takes psycopg ten seconds more."""
+    task = asyncio.create_task(call)
+    done, _ = await asyncio.wait({task}, timeout=_HEALTH_TIMEOUT_SECONDS)
+    if done:
+        task.result()
+        return
+    _abandoned.add(task)  # the event loop keeps only a weak reference
+    task.add_done_callback(_forget)
+    task.cancel()
+    raise TransientError(f"the store did not answer within {_HEALTH_TIMEOUT_SECONDS} seconds")
+
+
+def _forget(task: asyncio.Task[object]) -> None:
+    _abandoned.discard(task)
+    if not task.cancelled():
+        task.exception()  # read it, or asyncio logs it as never retrieved
 
 
 async def _metrics(request: Request) -> Response:
