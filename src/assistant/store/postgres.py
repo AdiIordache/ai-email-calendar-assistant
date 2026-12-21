@@ -8,6 +8,8 @@ server shutdown) or ``PermanentError`` (any other ``psycopg.Error``).
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -17,11 +19,15 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
+from assistant.domain.models import LedgerEntry, LedgerState
 from assistant.ports import PermanentError, Store, TransientError
 
 type Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 CURSOR_KEY = "gmail_history_cursor"
+
+# Characters PostgreSQL cannot hold in text or jsonb.
+_UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
 
 # One statement, so concurrent writers serialise on the row. The CASE guards the casts:
 # PostgreSQL does not promise to evaluate AND left to right. numeric fits 64-bit ids.
@@ -77,6 +83,32 @@ def database_error(exc: psycopg.Error, operation: str) -> TransientError | Perma
     return PermanentError(message)
 
 
+def encode_json(value: object, *, what: str) -> str:
+    """``value`` as JSON text a jsonb column accepts; ``PermanentError`` otherwise.
+
+    Refuses what is not JSON (datetimes, sets, NaN, infinities, non-string keys other than
+    numbers and booleans) and strings PostgreSQL cannot store (NUL, unpaired surrogates).
+    ``MemoryStore`` uses the same rule, so both stores accept and refuse the same values.
+    """
+    try:
+        text = json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise PermanentError(f"{what} is not valid JSON: {exc}") from None
+    if _has_unstorable_text(value):
+        raise PermanentError(f"{what} contains a NUL character or an unpaired surrogate")
+    return text
+
+
+def _has_unstorable_text(value: object) -> bool:
+    if isinstance(value, str):
+        return _UNSTORABLE.search(value) is not None
+    if isinstance(value, dict):
+        return any(_has_unstorable_text(k) or _has_unstorable_text(v) for k, v in value.items())
+    if isinstance(value, list | tuple):
+        return any(_has_unstorable_text(item) for item in value)
+    return False
+
+
 class PostgresStore(Store):
     """``Store`` on a psycopg connection pool (see ``create_pool``)."""
 
@@ -105,6 +137,51 @@ class PostgresStore(Store):
         )
         return row is not None
 
+    # ------------------------------------------------------------------ side-effect ledger
+
+    async def ledger_begin(self, key: str, kind: str) -> LedgerEntry:
+        # Insert, then select, as two statements of one READ COMMITTED transaction. When
+        # the insert waits on another caller's uncommitted row and that row commits, only
+        # a statement started afterwards can see it; one CTE statement would not.
+        async with (
+            self._connection("ledger_begin") as conn,
+            conn.transaction(),
+            conn.cursor(row_factory=dict_row) as cursor,
+        ):
+            await cursor.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            await cursor.execute(
+                "INSERT INTO ledger (key, kind) VALUES (%(key)s, %(kind)s)"
+                " ON CONFLICT (key) DO NOTHING RETURNING key",
+                {"key": key, "kind": kind},
+            )
+            if await cursor.fetchone() is not None:
+                return LedgerEntry(key=key, kind=kind, state=LedgerState.NEW)
+            await cursor.execute(_SELECT_LEDGER, {"key": key})
+            row = await cursor.fetchone()
+        if row is None:  # only if the row were deleted in between: nothing deletes them
+            raise TransientError(f"ledger_begin: intent for {key!r} vanished; retry")
+        return _ledger_entry(key, row)
+
+    async def ledger_complete(self, key: str, result: dict[str, Any]) -> None:
+        text = encode_json(result, what="ledger result")
+        async with self._connection("ledger_complete") as conn:
+            # Only the first completion writes; a later one leaves the result as it is.
+            cursor = await conn.execute(
+                "UPDATE ledger SET result = %(result)s::jsonb, completed_at = now()"
+                " WHERE key = %(key)s AND completed_at IS NULL RETURNING key",
+                {"key": key, "result": text},
+            )
+            if await cursor.fetchone() is not None:
+                return
+            cursor = await conn.execute("SELECT 1 FROM ledger WHERE key = %(key)s", {"key": key})
+            known = await cursor.fetchone() is not None
+        if not known:
+            raise PermanentError(f"ledger_complete: no intent recorded for {key!r}")
+
+    async def ledger_get(self, key: str) -> LedgerEntry | None:
+        row = await self._fetch_one("ledger_get", _SELECT_LEDGER, {"key": key})
+        return None if row is None else _ledger_entry(key, row)
+
     # ------------------------------------------------------------------ plumbing
 
     @asynccontextmanager
@@ -129,3 +206,14 @@ class PostgresStore(Store):
         ):
             await cursor.execute(query, params)
             return await cursor.fetchone()
+
+
+_SELECT_LEDGER = (
+    "SELECT kind, result, completed_at IS NOT NULL AS done FROM ledger WHERE key = %(key)s"
+)
+
+
+def _ledger_entry(key: str, row: dict[str, Any]) -> LedgerEntry:
+    if row["done"]:
+        return LedgerEntry(key=key, kind=row["kind"], state=LedgerState.DONE, result=row["result"])
+    return LedgerEntry(key=key, kind=row["kind"], state=LedgerState.IN_FLIGHT)
