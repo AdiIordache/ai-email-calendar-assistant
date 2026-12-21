@@ -109,8 +109,22 @@ def _first(msg: Message, name: str) -> str:
 def _header_map(msg: Message) -> dict[str, str]:
     grouped: dict[str, list[str]] = {}
     for name, value in msg.raw_items():
-        grouped.setdefault(name.lower(), []).append(_decoded(name, _FOLD.sub("", str(value))))
+        key, unfolded = name.lower(), _FOLD.sub("", str(value))
+        text = _verbatim(unfolded) if key in _VERBATIM_HEADERS else _decoded(name, unfolded)
+        grouped.setdefault(key, []).append(text)
     return {name: "\n".join(values) for name, values in grouped.items()}
+
+
+# Structured headers the signals trust by their exact tokens. They are kept as written:
+# decoding RFC 2047 words, dropping NUL or turning line separators into spaces would let
+# text that is no token to the receiving server become one here.
+_VERBATIM_HEADERS = frozenset({"authentication-results"})
+
+
+def _verbatim(raw: str) -> str:
+    """A header value on one line, otherwise as written; unreadable bytes and control
+    characters that could end the line become U+FFFD."""
+    return _LINE_BREAKS.sub("\ufffd", _clean(raw.replace("\x00", "\ufffd")))
 
 
 def _decoded(name: str, raw: str) -> str:
