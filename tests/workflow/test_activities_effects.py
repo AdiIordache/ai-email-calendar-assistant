@@ -165,7 +165,7 @@ async def test_a_crash_before_the_send_is_recorded_does_not_repeat_it(
 ) -> None:
     world = World()
     effect = await build(world, world.deliver())
-    world.store.fail_next_complete = TransientError("database gone")  # type: ignore[attr-defined]
+    world.store.fail_next_complete = TransientError("database gone")
     with pytest.raises(ApplicationError):
         await effect()
 

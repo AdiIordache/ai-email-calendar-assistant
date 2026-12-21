@@ -27,6 +27,7 @@ from assistant.google.fake_calendar import FakeCalendar
 from assistant.google.fake_gmail import FakeGmail
 from assistant.ports import LLMClient, Store
 from assistant.store.memory import MemoryStore
+from assistant.store.postgres import PostgresStore
 from assistant.workflows.activities import Activities
 from assistant.workflows.deps import Deps
 from tests.unit.pipeline.support import RECEIVED_AT, answer, make_email, make_settings
@@ -93,11 +94,12 @@ class ObservedGmail(FakeGmail):
         return [mail for mail in self.sent if mail.to == address]
 
 
-class ObservedStore(MemoryStore):
-    """MemoryStore that lets a test wait for an audit entry and keeps every version of it."""
+class Observed(Store):
+    """Mixed into a store: a test can wait for an audit entry, see every version of it, and
+    lose the database once between a provider call and its record."""
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
         self.audits: list[AuditEntry] = []
         self._changed = asyncio.Condition()
         self.fail_next_complete: Exception | None = None
@@ -118,6 +120,14 @@ class ObservedStore(MemoryStore):
         async with self._changed, asyncio.timeout(30):
             await self._changed.wait_for(lambda: any(e.outcome is outcome for e in self.audits))
         return next(e for e in self.audits if e.outcome is outcome)
+
+
+class ObservedStore(Observed, MemoryStore):
+    pass
+
+
+class ObservedPostgresStore(Observed, PostgresStore):
+    pass
 
 
 class ObservedCalendar(FakeCalendar):
@@ -175,7 +185,7 @@ class World:
         *,
         llm: LLMClient | None = None,
         clock: Callable[[], datetime] | None = None,
-        store: Store | None = None,
+        store: Observed | None = None,
         config: Settings | None = None,
         **settings: Any,
     ) -> None:
@@ -183,7 +193,7 @@ class World:
         self.settings: Settings = config or make_settings(**settings)
         self.gmail = ObservedGmail(self.settings.gmail_address, clock=self.clock)
         self.calendar = ObservedCalendar()
-        self.store = store or ObservedStore()
+        self.store: Observed = store or ObservedStore()
         self.llm = llm or RoleLLM()
         self.env = ActivityEnvironment()
         self.deps = Deps(

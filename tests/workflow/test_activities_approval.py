@@ -34,7 +34,7 @@ from tests.unit.pipeline.support import (
     usage,
 )
 
-from .support import MANAGER, MESSAGE_ID, SENDER, ObservedStore, World
+from .support import MANAGER, MESSAGE_ID, SENDER, World
 
 REQUEST_ID = "req-1"
 SLOT = datetime(2027, 1, 13, 10, 0, tzinfo=BERLIN_WINTER)
@@ -356,7 +356,6 @@ async def test_audit_entries_of_one_message_never_share_a_timestamp() -> None:
     for _ in range(3):
         await world.env.run(world.activities.write_audit, _audit(email))
 
-    assert isinstance(world.store, ObservedStore)
     stamps = [entry.updated_at for entry in world.store.audits]
     assert stamps == sorted(set(stamps))
 

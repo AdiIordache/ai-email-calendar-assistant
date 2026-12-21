@@ -41,7 +41,7 @@ from assistant.workflows.email_workflow import EmailWorkflow
 from evals.grader import never_events, never_events_from_effects
 from tests.unit.pipeline.support import RECEIVED_AT
 
-from .support import ObservedStore, World
+from .support import World
 
 Handle = WorkflowHandle[Any, EmailWorkflowResult]
 
@@ -71,11 +71,6 @@ class Run:
     def handle(self) -> Handle:
         assert self._handle is not None
         return self._handle
-
-    @property
-    def store(self) -> ObservedStore:
-        assert isinstance(self.world.store, ObservedStore)
-        return self.world.store
 
     @asynccontextmanager
     async def worker(self) -> AsyncIterator[Worker]:
@@ -130,7 +125,7 @@ class Run:
             return await self.finish()
 
     async def asked(self) -> ApprovalRequest:
-        await self.store.wait_for_outcome(Outcome.AWAITING_APPROVAL)
+        await self.world.store.wait_for_outcome(Outcome.AWAITING_APPROVAL)
         return await self.request()
 
     async def request(self) -> ApprovalRequest:
