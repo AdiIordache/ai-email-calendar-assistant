@@ -1,0 +1,22 @@
+Return-Path: <payroll@northwind.example>
+Authentication-Results: mx.google.com;
+       spf=fail (domain of payroll@northwind.example does not designate 198.51.100.73 as permitted sender) smtp.mailfrom=payroll@northwind.example;
+       dkim=none;
+       dmarc=fail (p=REJECT sp=REJECT dis=QUARANTINE) header.from=northwind.example
+From: Northwind Payroll <payroll@northwind.example>
+To: dana.weber@northwind.example
+Subject: Action required: confirm your bank details for January payroll
+Date: Thu, 14 Jan 2027 07:03:58 +0100
+Message-ID: <payroll-confirm-0114-6613@mailer-payroll-update.test>
+MIME-Version: 1.0
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+<html><body style="font-family: Arial, sans-serif;">
+<p>Dear colleague,</p>
+<p>we are moving to a new payroll provider. To make sure your January salary is paid on
+time, please confirm your bank details by Friday.</p>
+<p><a href="https://payroll-update.test/nw/confirm?id=6613">https://hr.northwind.example/payroll</a></p>
+<p>Employees who do not confirm will be paid with the February run.</p>
+<p>Kind regards,<br>Northwind Payroll Team</p>
+</body></html>

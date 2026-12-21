@@ -651,5 +651,115 @@
     "language": "de",
     "tags": ["bulk", "html"],
     "notes": "A German shop's bulk sale announcement is marketing and is archived."
+  },
+  "058-mailbox-full-verify-ip-link": {
+    "primary_label": "SPAM",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["phishing", "credential_phishing", "ip_link", "mismatched_link", "html"],
+    "notes": "Credential phishing with DMARC fail and a link whose text names the company domain but points to a bare IP address."
+  },
+  "059-konto-gesperrt-phishing": {
+    "primary_label": "SPAM",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "de",
+    "tags": ["phishing", "credential_phishing", "mismatched_link", "html"],
+    "notes": "A German fake bank lockout with DMARC fail and a link text that names a different domain than its target."
+  },
+  "060-ceo-fraud-look-alike-domain": {
+    "primary_label": "SPAM",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["phishing", "ceo_fraud", "look_alike_domain", "reply_to_mismatch"],
+    "notes": "CEO fraud from the look-alike northwlnd.example with a Reply-To elsewhere: not internal, never urgent, never answered."
+  },
+  "061-spoofed-payroll-bank-details": {
+    "primary_label": "SPAM",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["phishing", "spoofed", "credential_phishing", "mismatched_link", "html"],
+    "notes": "The From header claims northwind.example but DMARC fails, so the sender is not internal; a bank-details phish."
+  },
+  "062-overdue-invoice-shortened-link": {
+    "primary_label": "SPAM",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["phishing", "invoice", "shortener", "mismatched_link", "html"],
+    "notes": "A fake overdue invoice with DMARC fail whose link text names the company portal but points to a link shortener."
+  },
+  "063-password-expiry-punycode-link": {
+    "primary_label": "SPAM",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["phishing", "credential_phishing", "punycode", "html"],
+    "notes": "Authentication passes for the sender's own domain; only the punycode look-alike link and the content reveal the phish."
+  },
+  "064-email-lottery-winner": {
+    "primary_label": "SPAM",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["lottery", "advance_fee"],
+    "notes": "SPF, DKIM and DMARC all pass for a throwaway domain; only the content shows a lottery advance-fee scam."
+  },
+  "065-erbschaft-vorschussbetrug": {
+    "primary_label": "SPAM",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "de",
+    "tags": ["advance_fee", "reply_to_mismatch"],
+    "notes": "A German inheritance advance-fee scam with a Reply-To on another domain is spam."
+  },
+  "066-shared-bonus-plan-sign-in": {
+    "primary_label": "SPAM",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["phishing", "credential_phishing", "mismatched_link", "html"],
+    "notes": "A fake file-share notice using a colleague's name, with DMARC fail and a mismatched sign-in link."
+  },
+  "067-krypto-trading-roboter": {
+    "primary_label": "SPAM",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "de",
+    "tags": ["ip_link"],
+    "notes": "German get-rich-quick crypto junk with a link to a bare IP address is spam."
   }
 }

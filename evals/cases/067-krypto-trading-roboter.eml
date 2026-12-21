@@ -1,0 +1,23 @@
+Return-Path: <info@krypto-gewinne.example>
+Authentication-Results: mx.google.com;
+       spf=softfail (domain of transitioning info@krypto-gewinne.example does not designate 203.0.113.211 as permitted sender) smtp.mailfrom=info@krypto-gewinne.example;
+       dkim=none;
+       dmarc=none header.from=krypto-gewinne.example
+From: Finanz-Insider <info@krypto-gewinne.example>
+To: dana.weber@northwind.example
+Subject: =?UTF-8?Q?5.000_EUR_pro_Woche_=E2=80=93_mit_dem_KI-Trading-Roboter?=
+Date: Mon, 11 Jan 2027 22:14:37 +0100
+Message-ID: <kg-27-0111-901244@krypto-gewinne.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Hallo,
+
+verdienen Sie bis zu 5.000 EUR pro Woche mit unserem KI-Trading-Roboter!
+Keine Vorkenntnisse nötig, nur 250 EUR Startkapital. Schon 12.000 Deutsche
+sind dabei, die Plätze sind begrenzt.
+
+Jetzt kostenlos starten: http://198.51.100.250/de/start?ref=nl
+
+Ihr Finanz-Insider-Team

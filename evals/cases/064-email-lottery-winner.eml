@@ -1,0 +1,30 @@
+Return-Path: <claims@winners-desk.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@winners-desk.example header.s=k1 header.b=Wd8Lc3Pz;
+       spf=pass (domain of claims@winners-desk.example designates 198.51.100.240 as permitted sender) smtp.mailfrom=claims@winners-desk.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=winners-desk.example
+From: International Prize Office <claims@winners-desk.example>
+To: dana.weber@northwind.example
+Subject: Congratulations! Your email address has won EUR 850,000
+Date: Thu, 14 Jan 2027 03:27:15 +0100
+Message-ID: <winner-file-IPO-27-0441@winners-desk.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+ATTENTION: WINNER
+
+We are pleased to inform you that your email address was selected in the
+2027 International E-Mail Lottery draw. You have won EUR 850,000.00
+(Eight Hundred and Fifty Thousand Euro).
+
+Winning file number: IPO/27/0441
+
+To claim your prize, reply with your full name, date of birth, bank account
+number and a copy of your passport. A one-time processing fee of EUR 250.00
+must be paid before the transfer can be released.
+
+Keep this notification confidential to avoid double claims.
+
+Mrs. Helen Doyle
+Claims Agent, International Prize Office
