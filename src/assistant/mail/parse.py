@@ -54,7 +54,6 @@ def parse_rfc822(
         raise PermanentError("message has no usable Date header and no internal date")
     senders = _addresses(msg, "From")
     from_name, from_address = senders[0] if senders else ("", "")
-    reply_to = _addresses(msg, "Reply-To")
     body = _read_body(msg)
     return Email(
         message_id=message_id,
@@ -63,7 +62,7 @@ def parse_rfc822(
         references=_references(msg),
         from_name=from_name or None,
         from_address=from_address,
-        reply_to=reply_to[0][1] if reply_to else None,
+        reply_to=_reply_to(msg),
         to=[address for _, address in _addresses(msg, "To")],
         cc=[address for _, address in _addresses(msg, "Cc")],
         subject=_decoded("Subject", _first(msg, "Subject")).strip(),
@@ -165,6 +164,15 @@ def _addresses(msg: Message, name: str) -> list[tuple[str, str]]:
             if cleaned and cleaned != "<>":
                 pairs.append((_one_line(display_name).strip(), cleaned))
     return pairs
+
+
+def _reply_to(msg: Message) -> str | None:
+    """The first Reply-To address; "<>" when the header is there but holds none that can be
+    read, so that it does not pass for a message without a Reply-To."""
+    addresses = _addresses(msg, "Reply-To")
+    if addresses:
+        return addresses[0][1]
+    return "<>" if any(value.strip() for value in _raw_values(msg, "Reply-To")) else None
 
 
 def _header_addresses(name: str, raw: str) -> list[tuple[str, str]]:

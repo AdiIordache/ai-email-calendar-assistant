@@ -43,16 +43,9 @@ def compute_signals(
         dkim=dkim,
         dmarc=dmarc,
         suspicious_links=_suspicious_links(email.links),
-        reply_to_mismatch=_reply_to_mismatch(email, sender_domain),
+        reply_to_mismatch=bool(email.reply_to)
+        and _registrable(_domain_of(email.reply_to or "")) != _registrable(sender_domain),
     )
-
-
-def _reply_to_mismatch(email: Email, sender_domain: str) -> bool:
-    """Reply-To names another registrable domain, or is present without an address that
-    could be read: then nobody can say the replies stay with the sender."""
-    if not email.reply_to:
-        return bool(email.headers.get("reply-to", "").strip())
-    return _registrable(_domain_of(email.reply_to)) != _registrable(sender_domain)
 
 
 # --------------------------------------------------------------------------- sender
