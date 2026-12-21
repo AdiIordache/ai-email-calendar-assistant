@@ -200,7 +200,7 @@ async def test_a_refused_call_still_names_the_failure_that_opened_the_circuit() 
     with pytest.raises(ApplicationError, match="API key was rejected") as caught:
         await world.env.run(world.activities.classify, MESSAGE_ID, make_signals())
     assert caught.value.type == "CircuitOpen"
-    assert beats[-1] == beats[0]
+    assert beats == [beats[0]] * 2  # recorded again, for the attempt after this one
 
 
 async def test_each_activity_logs_one_json_line_without_email_content(

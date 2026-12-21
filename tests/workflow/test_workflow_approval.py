@@ -125,6 +125,18 @@ async def test_an_answer_is_not_held_up_by_a_reminder_that_cannot_be_sent(
     assert len(run.world.gmail.sent_to(SENDER)) == 1
 
 
+async def test_no_reminder_once_the_manager_has_answered(temporal: WorkflowEnvironment) -> None:
+    run = await meeting_run(temporal, approval_reminder_hours=0.01)  # 36 seconds
+
+    # Booking is retried for a minute, past the time the reminder was due.
+    entry = await run.answered(
+        before=lambda: run.world.calendar.fail_next("list_events", TransientError("503"), times=5)
+    )
+
+    assert entry.outcome is Outcome.COMPLETED
+    assert len(run.world.gmail.sent) == 2  # request and reply
+
+
 async def test_a_failed_reminder_does_not_end_the_wait(temporal: WorkflowEnvironment) -> None:
     run = await meeting_run(temporal)
     async with run.worker():

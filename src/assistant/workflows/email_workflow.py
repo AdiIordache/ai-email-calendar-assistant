@@ -161,11 +161,10 @@ class EmailWorkflow:
         # Deadlines count from here on this clock, whatever the worker's clock says.
         prepared_at = workflow.now()
         await self._io(Activities.send_approval_request, request, fetched.email, decided)
+        self._stage = "awaiting_approval"
         self._mark_gated(ActionStatus.PENDING_APPROVAL)
         # The request is out: an audit entry that cannot be written must not lose the answer.
         await self._best_effort(self._audit(Outcome.AWAITING_APPROVAL))
-
-        self._stage = "awaiting_approval"
         expires_at = prepared_at + (request.expires_at - request.created_at)
         reminder = asyncio.create_task(
             self._remind(request, prepared_at + self._options.reminder_after, expires_at)
