@@ -82,7 +82,9 @@ up: stack-env ## Build and start everything, and wait until it is healthy: make 
 		grep '^FAILED *configuration' <<<"$$out" || echo "$$out"; \
 		echo "Nothing was started. Correct .env and run make up again."; exit 1; \
 	fi
-	@$(COMPOSE) up -d --remove-orphans --scale worker=$(SCALE) --wait --wait-timeout $(UP_TIMEOUT) || { \
+	@# Twice: --wait gives up at once on a service that is still marked unhealthy after an outage.
+	@start="$(COMPOSE) up -d --remove-orphans --scale worker=$(SCALE) --wait --wait-timeout $(UP_TIMEOUT)"; \
+	$$start || { echo "Not healthy yet, trying once more"; sleep 15; $$start; } || { \
 		echo; $(COMPOSE) ps -a; echo; $(COMPOSE) logs --no-log-prefix --tail 5 migrate worker dashboard; \
 		echo; echo "The stack did not become healthy. See above, and make logs."; exit 1; }
 	@echo
