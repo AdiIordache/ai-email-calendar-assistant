@@ -293,18 +293,38 @@ async def test_drafts_are_skipped_but_sent_and_unlabelled_messages_are_kept(
     assert result.message_ids == ["approval-reply", "m3", "m4"]
 
 
-async def test_the_new_cursor_is_the_largest_history_id_seen(
+async def test_the_new_cursor_is_the_first_pages_history_id(
     service: FakeGmailService, adapter: GmailAdapter
 ) -> None:
+    # Later pages report the mailbox's history id at the time they are fetched. If the
+    # page tokens list only what existed at the first page, records between the first and
+    # a later page's id are on no page: taking the later id would skip them for good.
+    # The first page's id at worst lists those messages again; the store de-duplicates.
     service.respond(
         "history.list",
-        {"history": [], "nextPageToken": "page-2", "historyId": "170"},
-        {"historyId": "160"},
+        {
+            "history": [{"id": "120", "messagesAdded": [_added("m1", "INBOX")]}],
+            "nextPageToken": "page-2",
+            "historyId": "150",
+        },
+        {"history": [{"id": "140", "messagesAdded": [_added("m2", "INBOX")]}], "historyId": "170"},
     )
 
     result = await adapter.list_new_messages("100")
 
-    assert result == NewMessages(message_ids=[], cursor="170")
+    assert result == NewMessages(message_ids=["m1", "m2"], cursor="150")
+
+
+async def test_without_a_history_id_on_the_first_page_the_cursor_stays(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond(
+        "history.list", {"history": [], "nextPageToken": "page-2"}, {"historyId": "170"}
+    )
+
+    result = await adapter.list_new_messages("100")
+
+    assert result == NewMessages(message_ids=[], cursor="100")
 
 
 async def test_the_cursor_never_moves_backwards(
