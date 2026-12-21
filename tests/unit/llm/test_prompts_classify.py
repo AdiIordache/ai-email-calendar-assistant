@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import pytest
 
 from assistant.domain.models import AuthResult, Classification, Link, LLMRequest, PrimaryLabel
-from assistant.llm.prompts import PROMPT_VERSION, build_classify_request
+from assistant.llm.prompts import LEFT_MARK, PROMPT_VERSION, RIGHT_MARK, build_classify_request
 from assistant.llm.schema import strict_json_schema
 from assistant.ports import PermanentError
 from tests.unit.llm.builders import make_email, make_signals
@@ -213,7 +213,7 @@ def test_quoted_history_is_moved_after_the_new_text_and_truncated_first() -> Non
     new_at = block.index("Thanks, Tuesday works.")
     quoted_at = block.index("Quoted earlier messages:")
     assert new_at < quoted_at
-    assert block.index("› earlier quoted line") > quoted_at
+    assert block.index(f"{RIGHT_MARK} earlier quoted line") > quoted_at
     assert "On Mon, 11 Jan 2027 at 09:00, Dana Weber wrote:" in block
     assert "x" * 200 not in block
     assert "[truncated: quoted earlier messages are cut off here]" in block
@@ -277,7 +277,7 @@ def test_delimiters_inside_the_email_are_neutralised(attack: str) -> None:
     assert user.count("</facts>") == 1
     assert "<" not in _email_block(user)
     assert ">" not in _email_block(user)
-    assert "‹" in _email_block(user)
+    assert LEFT_MARK in _email_block(user)
 
 
 def test_single_line_fields_cannot_start_new_lines() -> None:
