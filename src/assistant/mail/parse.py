@@ -6,14 +6,18 @@ could be read; the only error is a message without any usable date.
 
 from __future__ import annotations
 
+import codecs
 import email
 import email.policy
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from email.errors import HeaderParseError
 from email.header import decode_header, make_header
-from email.message import Message
+from email.message import EmailMessage, Message
 from email.utils import getaddresses, parsedate_to_datetime
+
+from bs4 import BeautifulSoup, NavigableString, Tag
 
 from assistant.domain.models import Email
 from assistant.ports import PermanentError
@@ -61,9 +65,18 @@ def parse_rfc822(
         cc=[address for _, address in _addresses(msg, "Cc")],
         subject=_decoded("Subject", _first(msg, "Subject")).strip(),
         date=date,
+        body_text=_body_text(msg),
         headers=_header_map(msg),
         label_ids=list(label_ids),
     )
+
+
+def _safely[T](read: Callable[[], T], fallback: T) -> T:
+    """Call a stdlib accessor that parses headers, which raises on some hostile input."""
+    try:
+        return read()
+    except Exception:  # the stdlib header parser raises assorted error types
+        return fallback
 
 
 # --------------------------------------------------------------------------- headers
@@ -89,11 +102,8 @@ def _header_map(msg: Message) -> dict[str, str]:
 
 def _decoded(name: str, raw: str) -> str:
     """A header value as text on one line, with RFC 2047 encoded words decoded."""
-    try:
-        value = str(_POLICY.header_factory(name, raw))
-    except Exception:  # the stdlib header parser raises assorted errors on hostile input
-        value = _decode_words(raw)
-    return _one_line(value)
+    value = _safely(lambda: str(_POLICY.header_factory(name, raw)), None)
+    return _one_line(_decode_words(raw) if value is None else value)
 
 
 def _decode_words(raw: str) -> str:
@@ -122,16 +132,24 @@ def _addresses(msg: Message, name: str) -> list[tuple[str, str]]:
     """(display name, lower-cased address) for each address in every ``name`` header."""
     pairs: list[tuple[str, str]] = []
     for raw in _raw_values(msg, name):
-        try:
-            header = _POLICY.header_factory(name, raw)
-            found = [(a.display_name, a.addr_spec) for a in header.addresses]
-        except Exception:  # the stdlib header parser raises assorted errors on hostile input
-            found = [(_decode_words(n), a) for n, a in getaddresses([raw])]
-        for display_name, address in found:
+        for display_name, address in _header_addresses(name, raw):
             cleaned = _one_line(address).strip().lower()
             if cleaned:
                 pairs.append((_one_line(display_name).strip(), cleaned))
     return pairs
+
+
+def _header_addresses(name: str, raw: str) -> list[tuple[str, str]]:
+    """Addresses as the stdlib parser reads them; the legacy parser when that one fails."""
+    parsed: list[tuple[str, str]] | None = _safely(
+        lambda: [
+            (a.display_name, a.addr_spec) for a in _POLICY.header_factory(name, raw).addresses
+        ],
+        None,
+    )
+    if parsed is None:
+        return [(_decode_words(display_name), a) for display_name, a in getaddresses([raw])]
+    return parsed
 
 
 def _references(msg: Message) -> list[str]:
@@ -152,6 +170,127 @@ def _header_date(msg: Message) -> datetime | None:
     except (ValueError, TypeError, OverflowError, IndexError):
         return None
     return parsed if parsed.utcoffset() is not None else parsed.replace(tzinfo=UTC)
+
+
+# --------------------------------------------------------------------------- body
+
+
+def _body_text(msg: EmailMessage) -> str:
+    """The text/plain body; the readable text of the HTML body when there is no plain text."""
+    leaves = _leaf_parts(msg)
+    plain = _text_part(leaves, "text/plain")
+    html = _text_part(leaves, "text/html")
+    text = _normalise_plain(_part_text(plain)) if plain is not None else ""
+    if not text and html is not None:
+        text = _html_text(_visible_soup(_part_text(html)))
+    return text
+
+
+def _leaf_parts(msg: EmailMessage) -> list[EmailMessage]:
+    """Non-multipart parts in document order. Attached messages count as leaves: they are
+    never opened."""
+    leaves: list[EmailMessage] = []
+    stack: list[EmailMessage] = [msg]
+    while stack:
+        part = stack.pop()
+        children = part.get_payload()
+        if _content_type(part).startswith("multipart/") and isinstance(children, list):
+            stack.extend(reversed([child for child in children if isinstance(child, EmailMessage)]))
+        else:
+            leaves.append(part)
+    return leaves
+
+
+def _content_type(part: EmailMessage) -> str:
+    return _safely(part.get_content_type, "application/octet-stream")
+
+
+def _text_part(leaves: list[EmailMessage], content_type: str) -> EmailMessage | None:
+    """The first inline part of this type; text attachments are never the body."""
+    for part in leaves:
+        if _content_type(part) == content_type and not _safely(part.is_attachment, True):
+            return part
+    return None
+
+
+def _part_text(part: EmailMessage) -> str:
+    payload = _safely(lambda: part.get_payload(decode=True), None)
+    if not isinstance(payload, bytes):
+        return ""
+    return _decode_bytes(payload, _safely(part.get_content_charset, None))
+
+
+def _decode_bytes(data: bytes, charset: str | None) -> str:
+    """Decode with the declared charset; never fails.
+
+    Unknown, missing and non-text charsets fall back to UTF-8, and so does ASCII, because
+    UTF-8 mislabelled as ASCII is common and UTF-8 is a superset of it.
+    """
+    try:
+        codec = codecs.lookup(charset or "utf-8").name
+        return data.decode("utf-8" if codec == "ascii" else codec, "replace")
+    except (LookupError, ValueError):  # unknown or non-text codec, or one without "replace"
+        return data.decode("utf-8", "replace")
+
+
+def _normalise_plain(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "").strip()
+
+
+# --------------------------------------------------------------------------- html
+
+# Never rendered as text.
+_DROPPED_TAGS = ["head", "script", "style", "template", "title"]
+# Rendered on their own lines.
+_BLOCK_TAGS = [
+    "address", "article", "aside", "blockquote", "dd", "div", "dl", "dt", "fieldset",
+    "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header",
+    "hr", "li", "main", "nav", "ol", "p", "pre", "section", "table", "td", "th", "tr", "ul",
+]  # fmt: skip
+# Inline styles that hide an element, matched on the lower-cased style without whitespace.
+_ZERO = r"(?:0+(?:\.0*)?|\.0+)"
+_HIDDEN_STYLE = re.compile(
+    rf"(?:^|;)(?:display:none|visibility:hidden|opacity:{_ZERO}|font-size:{_ZERO}(?:[a-z]+|%)?)"
+    r"(?:!important)?(?:;|$)"
+)
+_WHITESPACE = re.compile(r"\s+")
+
+
+def _visible_soup(html: str) -> BeautifulSoup:
+    """Parsed HTML without what a reader never sees: scripts, styles, the head and hidden
+    elements. Hidden text is a common way to smuggle instructions to a model."""
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in [*soup.find_all(_DROPPED_TAGS), *soup.find_all(_is_hidden)]:
+        if not tag.decomposed:
+            tag.decompose()
+    return soup
+
+
+def _is_hidden(tag: Tag) -> bool:
+    if tag.has_attr("hidden"):
+        return True
+    style = tag.get("style")
+    if not isinstance(style, str):
+        return False
+    return _HIDDEN_STYLE.search(_WHITESPACE.sub("", style).lower()) is not None
+
+
+def _html_text(soup: BeautifulSoup) -> str:
+    """Readable text: one line per block element or <br>, whitespace collapsed. Mutates soup.
+
+    Whitespace in the source (line breaks included) collapses to a space first, so the only
+    line breaks left are the ones the markup asks for.
+    """
+    for text in soup.find_all(string=True):
+        if type(text) is NavigableString:  # not comments, doctypes or CDATA
+            text.replace_with(_WHITESPACE.sub(" ", text))
+    for line_break in soup.find_all("br"):
+        line_break.replace_with("\n")
+    for block in soup.find_all(_BLOCK_TAGS):
+        block.insert_before("\n")
+        block.append("\n")
+    lines = (line.strip() for line in soup.get_text().split("\n"))
+    return "\n".join(line for line in lines if line)
 
 
 # --------------------------------------------------------------------------- quoted replies
