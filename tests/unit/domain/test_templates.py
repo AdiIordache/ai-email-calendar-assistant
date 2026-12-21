@@ -60,31 +60,57 @@ def test_single_line_never_contains_line_breaks_or_control_characters(text: str)
 
 
 @pytest.mark.parametrize(
+    "original",
+    [
+        "Re: Your offer",
+        "RE: Your offer",
+        "re:Your offer",
+        "Re : Your offer",
+        "Re[2]: Your offer",
+        "RE[12]: Your offer",
+        "AW: Ihr Angebot",
+        "Aw : Ihr Angebot",
+        "Antwort: Ihr Angebot",
+        "Antw: Ihr Angebot",
+        "SV: Tilbud",
+        "\uff32\uff45\uff1a Angebot",  # full-width Re and colon
+        "\uff52\uff45\uff1aAngebot",  # full-width, lower case
+        "Re: AW: RE : Your offer",
+        "Re:",
+    ],
+)
+def test_a_subject_with_a_reply_prefix_is_kept_as_it_is(original: str) -> None:
+    assert reply_subject(original) == original
+
+
+@pytest.mark.parametrize(
     ("original", "expected"),
     [
         ("Your offer", "Re: Your offer"),
-        ("Re: Your offer", "Re: Your offer"),
-        ("RE: Your offer", "Re: Your offer"),
-        ("re:Your offer", "Re: Your offer"),
-        ("AW: Ihr Angebot", "Re: Ihr Angebot"),
-        ("Antw: Ihr Angebot", "Re: Ihr Angebot"),
-        ("Re: AW: RE : Your offer", "Re: Your offer"),
-        ("Reason: unknown", "Re: Reason: unknown"),
         ("Fwd: Your offer", "Re: Fwd: Your offer"),
+        ("Fw: Your offer", "Re: Fw: Your offer"),
+        ("WG: Ihr Angebot", "Re: WG: Ihr Angebot"),
+        ("Reason: unknown", "Re: Reason: unknown"),
+        ("Rex: unknown", "Re: Rex: unknown"),
+        ("Re Your offer", "Re: Re Your offer"),
         ("  Your\n offer\t now ", "Re: Your offer now"),
         ("", "Re:"),
-        ("Re:", "Re:"),
     ],
 )
-def test_reply_subject_prefixes_re_exactly_once(original: str, expected: str) -> None:
+def test_any_other_subject_gets_re_in_front(original: str, expected: str) -> None:
     assert reply_subject(original) == expected
 
 
-@given(st.text())
-def test_reply_subject_is_idempotent_and_single_line(original: str) -> None:
-    subject = reply_subject(original)
+def test_a_kept_prefix_still_gets_its_whitespace_collapsed() -> None:
+    assert reply_subject("  RE:\r\n  Your   offer ") == "RE: Your offer"
 
-    assert subject.startswith("Re:")
+
+@given(st.text())
+def test_reply_subject_never_stacks_prefixes_and_is_single_line(original: str) -> None:
+    subject = reply_subject(original)
+    clean = single_line(original)
+
+    assert subject in {clean, f"Re: {clean}".rstrip()}
     assert reply_subject(subject) == subject
     assert len(subject.splitlines()) == 1
 
