@@ -440,7 +440,11 @@ async def test_errors_are_mapped_to_transient_or_permanent(
 
     with pytest.raises(expected) as caught:
         await adapter.get_profile_address()
-    assert caught.value.__cause__ is error
+    # The original error is chained. (asyncio re-creates a builtin TimeoutError when it
+    # crosses from the worker thread, so compare type and text rather than identity.)
+    cause = caught.value.__cause__
+    assert type(cause) is type(error)
+    assert str(cause) == str(error)
 
 
 async def test_a_refused_refresh_token_tells_the_operator_to_run_the_auth_step_again(
