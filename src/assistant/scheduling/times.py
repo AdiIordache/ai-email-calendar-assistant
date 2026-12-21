@@ -8,6 +8,7 @@ the zone its sender wrote.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from functools import cache
 from zoneinfo import ZoneInfo, available_timezones
@@ -43,38 +44,102 @@ _ABBREVIATIONS: dict[str, int] = {
 }
 
 
+WEEKDAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+# Full names match as a word prefix, so plurals and German compounds count too
+# ("Mondays", "montags", "Dienstagvormittag").
+_FULL_WEEKDAYS: dict[str, int] = {
+    "monday": 0,
+    "tuesday": 1,
+    "wednesday": 2,
+    "thursday": 3,
+    "friday": 4,
+    "saturday": 5,
+    "sunday": 6,
+    "montag": 0,
+    "dienstag": 1,
+    "mittwoch": 2,
+    "donnerstag": 3,
+    "freitag": 4,
+    "samstag": 5,
+    "sonnabend": 5,
+    "sonntag": 6,
+}
+_SHORT_WEEKDAYS: dict[str, int] = {
+    "mon": 0,
+    "tue": 1,
+    "tues": 1,
+    "wed": 2,
+    "thu": 3,
+    "thur": 3,
+    "thurs": 3,
+    "fri": 4,
+    "sat": 5,
+    "sun": 6,
+}
+# German two-letter forms count only when capitalised and followed by ".", "," or a space
+# and a digit, so that "so gegen 15 Uhr" and "Do you" are not read as weekdays.
+_GERMAN_TWO_LETTER: dict[str, int] = {"Mo": 0, "Di": 1, "Mi": 2, "Do": 3, "Fr": 4, "Sa": 5, "So": 6}
+
+
+def _pattern(names: dict[str, int]) -> str:
+    return "|".join(sorted(names, key=len, reverse=True))
+
+
+_FULL_WEEKDAY_RE = re.compile(rf"\b({_pattern(_FULL_WEEKDAYS)})", re.IGNORECASE)
+_SHORT_WEEKDAY_RE = re.compile(rf"\b({_pattern(_SHORT_WEEKDAYS)})\b", re.IGNORECASE)
+_GERMAN_TWO_LETTER_RE = re.compile(rf"\b({_pattern(_GERMAN_TWO_LETTER)})(?=[.,]|\s\d)")
+
+
 class _Dropped(Exception):
     """A proposal that cannot be used; the message is the note for the manager."""
+
+
+@dataclass(frozen=True)
+class _Context:
+    meeting: MeetingDetails
+    email_date: datetime  # UTC
+    default_zone: ZoneInfo
+    config: SchedulingConfig
 
 
 def resolve_proposed_times(
     meeting: MeetingDetails, *, email_date: datetime, config: SchedulingConfig
 ) -> tuple[list[TimeSlot], list[str]]:
-    """Validated slots for the proposed times, sorted by start, plus notes for the manager."""
+    """Validated slots for the proposed times, sorted by start, plus notes for the manager.
+
+    Dropped: unreadable starts, local times skipped by a clock change, starts not after
+    ``email_date``, and times whose phrase names a weekday that disagrees with the date.
+    Noted but kept: an assumed time zone and an unusable end. Duplicates (same instants)
+    are kept once.
+    """
     _require_aware(email_date, "email_date")
-    default_zone = ZoneInfo(config.timezone)
-    slots: list[TimeSlot] = []
+    context = _Context(
+        meeting=meeting,
+        email_date=email_date.astimezone(UTC),
+        default_zone=ZoneInfo(config.timezone),
+        config=config,
+    )
+    unique: dict[tuple[datetime, datetime], TimeSlot] = {}
     notes: list[str] = []
     for proposal in meeting.proposed:
         try:
-            slots.append(_resolve_one(proposal, meeting, default_zone, config, notes))
+            slot = _resolve_one(proposal, context, notes)
         except _Dropped as dropped:
             notes.append(str(dropped))
-    return slots, notes
+            continue
+        unique.setdefault((slot.start.astimezone(UTC), slot.end.astimezone(UTC)), slot)
+    return [unique[key] for key in sorted(unique)], notes
 
 
-def _resolve_one(
-    proposal: ProposedTime,
-    meeting: MeetingDetails,
-    default_zone: ZoneInfo,
-    config: SchedulingConfig,
-    notes: list[str],
-) -> TimeSlot:
+def _resolve_one(proposal: ProposedTime, context: _Context, notes: list[str]) -> TimeSlot:
     phrase = _quote(proposal.source_phrase)
     naive_start = _parse_local(proposal.start_local)
     if naive_start is None:
-        raise _Dropped(f"could not read the time {_quote(proposal.start_local)} for {phrase}")
-    zone, zone_note = _resolve_zone(proposal.timezone, phrase, default_zone)
+        raise _Dropped(
+            f"could not read the time {_quote(proposal.start_local)} for {phrase}, dropped"
+        )
+    zone, zone_note = _resolve_zone(proposal.timezone, phrase, context.default_zone)
     if zone_note:
         notes.append(zone_note)
     start = _localize(naive_start, zone)
@@ -83,9 +148,53 @@ def _resolve_one(
             f"{phrase}: {naive_start:%Y-%m-%d %H:%M} does not exist in {_zone_label(zone)} "
             "(clock change), dropped"
         )
-    minutes = _duration_minutes(meeting, config)
-    end = (start.astimezone(UTC) + timedelta(minutes=minutes)).astimezone(zone)
-    return TimeSlot(start=start, end=end)
+    if start.astimezone(UTC) <= context.email_date:
+        raise _Dropped(
+            f"{phrase} ({start:%Y-%m-%d %H:%M} {_zone_label(zone)}) is not after the email "
+            "date, dropped"
+        )
+    named = _named_weekdays(proposal.source_phrase)
+    if named and start.weekday() not in named:
+        days = " or ".join(WEEKDAY_NAMES[d] for d in sorted(named))
+        raise _Dropped(
+            f"{phrase} names {days} but {start:%Y-%m-%d} is a {WEEKDAY_NAMES[start.weekday()]}"
+            ", dropped"
+        )
+    return TimeSlot(start=start, end=_end(start, zone, proposal, context, phrase, notes))
+
+
+def _end(
+    start: datetime,
+    zone: tzinfo,
+    proposal: ProposedTime,
+    context: _Context,
+    phrase: str,
+    notes: list[str],
+) -> datetime:
+    """The stated end if usable, otherwise start plus the meeting or default duration."""
+    minutes = _duration_minutes(context.meeting, context.config)
+    raw_end = (proposal.end_local or "").strip()
+    if raw_end:
+        naive_end = _parse_local(raw_end)
+        end = _localize(naive_end, zone) if naive_end else None
+        if end is None:
+            notes.append(
+                f"could not read the end time {_quote(raw_end)} for {phrase}, "
+                f"used {minutes} minutes"
+            )
+        elif end.astimezone(UTC) <= start.astimezone(UTC):
+            notes.append(f"the end of {phrase} is not after its start, used {minutes} minutes")
+        else:
+            return end
+    return (start.astimezone(UTC) + timedelta(minutes=minutes)).astimezone(zone)
+
+
+def _named_weekdays(phrase: str) -> set[int]:
+    """Weekdays (Monday = 0) named in ``phrase``, in English or German."""
+    named = {_FULL_WEEKDAYS[m.lower()] for m in _FULL_WEEKDAY_RE.findall(phrase)}
+    named |= {_SHORT_WEEKDAYS[m.lower()] for m in _SHORT_WEEKDAY_RE.findall(phrase)}
+    named |= {_GERMAN_TWO_LETTER[m] for m in _GERMAN_TWO_LETTER_RE.findall(phrase)}
+    return named
 
 
 def _duration_minutes(meeting: MeetingDetails, config: SchedulingConfig) -> int:
