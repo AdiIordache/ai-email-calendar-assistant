@@ -94,6 +94,22 @@ def test_mailto_and_anchors_without_href_are_ignored() -> None:
     assert _html(markup).links == [Link(url="https://a.example/", text="A")]
 
 
+def test_a_nested_anchor_closes_the_open_one_as_browsers_do() -> None:
+    markup = '<a href="https://a.example/1">one <a href="https://a.example/2">two</a> three</a>'
+    email = _html(markup)
+    assert email.links == [
+        Link(url="https://a.example/1", text="one"),
+        Link(url="https://a.example/2", text="two"),
+    ]
+    assert email.body_text == "one two three"
+
+
+def test_deeply_nested_anchors_are_read() -> None:
+    depth = 30_000
+    links = _html('<a href="https://a.example/">x' * depth + "</a>" * depth).links
+    assert links == [Link(url="https://a.example/", text="x")]
+
+
 def test_links_are_deduplicated_in_order() -> None:
     markup = '<a href="https://a.example/2">two</a><a href="https://a.example/1">one</a>' * 3
     assert _html(markup).links == [
