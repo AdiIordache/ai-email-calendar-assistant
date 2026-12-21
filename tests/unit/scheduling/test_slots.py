@@ -146,9 +146,7 @@ def test_an_all_day_event_over_several_days_blocks_each_of_them() -> None:
 
 def test_an_all_day_event_from_another_zone_blocks_every_local_day_it_touches() -> None:
     # 3 March as a UTC day runs from 01:00 on 3 March to 01:00 on 4 March in Berlin.
-    event = busy(
-        datetime(2026, 3, 3, tzinfo=UTC), datetime(2026, 3, 4, tzinfo=UTC), all_day=True
-    )
+    event = busy(datetime(2026, 3, 3, tzinfo=UTC), datetime(2026, 3, 4, tzinfo=UTC), all_day=True)
 
     assert not is_free(slot(3, 10), [event], CONFIG)
     assert not is_free(slot(4, 16), [event], CONFIG)
