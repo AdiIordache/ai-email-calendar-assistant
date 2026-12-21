@@ -388,6 +388,8 @@ def test_naive_candidates_and_events_are_rejected() -> None:
         propose([slot(3, 10)], [naive_event])
     with pytest.raises(ValueError, match="timezone-aware"):
         is_free(slot(3, 10), [naive_event], CONFIG)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        search_window([naive_slot], now=NOW, config=CONFIG)
 
 
 # --------------------------------------------------------------------------- search_window
