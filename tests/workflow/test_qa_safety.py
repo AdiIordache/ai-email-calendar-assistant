@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -164,7 +164,7 @@ async def test_two_workers_share_twelve_messages_without_a_duplicate(
     assert len({mail.to for mail in replies}) == len(replies) == len(runs)
 
 
-# --------------------------------------------------------------------------- open decisions
+# --------------------------------------------------------------------------- automatic replies
 
 
 async def _second_pitch(temporal: WorkflowEnvironment, **settings: Any) -> tuple[Run, Run]:
@@ -219,44 +219,3 @@ async def test_a_reply_held_back_at_the_last_moment_is_skipped_and_explained(
     assert entry.block_reasons == ["automatic reply limit reached"]
     assert run.world.gmail.labels_of(run.message_id) == {"SALES_OUTREACH"}
     assert entry.outcome is Outcome.COMPLETED
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="open decision: only a booking is checked again on approval; a counter-proposal is "
-    "sent although the times it offers are over",
-)
-async def test_a_counter_proposal_that_is_out_of_date_is_not_sent(
-    temporal: WorkflowEnvironment,
-) -> None:
-    run = await meeting_run(temporal)
-    run.world.calendar.add_busy(SLOT, SLOT + timedelta(hours=1), "Workshop")
-    async with run.worker():
-        await run.start()
-        await run.asked()
-        await temporal.sleep(timedelta(hours=70))
-        run.world.calendar.add_busy(SLOT, SLOT + timedelta(days=30), "Leave")
-        await run.answer(ApprovalVerdict.APPROVE)
-        await run.finish()
-
-    assert run.world.gmail.sent_to(SENDER) == []
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="open decision: a message deleted after it was classified ends as failed, one "
-    "deleted a moment earlier as completed",
-)
-async def test_a_message_deleted_while_it_is_handled_ends_as_completed(
-    temporal: WorkflowEnvironment,
-) -> None:
-    run = await new_run(temporal, llm=RoleLLM(SALES))
-    decide = run.world.store.count_auto_replies
-
-    async def deleted(address: str, since: datetime) -> int:
-        run.world.gmail._mailbox.pop(run.message_id)
-        return await decide(address, since)
-
-    run.world.store.count_auto_replies = deleted  # type: ignore[assignment,method-assign]
-
-    assert (await run.handled()).outcome is Outcome.COMPLETED

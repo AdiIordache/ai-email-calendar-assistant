@@ -91,6 +91,7 @@ async def test_audit_columns_are_not_repeated_in_the_payload(
         "summary",
         "error",
         "block_reasons",
+        "retried_steps",
     }
 
 
