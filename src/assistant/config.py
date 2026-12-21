@@ -76,6 +76,20 @@ class Settings(BaseSettings):
     llm_max_spend_usd: float = 5.0
     llm_timeout_seconds: int = 60
 
+    # Model failover (optional): a second provider or endpoint used when the first is down
+    llm_fallback_provider: str = ""  # empty = no failover; else one of LLMProvider
+    llm_fallback_model: str = ""
+    llm_fallback_api_key: str = ""  # empty = the fallback provider's usual key variable
+    llm_fallback_endpoint: str = ""  # empty = the fallback provider's usual endpoint variable
+
+    # Resilience: activity retries (exponential backoff) and the circuit breakers
+    retry_initial_seconds: float = 2.0
+    retry_backoff_coefficient: float = 2.0
+    retry_max_interval_seconds: float = 300.0
+    retry_max_attempts: int = 8
+    circuit_failure_threshold: int = 5
+    circuit_reset_seconds: float = 60.0
+
     # Policy
     sales_decline_mode: SendMode = SendMode.AUTO
     auto_reply_mode: SendMode = SendMode.AUTO
@@ -115,6 +129,37 @@ class Settings(BaseSettings):
     @property
     def internal_domain_list(self) -> list[str]:
         return [d.strip().lower() for d in self.internal_domains.split(",") if d.strip()]
+
+    def fallback_llm(self) -> Settings | None:
+        """Settings for the failover model client, or None when no failover is configured.
+
+        The copy differs only in the model fields, so the same client factory builds both.
+        """
+        name = self.llm_fallback_provider.strip().lower()
+        if not name:
+            return None
+        provider = LLMProvider(name)
+        if provider is LLMProvider.BRIDGE:
+            raise ValueError("LLM_FALLBACK_PROVIDER cannot be the development bridge")
+        update: dict[str, object] = {
+            "llm_provider": provider,
+            "llm_model": self.llm_fallback_model,
+            "llm_fallback_provider": "",
+        }
+        key, endpoint = self.llm_fallback_api_key, self.llm_fallback_endpoint
+        if provider is LLMProvider.ANTHROPIC and key:
+            update["anthropic_api_key"] = key
+        if provider is LLMProvider.OPENAI:
+            if key:
+                update["openai_api_key"] = key
+            if endpoint:
+                update["openai_base_url"] = endpoint
+        if provider is LLMProvider.AZURE_OPENAI:
+            if key:
+                update["azure_openai_api_key"] = key
+            if endpoint:
+                update["azure_openai_endpoint"] = endpoint
+        return self.model_copy(update=update)
 
     def policy(self) -> PolicyConfig:
         return PolicyConfig(
