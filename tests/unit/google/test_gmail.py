@@ -31,7 +31,7 @@ from googleapiclient.http import HttpMock
 from httplib2.error import ServerNotFoundError
 
 from assistant.domain.models import Email, NewMessages, OutgoingEmail, SentMessage
-from assistant.google.gmail import GmailAdapter
+from assistant.google.gmail import FULL_SYNC_QUERY, GmailAdapter
 from assistant.ports import PermanentError, TransientError
 
 # --------------------------------------------------------------------------- fake resource
@@ -357,8 +357,13 @@ async def test_an_expired_cursor_falls_back_to_a_full_sync_oldest_first(
     # twice rather than missed.
     assert service.methods == ["history.list", "getProfile", "messages.list"]
     assert service.kwargs_of("messages.list") == [
-        {"userId": "me", "q": "in:inbox newer_than:2d", "maxResults": 50}
+        {"userId": "me", "q": FULL_SYNC_QUERY, "maxResults": 500}
     ]
+
+
+def test_the_default_full_sync_also_lists_approval_replies_written_from_the_inbox() -> None:
+    # A manager who is the inbox itself replies with mail that has only the SENT label.
+    assert FULL_SYNC_QUERY == 'newer_than:2d (in:inbox OR (in:sent subject:"Assistant approval"))'
 
 
 async def test_a_cursor_expiring_on_a_later_page_also_falls_back_to_a_full_sync(
@@ -370,11 +375,76 @@ async def test_a_cursor_expiring_on_a_later_page_also_falls_back_to_a_full_sync(
         http_error(404),
     )
     service.respond("getProfile", PROFILE)
-    service.respond("messages.list", {"resultSizeEstimate": 0})
+    service.respond("messages.list", {"messages": [{"id": "m9", "threadId": "t9"}]})
 
     result = await adapter.list_new_messages("100")
 
-    assert result == NewMessages(message_ids=[], cursor="900")
+    # What the first page listed is dropped: the full sync covers it, with its own cursor.
+    assert result == NewMessages(message_ids=["m9"], cursor="900")
+    assert service.methods == ["history.list", "history.list", "getProfile", "messages.list"]
+
+
+async def test_the_full_sync_follows_every_page_oldest_first(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("history.list", http_error(404))
+    service.respond("getProfile", PROFILE)
+    service.respond(
+        "messages.list",
+        {
+            "messages": [{"id": "m5", "threadId": "t"}, {"id": "m4", "threadId": "t"}],
+            "nextPageToken": "p2",
+        },
+        {
+            "messages": [{"id": "m3", "threadId": "t"}, {"id": "m2", "threadId": "t"}],
+            "nextPageToken": "p3",
+        },
+        {"messages": [{"id": "m1", "threadId": "t"}]},
+    )
+
+    result = await adapter.list_new_messages("100")
+
+    assert result.message_ids == ["m1", "m2", "m3", "m4", "m5"]
+    pages = service.kwargs_of("messages.list")
+    assert [kwargs.get("pageToken") for kwargs in pages] == [None, "p2", "p3"]
+
+
+async def test_the_full_sync_stops_at_its_cap_keeps_the_newest_and_says_so(
+    service: FakeGmailService, parser: RecordingParser, caplog: pytest.LogCaptureFixture
+) -> None:
+    adapter = GmailAdapter(service, parser=parser, full_sync_max=3)
+    service.respond("history.list", http_error(404))
+    service.respond("getProfile", PROFILE)
+    service.respond(
+        "messages.list",
+        {
+            "messages": [{"id": "m5", "threadId": "t"}, {"id": "m4", "threadId": "t"}],
+            "nextPageToken": "p2",
+        },
+        {"messages": [{"id": "m3", "threadId": "t"}], "nextPageToken": "p3"},
+    )
+
+    with caplog.at_level("WARNING", logger="assistant.google.gmail"):
+        result = await adapter.list_new_messages("100")
+
+    assert result.message_ids == ["m3", "m4", "m5"]
+    assert [kwargs["maxResults"] for kwargs in service.kwargs_of("messages.list")] == [3, 1]
+    [record] = caplog.records
+    assert record.levelname == "WARNING"
+    assert "3" in record.getMessage()
+
+
+async def test_a_full_sync_under_its_cap_logs_nothing(
+    service: FakeGmailService, adapter: GmailAdapter, caplog: pytest.LogCaptureFixture
+) -> None:
+    service.respond("history.list", http_error(404))
+    service.respond("getProfile", PROFILE)
+    service.respond("messages.list", {"messages": [{"id": "m1", "threadId": "t"}]})
+
+    with caplog.at_level("WARNING", logger="assistant.google.gmail"):
+        await adapter.list_new_messages("100")
+
+    assert caplog.records == []
 
 
 async def test_full_sync_uses_the_configured_account_query_and_limit(
@@ -401,7 +471,7 @@ async def test_full_sync_uses_the_configured_account_query_and_limit(
 
 
 @pytest.mark.parametrize("full_sync_max", [0, 501])
-def test_full_sync_limit_must_fit_one_page(
+def test_the_full_sync_cap_is_1_to_500(
     full_sync_max: int, service: FakeGmailService, parser: RecordingParser
 ) -> None:
     with pytest.raises(ValueError, match="full_sync_max"):

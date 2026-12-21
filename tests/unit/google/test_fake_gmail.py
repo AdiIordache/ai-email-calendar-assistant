@@ -154,6 +154,28 @@ async def test_an_expired_cursor_lists_every_inbox_message_oldest_first(gmail: F
     assert result.message_ids == [old, first, second]
 
 
+async def test_an_expired_cursor_also_lists_approval_replies_written_from_the_inbox(
+    gmail: FakeGmail,
+) -> None:
+    # Like the adapter's default full-sync query: the inbox, plus sent mail whose subject
+    # carries the approval tag (the manager's reply when the manager is the inbox itself).
+    start = await _cursor(gmail)
+    approval = await gmail.send(
+        _mail(
+            to=OWN,
+            subject="[Assistant approval tok-1] Meeting with Bob",
+            message_id="<approval-1@assistant.example.com>",
+        )
+    )
+    reply = gmail.reply_from(OWN, approval.thread_id, "APPROVE", labels=["SENT"])
+    await gmail.send(_mail(message_id="<other@assistant.example.com>"))  # SENT only, untagged
+    gmail.expire_cursor()
+
+    result = await gmail.list_new_messages(start)
+
+    assert result.message_ids == [approval.message_id, reply]
+
+
 async def test_cursors_handed_out_after_expiry_work_normally(gmail: FakeGmail) -> None:
     start = await _cursor(gmail)
     gmail.deliver(_inbound())

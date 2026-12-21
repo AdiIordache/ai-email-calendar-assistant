@@ -67,8 +67,8 @@ async def test_history_listing_and_the_full_sync_fallback_hit_the_right_endpoint
     assert q1["historyTypes"] == ["messageAdded"]
     assert (m2, profile) == ("GET", f"{BASE}/profile")
     assert (m3, messages) == ("GET", f"{BASE}/messages")
-    assert q3["q"] == ["in:inbox newer_than:2d"]
-    assert q3["maxResults"] == ["50"]
+    assert q3["q"] == ['newer_than:2d (in:inbox OR (in:sent subject:"Assistant approval"))']
+    assert q3["maxResults"] == ["500"]
 
 
 async def test_a_message_is_fetched_in_raw_format() -> None:
