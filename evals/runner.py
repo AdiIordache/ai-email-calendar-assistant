@@ -17,6 +17,7 @@ import stat
 import unicodedata
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC
 from datetime import date as Date
 from pathlib import Path
 from typing import Any, Literal
@@ -243,7 +244,7 @@ async def prepare(case: EvalCase, settings: Settings) -> Prepared:
         message_id=f"gmail-{case.case_id}",
         thread_id=case.case_id,
         label_ids=["INBOX"],
-        internal_date=case.sent_at,
+        internal_date=case.sent_at.astimezone(UTC),  # Gmail gives its receive time in UTC
     )
     signals = compute_signals(
         full, internal_domains=settings.internal_domain_list, own_address=settings.gmail_address
