@@ -9,18 +9,21 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import email.policy
 import json
+import re
 import ssl
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
 from typing import Any, Final
 
 from google.auth.exceptions import RefreshError, TransportError
 from googleapiclient.errors import HttpError
 from httplib2.error import ServerNotFoundError  # type: ignore[import-untyped]
 
-from assistant.domain.models import Email, NewMessages
+from assistant.domain.models import Email, NewMessages, OutgoingEmail, SentMessage
 from assistant.ports import GmailPort, PermanentError, TransientError
 
 # Gmail system labels: their names are their ids. Every other name is a user label.
@@ -59,6 +62,117 @@ def _decode_raw(raw: str) -> bytes:
 
 def _unique(values: list[str]) -> list[str]:
     return list(dict.fromkeys(values))
+
+
+# --------------------------------------------------------------------------- outgoing mail
+
+# Headers the adapter sets itself or that could add or redirect recipients.
+_RESERVED_HEADERS: Final = frozenset(
+    {
+        "to",
+        "cc",
+        "bcc",
+        "from",
+        "sender",
+        "subject",
+        "message-id",
+        "in-reply-to",
+        "references",
+        "auto-submitted",
+        "content-type",
+        "content-transfer-encoding",
+        "mime-version",
+    }
+)
+_FIELD_NAME: Final = re.compile(r"[!-9;-~]+")  # RFC 5322 ftext: printable ASCII except ":"
+_MESSAGE_ID: Final = re.compile(r"<[^<>@\"'\s]+@[^<>@\"'\s]+>", re.ASCII)
+
+
+def _check_header_value(name: str, value: str) -> None:
+    if "\r" in value or "\n" in value or "\0" in value:
+        raise PermanentError(f"refusing to send: the {name} header contains a line break or NUL")
+
+
+def recipient_address(to: str) -> str:
+    """The one address ``to`` names, lower-cased; PermanentError unless it is exactly one."""
+    _check_header_value("To", to)
+    try:
+        header = email.policy.SMTP.header_factory("To", to)
+    except Exception as exc:  # the stdlib parser raises IndexError on some malformed input
+        raise PermanentError("refusing to send: the recipient is not a valid address") from exc
+    addresses = header.addresses
+    if header.defects or len(addresses) != 1 or any(group.display_name for group in header.groups):
+        raise PermanentError("refusing to send: the recipient must be exactly one address")
+    address = addresses[0]
+    if not (address.username and address.domain and address.addr_spec.isascii()):
+        raise PermanentError("refusing to send: the recipient must be a plain ASCII address")
+    return str(address.addr_spec).lower()
+
+
+def _check_message_id(message_id: str) -> None:
+    # find_sent searches for this id later, so it must be one plain bracketed id.
+    if not (message_id.isprintable() and _MESSAGE_ID.fullmatch(message_id)):
+        raise PermanentError("refusing to send: Message-ID must look like <id@domain>")
+
+
+def _check_extra_header(name: str, value: str) -> None:
+    if not _FIELD_NAME.fullmatch(name):
+        raise PermanentError(f"refusing to send: {name!r} is not a valid header name")
+    lowered = name.lower()
+    if lowered in _RESERVED_HEADERS or lowered.startswith("resent-"):
+        raise PermanentError(f"refusing to send: the {name} header cannot be set as an extra")
+    _check_header_value(name, value)
+
+
+def compose_message(mail: OutgoingEmail) -> bytes:
+    """The RFC 5322 bytes Gmail sends for ``mail``: a UTF-8 plain-text message.
+
+    From and Date are left to Gmail. Raises PermanentError, before anything is built, for
+    a header that could inject lines or add recipients.
+    """
+    recipient_address(mail.to)
+    _check_header_value("Subject", mail.subject)
+    _check_header_value("Message-ID", mail.message_id)
+    _check_message_id(mail.message_id)
+    if mail.in_reply_to:
+        _check_header_value("In-Reply-To", mail.in_reply_to)
+    for reference in mail.references:
+        _check_header_value("References", reference)
+    for name, value in mail.extra_headers.items():
+        _check_extra_header(name, value)
+
+    message = EmailMessage(policy=email.policy.SMTP)
+    message["To"] = mail.to
+    message["Subject"] = mail.subject
+    message["Message-ID"] = mail.message_id
+    if mail.in_reply_to:
+        message["In-Reply-To"] = mail.in_reply_to
+    if mail.references:
+        message["References"] = " ".join(mail.references)
+    if mail.auto_submitted:
+        message["Auto-Submitted"] = "auto-replied"
+    for name, value in mail.extra_headers.items():
+        message[name] = value
+    try:
+        message.set_content(mail.body_text, charset="utf-8")
+        return message.as_bytes()
+    except ValueError as exc:  # e.g. a lone surrogate that UTF-8 cannot encode
+        raise PermanentError(f"refusing to send: the message cannot be encoded: {exc}") from exc
+
+
+def bare_message_id(rfc822_message_id: str) -> str:
+    """The Message-ID without angle brackets, as Gmail's ``rfc822msgid:`` search takes it.
+
+    PermanentError for an empty id or one with whitespace, quotes or control characters,
+    which would change the meaning of the search.
+    """
+    bare = rfc822_message_id.removeprefix("<").removesuffix(">")
+    unsafe = any(
+        char.isspace() or char in "\"'" or not char.isprintable() for char in rfc822_message_id
+    )
+    if not bare or unsafe:
+        raise PermanentError(f"cannot search for Message-ID {rfc822_message_id!r}")
+    return bare
 
 
 # --------------------------------------------------------------------------- errors
@@ -246,6 +360,35 @@ class GmailAdapter(GmailPort):
             label_ids=list(message.get("labelIds", [])),
             internal_date=_EPOCH + timedelta(milliseconds=int(message["internalDate"])),
         )
+
+    # ----------------------------------------------------------------------- sending
+
+    async def send(self, mail: OutgoingEmail) -> SentMessage:
+        body = {"raw": base64.urlsafe_b64encode(compose_message(mail)).decode("ascii")}
+        if mail.thread_id:
+            body["threadId"] = mail.thread_id
+        sent = await self._execute(
+            self._users().messages().send(userId=self._user_id, body=body), "messages.send"
+        )
+        return SentMessage(message_id=str(sent["id"]), thread_id=str(sent["threadId"]))
+
+    async def find_sent(self, rfc822_message_id: str) -> SentMessage | None:
+        # Spam and trash included: a sent mail that was trashed must not be sent again.
+        listing = await self._execute(
+            self._users()
+            .messages()
+            .list(
+                userId=self._user_id,
+                q=f"rfc822msgid:{bare_message_id(rfc822_message_id)}",
+                maxResults=1,
+                includeSpamTrash=True,
+            ),
+            "messages.list",
+        )
+        matches = listing.get("messages", [])
+        if not matches:
+            return None
+        return SentMessage(message_id=str(matches[0]["id"]), thread_id=str(matches[0]["threadId"]))
 
     # ----------------------------------------------------------------------- labels
 
