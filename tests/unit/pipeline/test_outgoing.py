@@ -169,6 +169,8 @@ def test_without_a_message_id_the_reply_has_no_in_reply_to() -> None:
         "<no-at-sign>",
         '<"quoted"@b.example>',
         "<\u00e4@b.example>",
+        "<a(b)@x.example>",
+        "<=?utf-8?q?a=0D=0ABcc=3A_e?=@x.example>",
         "",
     ],
 )
@@ -197,6 +199,7 @@ def test_references_are_not_repeated() -> None:
         "",
         "sophie@fernhill.example, eve@evil.example",
         "sophie@fernhill.example\r\nBcc: e@x.ex",
+        "=?utf-8?q?a=0D=0ABcc=3A_e?=@fernhill.example",
         "x",
     ],
 )
@@ -344,3 +347,49 @@ async def test_message_ids_are_deterministic_and_differ_per_action_and_per_email
     assert len(set(first_ids)) == 4
     assert not set(first_ids) & set(all_ids(second, await _meeting_decided(second)))
     assert all(mail_id.endswith(f"@{DOMAIN}>") for mail_id in first_ids)
+
+
+# --------------------------------------------------------------------------- encoded words
+
+ENCODED_LINE_BREAK = "Offer =?utf-8?q?x=0D=0ABcc=3A_eve=40evil=2Eexample?="
+
+
+async def test_no_outgoing_subject_holds_an_encoded_word() -> None:
+    # Mail software decodes "=?...?=" inside headers; this one would become a Bcc line.
+    email = make_email(subject=ENCODED_LINE_BREAK)
+    decided = await _meeting_decided(email)
+    request = build_approval_request(
+        email,
+        decided,
+        Drafted(draft=make_draft(), usage=usage("draft")),
+        request_id="req-1",
+        token="tok",
+        workflow_id="wf",
+        now=NOW,
+        settings=SETTINGS,
+    )
+    mails = [
+        template_reply(email, decided.decision, TemplateId.ACKNOWLEDGE, settings=SETTINGS),
+        drafted_reply(email, make_draft(), settings=SETTINGS),
+        manager_notification(email, decided.decision, settings=SETTINGS),
+        approval_request_mail(
+            request, email, decided.decision, decided.proposal, settings=SETTINGS
+        ),
+    ]
+
+    assert [mail.subject.count("= ?utf-8") for mail in mails] == [1, 1, 1, 1]
+    assert all("=?" not in mail.subject for mail in mails)
+    # What the manager approves is what is sent.
+    assert (
+        request.draft_subject
+        == mails[1].subject
+        == "Re: Offer = ?utf-8?q?x=0D=0ABcc=3A_eve=40evil=2Eexample?="
+    )
+
+
+def test_an_ordinary_subject_is_left_as_it_is() -> None:
+    email = make_email(subject="Is 2+2 = 4? Quick question (=, ?)")
+
+    mail = drafted_reply(email, make_draft(), settings=SETTINGS)
+
+    assert mail.subject == "Re: Is 2+2 = 4? Quick question (=, ?)"
