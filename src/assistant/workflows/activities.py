@@ -222,13 +222,11 @@ class Activities:
         """Guardrails, policy and, for a meeting, the slot search in the calendar."""
         async with self._step("decide", email.message_id):
             now = self._deps.clock()
-            last = await self._deps.store.last_auto_reply_at(email.from_address)
-            window = timedelta(days=self._settings.auto_reply_window_days)
             return await pipeline.decide(
                 email,
                 signals,
                 classification,
-                recently_auto_replied=last is not None and now - last < window,
+                recently_auto_replied=await self._recently_auto_replied(email, now),
                 calendar=self._deps.calendar,
                 now=now,
                 settings=self._settings,
@@ -251,6 +249,19 @@ class Activities:
             if not mail.body_text.strip():
                 raise PermanentError("the model wrote an empty reply")
             return drafted
+
+    async def _recently_auto_replied(self, email: Email, now: datetime) -> bool:
+        """Whether the sender got an automatic reply inside the window. An address the store
+        refuses (over-long: the sender writes it) counts as yes: the rate limit cannot be
+        kept for it, so it gets no automatic reply, and the rest of the plan goes on."""
+        try:
+            last = await self._deps.store.last_auto_reply_at(email.from_address)
+        except PermanentError as error:
+            line = {"event": "auto_reply_lookup_refused", "message_id": email.message_id}
+            logger.warning(json.dumps(line | {"error": str(error)[:_ERROR_CHARS]}))
+            return True
+        window = timedelta(days=self._settings.auto_reply_window_days)
+        return last is not None and now - last < window
 
     # ----------------------------------------------------------------- automatic actions
 
