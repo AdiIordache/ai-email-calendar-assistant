@@ -35,8 +35,26 @@ class NotFoundError(PermanentError):
     was listed. Callers may skip it; every other PermanentError means something is wrong."""
 
 
+class ContentRefusedError(PermanentError):
+    """The model provider refused this content (content filter, refusal). Retrying the same
+    provider cannot help; a different provider may answer."""
+
+
 class TransientError(Exception):
-    """An error worth retrying (timeout, rate limit, 5xx)."""
+    """An error worth retrying (timeout, rate limit, 5xx).
+
+    ``retry_after_seconds`` carries a wait the server itself asked for (``Retry-After``).
+    """
+
+    def __init__(self, *args: object, retry_after_seconds: float | None = None) -> None:
+        super().__init__(*args)
+        self.retry_after_seconds = retry_after_seconds
+
+
+class EndpointUnavailableError(TransientError):
+    """The endpoint will fail every request until a person fixes it: a rejected key, a missing
+    model or deployment, an exhausted quota or spend limit. Retried and failed over like any
+    transient error, but the circuit for that endpoint opens at once and for longer."""
 
 
 class GmailPort(Protocol):
