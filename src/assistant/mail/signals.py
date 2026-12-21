@@ -27,13 +27,17 @@ def compute_signals(
     trusted; every other instance may have been written by the sender.
     """
     headers = email.headers
-    spf, dkim, dmarc = _authentication(headers.get("authentication-results", ""), auth_serv_id)
     sender_domain = _domain_of(email.from_address)
+    spf, dkim, dmarc = _authentication(
+        headers.get("authentication-results", ""), auth_serv_id, sender_domain
+    )
     own = own_address.strip().lower()
     return Signals(
         sender_domain=sender_domain,
-        # A spoofed internal From must not earn internal trust.
-        sender_is_internal=dmarc is not AuthResult.FAIL
+        # Internal trust is earned, not assumed: the receiving server must have verified
+        # this very domain. A domain without a DMARC record, or a lookup that failed,
+        # reads NONE, and anyone can write such a From.
+        sender_is_internal=dmarc is AuthResult.PASS
         and _is_internal(sender_domain, internal_domains),
         sender_is_noreply=_NO_REPLY.search(email.from_address.rpartition("@")[0]) is not None,
         is_from_self=bool(own) and email.from_address == own,
@@ -254,17 +258,22 @@ _METHOD_RESULT = re.compile(r"([a-z0-9_-]+)(?:/[0-9]+)?\s*=\s*([a-z0-9_-]+)", re
 _FAILURES = frozenset({"fail", "softfail", "permerror"})
 
 
-def _authentication(header: str, auth_serv_id: str) -> tuple[AuthResult, AuthResult, AuthResult]:
+def _authentication(
+    header: str, auth_serv_id: str, sender_domain: str
+) -> tuple[AuthResult, AuthResult, AuthResult]:
     """(spf, dkim, dmarc) from the first Authentication-Results instance whose authserv-id
     is ``auth_serv_id``. The receiving server adds its header on top, so the first trusted
-    instance is the real one; later ones claiming the same id are forgeries."""
+    instance is the real one; later ones claiming the same id are forgeries.
+
+    A DMARC pass counts only when it was given for ``sender_domain``: a From header with
+    two addresses can make us read one sender while the server checked the other."""
     for instance in header.split("\n"):
         segments = _segments(instance)
         # Only ASCII space and tab separate tokens here (RFC 8601 CFWS); a split on
         # Unicode white space would turn "mx.google.com<NBSP>" into the trusted id.
         authserv = _FOLDING_SPACE.split(segments[0].strip(" \t"))
         if authserv[0].lower() == auth_serv_id.lower():
-            return _results(segments[1:])
+            return _results(segments[1:], sender_domain)
     return AuthResult.NONE, AuthResult.NONE, AuthResult.NONE
 
 
@@ -302,20 +311,21 @@ def _segments(value: str) -> list[str]:
     return segments
 
 
-def _results(resinfos: list[str]) -> tuple[AuthResult, AuthResult, AuthResult]:
+def _results(resinfos: list[str], sender_domain: str) -> tuple[AuthResult, AuthResult, AuthResult]:
     found: dict[str, list[str]] = {}
+    dmarc: list[AuthResult] = []
     for resinfo in resinfos:
         match = _METHOD_RESULT.match(resinfo.strip())
-        if match:
-            found.setdefault(match.group(1).lower(), []).append(match.group(2).lower())
+        if not match:
+            continue
+        method, result = match.group(1).lower(), match.group(2).lower()
+        if method == "dmarc":
+            dmarc.append(_dmarc(result, resinfo, sender_domain))
+        else:
+            found.setdefault(method, []).append(result)
     spf = [_spf_or_dkim(result) for result in found.get("spf", [])]
     dkim = [_spf_or_dkim(result) for result in found.get("dkim", [])]
-    dmarc = [_dmarc(result) for result in found.get("dmarc", [])]
-    return (
-        spf[0] if spf else AuthResult.NONE,
-        _any_pass(dkim),
-        dmarc[0] if dmarc else AuthResult.NONE,
-    )
+    return spf[0] if spf else AuthResult.NONE, _any_pass(dkim), _worst(dmarc)
 
 
 def _spf_or_dkim(result: str) -> AuthResult:
@@ -324,8 +334,30 @@ def _spf_or_dkim(result: str) -> AuthResult:
     return AuthResult.FAIL if result in _FAILURES else AuthResult.NONE
 
 
-def _dmarc(result: str) -> AuthResult:
-    return {"pass": AuthResult.PASS, "fail": AuthResult.FAIL}.get(result, AuthResult.NONE)
+_HEADER_FROM = re.compile(r"\bheader\.from\s*=\s*([^\s;]+)", re.IGNORECASE)
+
+
+def _dmarc(result: str, resinfo: str, sender_domain: str) -> AuthResult:
+    verdict = {"pass": AuthResult.PASS, "fail": AuthResult.FAIL}.get(result, AuthResult.NONE)
+    if verdict is not AuthResult.PASS:
+        return verdict
+    checked = _HEADER_FROM.search(resinfo)
+    if checked is None:
+        return verdict
+    # The server names the domain it checked. Same organisation is enough (a subdomain
+    # sender is checked against its own or its parent's record); another one is no pass
+    # for the sender we parsed.
+    same = _registrable(checked.group(1).strip("\"'<>").lower()) == _registrable(sender_domain)
+    return verdict if same and sender_domain else AuthResult.NONE
+
+
+def _worst(results: list[AuthResult]) -> AuthResult:
+    """Several DMARC results in one trusted header: FAIL beats NONE beats PASS, so text a
+    sender manages to inject can never raise the verdict."""
+    for wanted in (AuthResult.FAIL, AuthResult.NONE):
+        if wanted in results:
+            return wanted
+    return AuthResult.PASS if results else AuthResult.NONE
 
 
 def _any_pass(results: list[AuthResult]) -> AuthResult:

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from assistant.domain.models import AuthResult, Email
+
 from ._signal_support import signals_of
 from ._support import make_email, parse_fixture
 
@@ -27,9 +29,31 @@ def test_sender_without_an_address_has_no_domain() -> None:
 # --------------------------------------------------------------------------- internal
 
 
+def _verified(address: str) -> Email:
+    """A mail whose sender domain the receiving server verified (DMARC pass)."""
+    domain = address.rpartition("@")[2]
+    header = f"mx.google.com; dmarc=pass (p=REJECT) header.from={domain}"
+    return make_email(from_address=address, headers={"authentication-results": header})
+
+
 @pytest.mark.parametrize("address", ["ana@example.com", "ana@eu.mail.example.com"])
 def test_internal_domain_and_its_subdomains_are_internal(address: str) -> None:
-    assert signals_of(make_email(from_address=address)).sender_is_internal
+    assert signals_of(_verified(address)).sender_is_internal
+
+
+@pytest.mark.parametrize("result", ["none", "temperror", "fail"])
+def test_an_internal_from_that_was_not_verified_is_not_internal(result: str) -> None:
+    header = f"mx.google.com; dmarc={result} header.from=example.com"
+    email = make_email(from_address="ana@example.com", headers={"authentication-results": header})
+    assert not signals_of(email).sender_is_internal
+
+
+def test_a_pass_given_for_another_domain_does_not_make_the_sender_internal() -> None:
+    header = "mx.google.com; dmarc=pass (p=REJECT) header.from=evil.test"
+    email = make_email(from_address="ana@example.com", headers={"authentication-results": header})
+    signals = signals_of(email)
+    assert not signals.sender_is_internal
+    assert signals.dmarc is AuthResult.NONE
 
 
 @pytest.mark.parametrize(
@@ -40,7 +64,7 @@ def test_lookalike_and_other_domains_are_not_internal(address: str) -> None:
 
 
 def test_internal_domains_are_compared_case_insensitively() -> None:
-    email = make_email(from_address="ana@example.com")
+    email = _verified("ana@example.com")
     assert signals_of(email, internal_domains=(" Example.COM ",)).sender_is_internal
 
 

@@ -55,7 +55,7 @@ def test_spf_and_dkim_results_map_to_pass_fail_or_none(result: str, expected: Au
     [("pass", PASS), ("fail", FAIL), ("permerror", NONE), ("temperror", NONE), ("none", NONE)],
 )
 def test_dmarc_results_map_to_pass_fail_or_none(result: str, expected: AuthResult) -> None:
-    assert _auth(f"mx.google.com; dmarc={result} header.from=a.example").dmarc is expected
+    assert _auth(f"mx.google.com; dmarc={result} header.from=example.org").dmarc is expected
 
 
 def test_results_from_another_server_are_ignored() -> None:

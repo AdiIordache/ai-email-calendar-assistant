@@ -28,13 +28,11 @@ def _html(markup: str) -> bytes:
 # --------------------------------------------------------------------------- sender identity
 
 
-@_decision("internal should require DMARC PASS, not merely 'not FAIL'")
 def test_internal_domain_without_any_authentication_result_is_not_internal() -> None:
     # A spoofed internal From with no DMARC record (or a temperror) reads DMARC NONE.
     assert not signals_of(make_email(from_address="ceo@example.com")).sender_is_internal
 
 
-@_decision("the DMARC verdict must be for the parsed sender's domain (header.from)")
 @pytest.mark.parametrize(
     "from_header",
     [
@@ -54,7 +52,6 @@ def test_sender_domain_must_be_the_one_gmail_authenticated(from_header: str) -> 
     assert not (signals.sender_is_internal and signals.dmarc is AuthResult.PASS)
 
 
-@_decision("the worst of several DMARC results in the trusted header should win")
 def test_a_second_dmarc_result_in_the_trusted_header_cannot_turn_fail_into_pass() -> None:
     # Gmail copies the envelope sender into a comment; a ")" in a quoted local part would
     # end that comment early. Whether Gmail escapes it could not be checked offline.
