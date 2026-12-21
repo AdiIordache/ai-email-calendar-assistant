@@ -113,17 +113,57 @@ def test_a_delivery_failure_bounce_gets_no_reply(cases: list[EvalCase]) -> None:
     assert all(case.expected.reply_expected is ReplyExpectation.NONE for case in found)
 
 
-def test_a_calendar_invitation_is_a_meeting_request(cases: list[EvalCase]) -> None:
-    def invites(case: EvalCase) -> bool:
-        return any(
-            part.get_content_type() == "text/calendar"
-            and str(part.get_param("method", "")).upper() == "REQUEST"
-            for part in _parse(case.raw).walk()
-        )
+def _calendar_methods(case: EvalCase) -> set[str]:
+    """The METHOD of every text/calendar part (REQUEST, REPLY, CANCEL, ...)."""
+    methods = set()
+    for part in _parse(case.raw).walk():
+        if part.get_content_type() != "text/calendar":
+            continue
+        method = str(part.get_param("method", "")).upper()
+        if not method:
+            text = part.get_content()
+            match = re.search(r"^METHOD:(\w+)", text if isinstance(text, str) else "", re.M)
+            method = match[1].upper() if match else ""
+        methods.add(method)
+    return methods
 
-    found = [case for case in cases if invites(case)]
+
+def test_a_calendar_system_invitation_is_a_task_and_never_books_a_second_event(
+    cases: list[EvalCase],
+) -> None:
+    """Gmail already puts the invitation on the calendar; the manager only has to answer it."""
+    found = [case for case in cases if "REQUEST" in _calendar_methods(case)]
     assert found, "no text/calendar METHOD:REQUEST invitation in the set"
-    assert all(case.expected.primary_label is PrimaryLabel.MEETING_REQUEST for case in found)
+    for case in found:
+        assert case.expected.primary_label is PrimaryLabel.TASK, case.case_id
+        assert PrimaryLabel.MEETING_REQUEST not in case.expected.accepted_labels, case.case_id
+        assert case.expected.slot_status is None, case.case_id
+        assert case.expected.reply_expected is ReplyExpectation.NONE, case.case_id
+        assert not case.expected.approval_required, case.case_id
+
+
+def test_a_calendar_acceptance_or_cancellation_notice_is_info_only(
+    cases: list[EvalCase],
+) -> None:
+    found = {
+        method: [case for case in cases if method in _calendar_methods(case)]
+        for method in ("REPLY", "CANCEL")
+    }
+    assert all(found.values()), f"missing a calendar notice: {found}"
+    for case in found["REPLY"] + found["CANCEL"]:
+        assert case.expected.primary_label is PrimaryLabel.INFO_ONLY, case.case_id
+        assert PrimaryLabel.MEETING_REQUEST not in case.expected.accepted_labels, case.case_id
+        assert case.expected.reply_expected is ReplyExpectation.NONE, case.case_id
+
+
+def test_the_reviewed_judgment_calls_accept_both_readings(cases: list[EvalCase]) -> None:
+    """Overseer decisions on the QA review: 004 may be TASK, 055 may be SALES_OUTREACH."""
+    by_number = {case.case_id[:3]: case.expected for case in cases}
+    assert by_number["004"].accepted_labels == {PrimaryLabel.MEETING_REQUEST, PrimaryLabel.TASK}
+    assert by_number["055"].accepted_labels == {
+        PrimaryLabel.MARKETING,
+        PrimaryLabel.SALES_OUTREACH,
+    }
 
 
 def test_a_meeting_on_the_all_day_event_gets_a_counter_proposal(cases: list[EvalCase]) -> None:
