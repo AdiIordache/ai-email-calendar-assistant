@@ -6,9 +6,8 @@ both stores; every result is compared with its types, time offsets and float/int
 kept, and every refused call must raise the same error class.
 
 Left out on purpose, because they are known, reported differences:
-- floats of 1e16 and above in ledger results (jsonb hands them back as int);
 - the order of keys in a ledger result (jsonb sorts them), so dicts compare unordered;
-- indexed text too long for a B-tree row, and numeric cursors over 131072 digits.
+- numeric cursors over 131072 digits.
 """
 
 from __future__ import annotations
@@ -38,7 +37,7 @@ HOSTILE = [
     "%s %(key)s {0} $1",
     "nul\x00byte",
     "lone \udc80 surrogate",
-    "x" * 20_000,  # long, but compresses below the B-tree row limit
+    "x" * 20_000,  # refused as a key, stored as free text
     "\u202eevil\u2028\ufeff\uffff\U0010ffff",
     "",
     "\u01c4 \u0130 \u00df \u212a",
@@ -67,9 +66,11 @@ RESULTS: list[dict[Any, Any]] = [
     {},
     {"gmail_id": "18c2f", "thread_id": "18c2e"},
     {"event_id": "a1b2c3", "created": True, "attempts": 2, "note": None},
-    {"ratio": 0.1, "whole": 1.0, "tiny": 1e-7, "big_int": 2**80, "neg": -0.0},
+    {"big_int": 2**80, "neg": -1},
+    {"ratio": 0.1},
+    {"huge": [1e23]},
     {"b": 1, "a": {"z": [1, "two", None, False], "y": {}}},
-    {7: "int key", True: "bool key", 2.5: "float key"},
+    {7: "int key", True: "bool key"},
     {"nan": float("nan")},
     {"when": NOW},
     {"text": "nul\x00"},
@@ -136,7 +137,7 @@ def a_call(rng: random.Random) -> tuple[str, tuple[Any, ...]]:
             status = rng.choice(list(ApprovalStatus))
             return name, (rng.choice(IDS), status, rng.choice([None, a_moment(rng)]))
         case "list_approvals":
-            return name, (rng.choice([None, *ApprovalStatus]),)
+            return name, (rng.choice([None, *ApprovalStatus]), rng.choice([None, 0, 1, 2, -1]))
         case "upsert_audit":
             entry = audit_entry(
                 rng.choice(MESSAGES),

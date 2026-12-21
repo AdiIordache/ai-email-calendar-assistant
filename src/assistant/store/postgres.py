@@ -3,11 +3,15 @@
 It backs the exactly-once guarantees of DESIGN.md section 5.3, so every write that can
 race is a single atomic statement or a short READ COMMITTED transaction. Driver errors
 become ``TransientError`` (``OperationalError``: connection loss, pool timeout, deadlock,
-server shutdown) or ``PermanentError`` (any other ``psycopg.Error``).
+server shutdown) or ``PermanentError`` (exceeded program limits and any other
+``psycopg.Error``).
 
 Models are stored as JSON (``model_dump(mode="json")``) and rebuilt with
 ``model_validate``. Each value has one home: indexed columns hold their fields and the
 ``payload`` column holds the rest.
+
+Ledger results hold only str, int, bool, None, and lists and dicts of those: jsonb hands
+large floats back as integers, so a float would not read back as it was written.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
-from psycopg import AsyncConnection, AsyncCursor
+from psycopg import AsyncConnection, AsyncCursor, IsolationLevel
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, ValidationError
@@ -33,6 +37,7 @@ from assistant.domain.models import (
     LedgerState,
 )
 from assistant.ports import PermanentError, Store, TransientError
+from assistant.store.connection import BoundedConnection, answer_limit, bounded_conninfo
 
 type Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
@@ -46,6 +51,17 @@ _UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
 # every read and listing that includes it. The day of margin covers any session zone.
 _EARLIEST = datetime(1, 1, 2, tzinfo=UTC)
 _LATEST = datetime(9999, 12, 30, tzinfo=UTC)
+
+# Longest key, address, id or token, in UTF-8 bytes. PostgreSQL refuses to index a text
+# above about 2700 bytes, and an index row here holds at most two such texts.
+_KEY_BYTES_MAX = 1000
+
+# SQLSTATE class of exceeded limits, such as an index row that is too large.
+_PROGRAM_LIMIT_CLASS = "54"
+
+# Seconds of growing pauses after which the pool stops retrying a lost connection by itself
+# and starts afresh with the next caller. Short, so that recovery follows the server's.
+_RECONNECT_TIMEOUT = 10.0
 
 # LIMIT and OFFSET take a bigint.
 _BIGINT_MAX = 2**63 - 1
@@ -146,6 +162,8 @@ SELECT EXISTS (SELECT 1 FROM approvals WHERE request_id = %(request_id)s) AS kno
 
 _AUDIT_COLUMNS = ("message_id", "outcome", "received_at", "updated_at")
 
+# An older write never replaces a newer entry: a timed-out activity attempt can still
+# write after the attempt that replaced it.
 _UPSERT_AUDIT = """
 INSERT INTO audit (message_id, payload, outcome, received_at, updated_at)
 VALUES (%(message_id)s, %(payload)s::jsonb, %(outcome)s, %(received_at)s, %(updated_at)s)
@@ -154,6 +172,7 @@ ON CONFLICT (message_id) DO UPDATE SET
     outcome = EXCLUDED.outcome,
     received_at = EXCLUDED.received_at,
     updated_at = EXCLUDED.updated_at
+WHERE EXCLUDED.updated_at >= audit.updated_at
 """
 
 _SELECT_AUDIT = "SELECT message_id, payload, outcome, received_at, updated_at FROM audit"
@@ -170,12 +189,16 @@ WHERE EXCLUDED.last_at > auto_replies.last_at
 def database_error(exc: psycopg.Error, operation: str) -> TransientError | PermanentError:
     """Classify a driver error: OperationalError is transient, anything else permanent.
 
+    Exceeded program limits are permanent too, although the driver calls them operational:
+    the same statement fails the same way on every retry.
+
     The message keeps the primary text only. The DETAIL part can quote row values, such
     as an approval token, so raise the result ``from None`` to keep it out of logs too.
     """
     primary = exc.diag.message_primary or str(exc).partition("\n")[0]
     message = f"{operation} failed: {type(exc).__name__}: {primary}"
-    if isinstance(exc, psycopg.OperationalError):
+    over_limit = (exc.sqlstate or "").startswith(_PROGRAM_LIMIT_CLASS)
+    if isinstance(exc, psycopg.OperationalError) and not over_limit:
         return TransientError(message)
     return PermanentError(message)
 
@@ -196,11 +219,29 @@ def encode_json(value: object, *, what: str) -> str:
     return text
 
 
+def encode_ledger_result(result: dict[str, Any]) -> str:
+    """A ledger result as JSON text; ``PermanentError`` if it is not JSON or holds a float."""
+    text = encode_json(result, what="ledger result")
+    if _has_float(result):
+        raise PermanentError("ledger result holds a float: store a string or an integer")
+    return text
+
+
 def require_text(**texts: str) -> None:
     """Refuse text PostgreSQL cannot store, as it would: NUL and unpaired surrogates."""
     for name, text in texts.items():
         if _UNSTORABLE.search(text) is not None:
             raise PermanentError(f"{name} contains a NUL character or an unpaired surrogate")
+
+
+def require_key(**texts: str | None) -> None:
+    """Refuse a key, address, id or token that PostgreSQL cannot store or may not index."""
+    for name, text in texts.items():
+        if text is None:
+            continue
+        require_text(**{name: text})
+        if len(text.encode()) > _KEY_BYTES_MAX:
+            raise PermanentError(f"{name} is longer than {_KEY_BYTES_MAX} bytes")
 
 
 def require_aware(**moments: datetime | None) -> None:
@@ -216,10 +257,10 @@ def require_aware(**moments: datetime | None) -> None:
             raise PermanentError(f"{name} is outside the years 1 to 9999 in UTC")
 
 
-def require_page(limit: int, offset: int) -> None:
-    """Refuse page bounds a LIMIT or OFFSET cannot take."""
-    if not (0 <= limit <= _BIGINT_MAX and 0 <= offset <= _BIGINT_MAX):
-        raise PermanentError("list_audit: limit and offset must be between 0 and 2**63 - 1")
+def require_page(operation: str, *, limit: int | None, offset: int = 0) -> None:
+    """Refuse page bounds a LIMIT or OFFSET cannot take. ``limit=None`` is no limit."""
+    if any(not 0 <= bound <= _BIGINT_MAX for bound in (limit or 0, offset)):
+        raise PermanentError(f"{operation}: page bounds must be between 0 and 2**63 - 1")
 
 
 def as_utc(moment: datetime) -> datetime:
@@ -241,6 +282,14 @@ def _has_unstorable_text(value: object) -> bool:
     return False
 
 
+def _has_float(value: object) -> bool:
+    if isinstance(value, dict):
+        return any(_has_float(k) or _has_float(v) for k, v in value.items())
+    if isinstance(value, list | tuple):
+        return any(_has_float(item) for item in value)
+    return isinstance(value, float)
+
+
 # ---------------------------------------------------------------------------- store
 
 
@@ -249,23 +298,45 @@ async def create_pool(
     *,
     min_size: int = 1,
     max_size: int = 5,
-    timeout: float = 30.0,  # noqa: ASYNC109 (a pool setting: how long a caller waits for a connection)
+    timeout: float = 5.0,  # noqa: ASYNC109 (a pool setting: how long a caller waits for a connection)
+    statement_timeout: float = 3.0,
 ) -> Pool:
     """Open a connection pool for the store, waiting until ``min_size`` connections exist.
 
-    ``timeout`` bounds both that wait and, later, each wait for a free connection. Every
-    connection is checked before it is handed out, so one the server dropped is replaced
-    instead of failing the next query.
+    No wait is unlimited, so a server that stops answering costs a caller seconds:
+
+    - ``timeout`` bounds the wait for ``min_size`` connections here and, later, each wait
+      for a free connection. Five seconds is far more than connecting takes, and short
+      enough that a page or an activity reports the outage instead of appearing stuck.
+    - ``statement_timeout`` bounds each statement on the server, and its answer one second
+      later on the client (see ``connection``). The store's statements take milliseconds;
+      three seconds leaves room for a lock held by another worker.
+
+    A statement timeout in the DSN's own ``options`` wins on the server.
+
+    Every connection is checked before it is handed out, so one the server dropped is
+    replaced instead of failing the next query. Every connection runs READ COMMITTED
+    whatever the server's default: a stricter level answers the losers of a race with an
+    error.
     """
-    pool: Pool = AsyncConnectionPool(
-        dsn,
-        min_size=min_size,
-        max_size=max_size,
-        timeout=timeout,
-        open=False,
-        check=AsyncConnectionPool.check_connection,
-    )
+
+    async def configure(conn: AsyncConnection[Any]) -> None:
+        if isinstance(conn, BoundedConnection):
+            conn.answer_limit = answer_limit(statement_timeout)
+        await conn.set_isolation_level(IsolationLevel.READ_COMMITTED)
+
     try:
+        pool: Pool = AsyncConnectionPool(
+            bounded_conninfo(dsn, statement_timeout=statement_timeout, connect_timeout=timeout),
+            connection_class=BoundedConnection,
+            min_size=min_size,
+            max_size=max_size,
+            timeout=timeout,
+            reconnect_timeout=_RECONNECT_TIMEOUT,
+            open=False,
+            configure=configure,
+            check=AsyncConnectionPool.check_connection,
+        )
         await pool.open(wait=True, timeout=timeout)
     except psycopg.Error as exc:
         raise database_error(exc, "create_pool") from None
@@ -292,6 +363,7 @@ class PostgresStore(Store):
     # ------------------------------------------------------------------ processed messages
 
     async def mark_processed(self, message_id: str) -> bool:
+        require_key(message_id=message_id)
         row = await self._fetch_one(
             "mark_processed",
             "INSERT INTO processed_messages (message_id) VALUES (%(id)s)"
@@ -303,6 +375,7 @@ class PostgresStore(Store):
     # ------------------------------------------------------------------ side-effect ledger
 
     async def ledger_begin(self, key: str, kind: str) -> LedgerEntry:
+        require_key(key=key)
         # Insert, then select, as two statements: when the insert waits on another
         # caller's uncommitted row and that row commits, only a statement started
         # afterwards can see it. One CTE statement would not.
@@ -321,7 +394,8 @@ class PostgresStore(Store):
         return _ledger_entry(key, row)
 
     async def ledger_complete(self, key: str, result: dict[str, Any]) -> None:
-        text = encode_json(result, what="ledger result")
+        require_key(key=key)
+        text = encode_ledger_result(result)
         row = await self._fetch_one(
             "ledger_complete", _COMPLETE_LEDGER, {"key": key, "result": text}
         )
@@ -329,6 +403,7 @@ class PostgresStore(Store):
             raise PermanentError(f"ledger_complete: no intent recorded for {key!r}")
 
     async def ledger_get(self, key: str) -> LedgerEntry | None:
+        require_key(key=key)
         row = await self._fetch_one("ledger_get", _SELECT_LEDGER, {"key": key})
         return None if row is None else _ledger_entry(key, row)
 
@@ -339,6 +414,12 @@ class PostgresStore(Store):
             created_at=request.created_at,
             expires_at=request.expires_at,
             decided_at=request.decided_at,
+        )
+        require_key(
+            request_id=request.request_id,
+            token=request.token,
+            message_id=request.message_id,
+            approval_thread_id=request.approval_thread_id,
         )
         payload = request.model_dump(mode="json", exclude=set(_APPROVAL_COLUMNS))
         params = {name: getattr(request, name) for name in _APPROVAL_COLUMNS}
@@ -354,12 +435,15 @@ class PostgresStore(Store):
             raise PermanentError("save_approval: the token belongs to another request")
 
     async def get_approval(self, request_id: str) -> ApprovalRequest | None:
+        require_key(request_id=request_id)
         return await self._approval("get_approval", " WHERE request_id = %(value)s", request_id)
 
     async def get_approval_by_token(self, token: str) -> ApprovalRequest | None:
+        require_key(token=token)
         return await self._approval("get_approval_by_token", " WHERE token = %(value)s", token)
 
     async def get_approval_by_thread(self, thread_id: str) -> ApprovalRequest | None:
+        require_key(thread_id=thread_id)
         return await self._approval(
             "get_approval_by_thread",
             " WHERE approval_thread_id = %(value)s" + _NEWEST_APPROVALS_FIRST + " LIMIT 1",
@@ -367,6 +451,7 @@ class PostgresStore(Store):
         )
 
     async def set_approval_thread(self, request_id: str, thread_id: str) -> None:
+        require_key(request_id=request_id, thread_id=thread_id)
         row = await self._fetch_one(
             "set_approval_thread",
             "UPDATE approvals SET approval_thread_id = %(thread_id)s"
@@ -381,6 +466,7 @@ class PostgresStore(Store):
     ) -> None:
         if status is ApprovalStatus.PENDING:
             raise PermanentError("set_approval_status: pending is not a decision")
+        require_key(request_id=request_id)
         require_aware(decided_at=decided_at)
         row = await self._fetch_one(
             "set_approval_status",
@@ -390,17 +476,16 @@ class PostgresStore(Store):
         if row is None or not row["known"]:
             raise PermanentError(f"set_approval_status: unknown request {request_id!r}")
 
-    async def list_approvals(self, status: ApprovalStatus | None = None) -> list[ApprovalRequest]:
-        if status is None:
-            rows = await self._fetch_all(
-                "list_approvals", _SELECT_APPROVALS + _NEWEST_APPROVALS_FIRST, {}
-            )
-        else:
-            rows = await self._fetch_all(
-                "list_approvals",
-                _SELECT_APPROVALS + " WHERE status = %(status)s" + _NEWEST_APPROVALS_FIRST,
-                {"status": status.value},
-            )
+    async def list_approvals(
+        self, status: ApprovalStatus | None = None, limit: int | None = None
+    ) -> list[ApprovalRequest]:
+        require_page("list_approvals", limit=limit)
+        where = "" if status is None else " WHERE status = %(status)s"
+        rows = await self._fetch_all(
+            "list_approvals",
+            _SELECT_APPROVALS + where + _NEWEST_APPROVALS_FIRST + " LIMIT %(limit)s",
+            {"status": status and status.value, "limit": limit},  # LIMIT NULL is no limit
+        )
         return [_approval_from_row(row) for row in rows]
 
     async def _approval(self, operation: str, where: str, value: str) -> ApprovalRequest | None:
@@ -410,6 +495,7 @@ class PostgresStore(Store):
     # ------------------------------------------------------------------ audit
 
     async def upsert_audit(self, entry: AuditEntry) -> None:
+        require_key(message_id=entry.message_id, thread_id=entry.thread_id)
         require_aware(received_at=entry.received_at, updated_at=entry.updated_at)
         payload = entry.model_dump(mode="json", exclude=set(_AUDIT_COLUMNS))
         params = {name: getattr(entry, name) for name in _AUDIT_COLUMNS}
@@ -418,13 +504,14 @@ class PostgresStore(Store):
         await self._execute("upsert_audit", _UPSERT_AUDIT, params)
 
     async def get_audit(self, message_id: str) -> AuditEntry | None:
+        require_key(message_id=message_id)
         row = await self._fetch_one(
             "get_audit", _SELECT_AUDIT + " WHERE message_id = %(id)s", {"id": message_id}
         )
         return None if row is None else _audit_from_row(row)
 
     async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
-        require_page(limit, offset)
+        require_page("list_audit", limit=limit, offset=offset)
         rows = await self._fetch_all(
             "list_audit",
             _SELECT_AUDIT
@@ -436,10 +523,12 @@ class PostgresStore(Store):
     # ------------------------------------------------------------------ auto-reply rate limit
 
     async def last_auto_reply_at(self, address: str) -> datetime | None:
+        address = address.lower()
+        require_key(address=address)
         row = await self._fetch_one(
             "last_auto_reply_at",
             "SELECT last_at FROM auto_replies WHERE address = %(address)s",
-            {"address": address.lower()},
+            {"address": address},
         )
         if row is None:
             return None
@@ -447,10 +536,10 @@ class PostgresStore(Store):
         return as_utc(last_at)
 
     async def record_auto_reply(self, address: str, at: datetime) -> None:
+        address = address.lower()
+        require_key(address=address)
         require_aware(at=at)
-        await self._execute(
-            "record_auto_reply", _RECORD_AUTO_REPLY, {"address": address.lower(), "at": at}
-        )
+        await self._execute("record_auto_reply", _RECORD_AUTO_REPLY, {"address": address, "at": at})
 
     # ------------------------------------------------------------------ plumbing
 

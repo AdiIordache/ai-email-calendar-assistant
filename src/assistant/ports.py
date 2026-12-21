@@ -120,7 +120,14 @@ class Store(Protocol):
         """Record intent: NEW if created now, IN_FLIGHT if intent existed, DONE if completed."""
         ...
 
-    async def ledger_complete(self, key: str, result: dict[str, Any]) -> None: ...
+    async def ledger_complete(self, key: str, result: dict[str, Any]) -> None:
+        """Record the outcome; the first one stays.
+
+        ``result`` holds only str, int, bool, None, and lists and dicts of those. Anything
+        else, floats included, is refused with PermanentError.
+        """
+        ...
+
     async def ledger_get(self, key: str) -> LedgerEntry | None: ...
 
     # approvals
@@ -136,8 +143,10 @@ class Store(Protocol):
         self, request_id: str, status: ApprovalStatus, decided_at: datetime | None
     ) -> None: ...
     async def list_approvals(
-        self, status: ApprovalStatus | None = None
-    ) -> list[ApprovalRequest]: ...
+        self, status: ApprovalStatus | None = None, limit: int | None = None
+    ) -> list[ApprovalRequest]:
+        """Newest first; at most ``limit`` of them (None: all)."""
+        ...
 
     # audit
     async def upsert_audit(self, entry: AuditEntry) -> None: ...
