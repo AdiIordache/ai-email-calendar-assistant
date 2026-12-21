@@ -160,7 +160,7 @@ Every port has a real adapter and an in-memory fake with the same behaviour for 
 | `gmail.list_new(cursor)` | nothing | | no | cursor is monotonic; stale cursor triggers full sync |
 | `gmail.get_message(id)` | nothing | | no | |
 | `gmail.modify_labels(id, add, remove)` | labels | label names from the fixed set | no | naturally idempotent |
-| `gmail.send(message)` | sends mail | recipient is the original sender or the manager; reply blockers; template or approved draft only | per policy | deterministic `Message-ID`; ledger; lookup by `rfc822msgid` before a retry |
+| `gmail.send(message)` | sends mail | recipient is the original sender or the manager; reply blockers; template or approved draft only | per policy | deterministic idempotency key sent as the `X-Assistant-Key` header; ledger; before a retry, look for that key in the thread or in the newest sent mail |
 | `calendar.list_events(start, end)` | nothing | | no | |
 | `calendar.create_event(event)` | creates event | approved request exists; slot re-checked free | always | deterministic event id; 409 = success |
 | `llm.complete(request)` | nothing | | no | retries owned by Temporal |
@@ -186,7 +186,7 @@ Temporal persists each completed step, so a restarted worker continues where the
 
 - one run per message: workflow id `email-<message id>`, duplicate starts rejected, plus a processed-message row in PostgreSQL (the workflow-id check only covers Temporal's retention window);
 - a ledger row per side effect with a unique key (`<message id>:<action>`): intent before the call, outcome after; an entry with intent and no outcome is reconciled against Gmail or Calendar before any retry, because a timeout is not a failure;
-- sends use a deterministic `Message-ID`; calendar inserts use a deterministic event id and treat 409 as success; label changes are idempotent by nature.
+- sends carry a deterministic idempotency key in the `X-Assistant-Key` header (checked against the live API: Gmail replaces the `Message-ID` of sent mail but keeps this header, and shows it in the thread immediately); calendar inserts use a deterministic event id and treat 409 as success unless the event was deleted; label changes are idempotent by nature.
 
 Transient errors retry with backoff; permanent errors (4xx, schema violation after one repair attempt) are non-retryable. A run that cannot finish labels the message `NeedsReview`, writes the audit entry with the error and ends cleanly, so one bad email never blocks the inbox.
 
