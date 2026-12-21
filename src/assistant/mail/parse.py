@@ -26,13 +26,57 @@ from assistant.domain.models import Email, Link
 from assistant.mail.signals import domain_of, registrable_domain, resolve_link
 from assistant.ports import PermanentError
 
+# Size limits. Parsing is not linear in the stdlib and html.parser, so anything longer is cut
+# first. No honest mail comes near them; Gmail itself clips a message at about 100 KB of HTML.
+_MAX_HEADER = 16 * 1024
+_MAX_STRUCTURED = 2 * 1024  # what the stdlib's quadratic structured parser may be given
+_MAX_HTML = 1_000_000
+# How many headers of one message get the stdlib's full parser for the header map.
+_MAX_PARSED_HEADERS = 100
+# MIME headers, which the stdlib reads several times per part. Longer ones are left as text:
+# it then reads their parameters with its older, linear parser.
+_MIME_HEADERS = frozenset(
+    {"content-type", "content-transfer-encoding", "content-disposition", "mime-version"}
+)
+_MAX_MIME_PARSED = 256
+# What separates the entries of a header that must not end in half an entry: half an address
+# is another address, and half a DMARC result lacks the domain that was checked.
+_ENTRY_SEPARATORS = {
+    "from": ",", "to": ",", "cc": ",", "reply-to": ",", "authentication-results": ";",
+}  # fmt: skip
+
+
+def _cut(name: str, value: str, limit: int) -> str:
+    """``value`` within ``limit`` characters, without a partial last entry."""
+    if len(value) <= limit:
+        return value
+    kept, separator = value[:limit], _ENTRY_SEPARATORS.get(name)
+    if separator is None:
+        return kept
+    whole, found, _ = kept.rpartition(separator)
+    if found:
+        return whole
+    # The server's own Authentication-Results keeps its id and its place on top, so that
+    # no forged one below it is taken for the server's.
+    return kept if separator == ";" else ""
+
 
 class _MailPolicy(EmailPolicy):
-    """The stdlib's default policy, except that a header its parser cannot read (nested
-    comments exhaust the recursion limit) is returned as text. The stdlib looks at the MIME
-    headers of every part on its own account, so this cannot be caught around our calls."""
+    """The stdlib's default policy with two changes for hostile mail. They live here because
+    the stdlib reads the MIME headers of every part on its own account.
+
+    A header its parser cannot read (nested comments exhaust the recursion limit) or would
+    read too slowly is returned as text, and header values are cut to a maximum size."""
+
+    def header_source_parse(self, sourcelines: list[str]) -> tuple[str, str]:
+        name, value = super().header_source_parse(sourcelines)
+        if name.lower() not in _ENTRY_SEPARATORS:  # those are cut where they are read
+            value = value[:_MAX_HEADER]
+        return name, value
 
     def header_fetch_parse(self, name: str, value: str) -> Any:
+        if name.lower() in _MIME_HEADERS and len(value) > _MAX_MIME_PARSED:
+            return _FOLD.sub("", str(value))
         try:
             return super().header_fetch_parse(name, value)
         except Exception:  # the stdlib header parser raises assorted error types
@@ -112,7 +156,11 @@ def _safely[T](read: Callable[[], T], fallback: T) -> T:
 def _raw_values(msg: Message, name: str) -> list[str]:
     """Unfolded, undecoded values of every ``name`` header, in order of appearance."""
     wanted = name.lower()
-    return [_FOLD.sub("", str(value)) for key, value in msg.raw_items() if key.lower() == wanted]
+    return [
+        _cut(wanted, _FOLD.sub("", str(value)), _MAX_HEADER)
+        for key, value in msg.raw_items()
+        if key.lower() == wanted
+    ]
 
 
 def _first(msg: Message, name: str) -> str:
@@ -122,9 +170,15 @@ def _first(msg: Message, name: str) -> str:
 
 def _header_map(msg: Message) -> dict[str, str]:
     grouped: dict[str, list[str]] = {}
-    for name, value in msg.raw_items():
-        key, unfolded = name.lower(), _FOLD.sub("", str(value))
-        text = _verbatim(unfolded) if key in _VERBATIM_HEADERS else _decoded(name, unfolded)
+    for index, (name, value) in enumerate(msg.raw_items()):
+        key = name.lower()
+        unfolded = _cut(key, _FOLD.sub("", str(value)), _MAX_HEADER)
+        if key in _VERBATIM_HEADERS:
+            text = _verbatim(unfolded)
+        elif index < _MAX_PARSED_HEADERS and len(unfolded) <= _MAX_STRUCTURED:
+            text = _decoded(name, unfolded)
+        else:
+            text = _one_line(_decode_words(unfolded))
         grouped.setdefault(key, []).append(text)
     return {name: "\n".join(values) for name, values in grouped.items()}
 
@@ -181,7 +235,11 @@ _UNREADABLE = "<>"
 def _all_addresses(msg: Message, name: str) -> list[tuple[str, str]]:
     """As _addresses, with "<>" for each address the parser rejects."""
     pairs: list[tuple[str, str]] = []
+    size = 0
     for raw in _raw_values(msg, name):
+        size += len(raw) + 1
+        if size > _MAX_HEADER + 1:  # the limit holds for all of them together
+            break
         for display_name, address in _header_addresses(name, raw):
             if cleaned := _one_line(address).strip().lower():
                 pairs.append((_one_line(display_name).strip(), cleaned))
@@ -192,6 +250,10 @@ def _reply_to(msg: Message, sender: str) -> str | None:
     """The first Reply-To address outside the sender's organisation, because a reply goes to
     all of them, else the first one. "<>" when nothing is outside but something cannot be
     read, so that it does not pass for a harmless or missing Reply-To."""
+    if sum(len(str(value)) for key, value in msg.raw_items() if key.lower() == "reply-to") > (
+        _MAX_HEADER
+    ):
+        return _UNREADABLE  # the part that would be cut may hold the address that matters
     addresses = [address for _, address in _all_addresses(msg, "Reply-To")]
     if not addresses:
         present = any(value.strip() for value in _raw_values(msg, "Reply-To"))
@@ -205,13 +267,16 @@ def _reply_to(msg: Message, sender: str) -> str | None:
 
 
 def _header_addresses(name: str, raw: str) -> list[tuple[str, str]]:
-    """Addresses as the stdlib parser reads them; the legacy parser when that one fails."""
-    parsed: list[tuple[str, str]] | None = _safely(
-        lambda: [
-            (a.display_name, a.addr_spec) for a in _POLICY.header_factory(name, raw).addresses
-        ],
-        None,
-    )
+    """Addresses as the stdlib parser reads them; the legacy parser when that one fails
+    or would take too long."""
+    parsed: list[tuple[str, str]] | None = None
+    if len(raw) <= _MAX_STRUCTURED:
+        parsed = _safely(
+            lambda: [
+                (a.display_name, a.addr_spec) for a in _POLICY.header_factory(name, raw).addresses
+            ],
+            None,
+        )
     if parsed is None:
         # The legacy parser recurses once per nested comment: deep nesting raises.
         return _safely(
@@ -264,14 +329,15 @@ def _read_body(msg: EmailMessage) -> _Body:
     base = ""
     bare_urls = _bare_urls(text)
     if html is not None:
-        soup = _soup(_part_text(html).replace("\x00", ""))
+        markup = _part_text(html).replace("\x00", "")
+        soup = _soup(_cut_html(markup))
         base = _base_href(soup)
         _drop_invisible(soup)
         rendering = _render(soup)
         anchors = rendering.anchors
         if len(base) > _MAX_BASE:
             anchors, base = [Link(url=base), *anchors], ""
-        bare_urls += rendering.unlinked_urls
+        bare_urls += rendering.unlinked_urls + _bare_urls(markup[_MAX_HTML:])
         if not text or _disagree(text, rendering.text):
             text = rendering.text
     names = [
@@ -445,6 +511,19 @@ _CSS_COMMENT = re.compile(r"/\*.*?(?:\*/|$)", re.DOTALL)
 _CSS_NAME = re.compile(r"-?[a-z_][a-z0-9_-]*")
 _IMPORTANT = re.compile(r"\s*!\s*important$")
 _WHITESPACE = re.compile(r"\s+")
+
+
+def _cut_html(html: str) -> str:
+    """The HTML within the size limit. A comment or tag the cut would leave open goes too,
+    because the parser would show its inside as text."""
+    if len(html) <= _MAX_HTML:
+        return html
+    html = html[:_MAX_HTML]
+    for opener, closer in (("<!--", "-->"), ("<", ">")):
+        unclosed = html.find(opener, html.rfind(closer) + 1)
+        if unclosed >= 0:
+            html = html[:unclosed]
+    return html
 
 
 def _soup(html: str) -> BeautifulSoup:

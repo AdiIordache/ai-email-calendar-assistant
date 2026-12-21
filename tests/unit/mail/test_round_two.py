@@ -3,9 +3,11 @@ and size limits. The attacks they answer are in test_qa_open_decisions.py."""
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
-from assistant.domain.models import Link
+from assistant.domain.models import AuthResult, Link
 
 from ._signal_support import signals_of
 from ._support import parse
@@ -176,3 +178,99 @@ def test_links_of_both_parts_are_kept_whichever_part_is_read() -> None:
     html = f'<p>{_NOTE} http://198.51.100.7/text <a href="http://198.51.100.7/a">Go</a></p>'
     urls = {link.url for link in parse(_alternative(plain, html)).links}
     assert urls == {f"http://198.51.100.7/{name}" for name in ("plain", "text", "a")}
+
+
+# --------------------------------------------------------------------------- size limits
+
+_CAP = 16 * 1024
+
+
+def test_a_header_value_is_cut_at_16_kb() -> None:
+    email = parse(b"From: a@example.org\nX-Note: " + b"n" * 100_000 + b"\n\nbody")
+    assert (email.headers["x-note"], email.body_text) == ("n" * _CAP, "body")
+
+
+def test_a_cut_address_header_loses_the_partial_address_only() -> None:
+    # A blind cut would turn "ceo@example.com.evil.test" into "ceo@example.com".
+    sender = f'"{"x" * (_CAP - 18)}" <ceo@example.com.evil.test>'
+    recipients = ", ".join(f"user{i}@example.com" for i in range(2_000))
+    email = parse(f"From: {sender}\nTo: {recipients}\n\nx".encode())
+    assert email.from_address == ""
+    assert len(email.to) > 500
+    assert email.to == [f"user{i}@example.com" for i in range(len(email.to))]
+
+
+@pytest.mark.parametrize("separator", [", ", "\nReply-To: "])
+def test_a_reply_to_too_long_to_read_is_a_mismatch(separator: str) -> None:
+    addresses = separator.join(["a@example.org"] * 2_000 + ["collect@evil.test"])
+    email = parse(f"From: a@example.org\nReply-To: {addresses}\n\nx".encode())
+    assert signals_of(email).reply_to_mismatch
+
+
+def test_a_cut_authentication_result_is_no_pass_and_uncovers_no_forged_one() -> None:
+    # The cut falls right before the domain Gmail checked.
+    lead = "mx.google.com; dkim=pass header.b="
+    tail = "; dmarc=pass (p=REJECT) "
+    real = lead + "b" * (_CAP - len(lead) - len(tail)) + tail + "header.from=evil.test"
+    for first in (real, "mx.google.com (" + "c" * 20_000 + "); dmarc=fail"):
+        raw = (
+            f"Authentication-Results: {first}\n"
+            "Authentication-Results: mx.google.com; dmarc=pass header.from=example.com\n"
+            "From: ceo@example.com\n\nx"
+        ).encode()
+        signals = signals_of(parse(raw))
+        assert (signals.dmarc, signals.sender_is_internal) == (AuthResult.NONE, False)
+
+
+def test_html_is_cut_at_a_megabyte_but_later_urls_are_still_checked() -> None:
+    markup = f'<p>Start</p><!--{"c" * 1_000_000}--><p>End</p><a href="{_IP}">Log in</a>'
+    email = parse(_html(markup))
+    assert email.body_text == "Start"
+    assert f"ip_host:{_IP}" in signals_of(email).suspicious_links
+
+
+_FROM = b"From: a@example.org\n"
+_MULTI = b'Content-Type: multipart/mixed; boundary="x"\n\n'
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        # What each took before the limits is in the slice 2 report.
+        pytest.param(b"From: " + b'"' * 200_000 + b"\n\nx", id="quotes in From"),
+        pytest.param(_FROM + (b"To: " + b'"' * 16_000 + b"\n") * 20 + b"\nx", id="many To"),
+        pytest.param(
+            _FROM + (b"Resent-To: " + b"\\" * 16_000 + b"\n") * 20 + b"\nx", id="many Resent-To"
+        ),
+        pytest.param(_FROM + b"To: " + b"a@b.example," * 50_000 + b"\n\nx", id="50,000 recipients"),
+        pytest.param(_FROM + b"X-A: " + b"=?utf-8?q?a?= " * 16_000 + b"\n\nx", id="encoded words"),
+        pytest.param(_FROM + b"Content-Type: " + b'"' * 200_000 + b"\n\nx", id="content type"),
+        pytest.param(
+            _FROM + _MULTI + b"--x\nContent-Transfer-Encoding: " + b"<" * 200_000 + b"\n\nx\n",
+            id="part encoding",
+        ),
+        pytest.param(
+            _FROM + _MULTI + (b"--x\nContent-Type: " + b'"' * 2_000 + b"\n\nhi\n") * 500,
+            id="many part types",
+        ),
+        pytest.param(
+            _FROM + b"Content-Type: text/html\n\n" + b"<b>" * 1_700_000, id="5 MB of open tags"
+        ),
+    ],
+)
+def test_oversized_input_is_read_in_bounded_time(raw: bytes) -> None:
+    start = time.perf_counter()
+    parse(raw)
+    assert time.perf_counter() - start < 8
+
+
+def test_a_long_mime_header_still_gives_its_type_charset_and_file_name() -> None:
+    long_name = "%C3%BC" * 100
+    raw = (
+        "From: a@example.org\n"
+        f'Content-Type: multipart/mixed; x="{"y" * 300}";\n boundary="x"\n\n'
+        f'--x\nContent-Type: text/plain; x="{"y" * 300}"; charset=iso-8859-1\n\n\xfc\n'
+        f"--x\nContent-Disposition: attachment; filename*=utf-8''{long_name}.pdf\n\nx\n--x--\n"
+    ).encode("latin-1")
+    email = parse(raw)
+    assert (email.body_text, email.attachment_names) == ("\u00fc", ["\u00fc" * 100 + ".pdf"])
