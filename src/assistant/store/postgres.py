@@ -16,7 +16,7 @@ import json
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
@@ -40,6 +40,15 @@ _CURSOR_KEY = "gmail_history_cursor"
 
 # Characters PostgreSQL cannot hold in text or jsonb.
 _UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
+
+# Instants a timestamptz column hands back as a datetime. PostgreSQL stores instants far
+# outside them, but psycopg cannot read those into a datetime, so one such row would break
+# every read and listing that includes it. The day of margin covers any session zone.
+_EARLIEST = datetime(1, 1, 2, tzinfo=UTC)
+_LATEST = datetime(9999, 12, 30, tzinfo=UTC)
+
+# LIMIT and OFFSET take a bigint.
+_BIGINT_MAX = 2**63 - 1
 
 # ---------------------------------------------------------------------------- SQL
 
@@ -195,10 +204,31 @@ def require_text(**texts: str) -> None:
 
 
 def require_aware(**moments: datetime | None) -> None:
-    """Refuse naive datetimes: PostgreSQL would silently read them in the session's zone."""
+    """Refuse naive datetimes (PostgreSQL would silently read them in the session's zone)
+    and instants a timestamptz cannot hand back as a datetime (see ``_EARLIEST``).
+    """
     for name, moment in moments.items():
-        if moment is not None and moment.utcoffset() is None:
+        if moment is None:
+            continue
+        if moment.utcoffset() is None:
             raise PermanentError(f"{name} must be timezone-aware")
+        if not _EARLIEST <= moment <= _LATEST:
+            raise PermanentError(f"{name} is outside the years 1 to 9999 in UTC")
+
+
+def require_page(limit: int, offset: int) -> None:
+    """Refuse page bounds a LIMIT or OFFSET cannot take."""
+    if not (0 <= limit <= _BIGINT_MAX and 0 <= offset <= _BIGINT_MAX):
+        raise PermanentError("list_audit: limit and offset must be between 0 and 2**63 - 1")
+
+
+def as_utc(moment: datetime) -> datetime:
+    """The instant in UTC: how both stores hand back the times they keep in columns.
+
+    A timestamptz keeps no zone, so the caller's zone cannot come back; UTC rather than
+    the session's zone keeps the answer the same whatever the server is configured with.
+    """
+    return moment.astimezone(UTC)
 
 
 def _has_unstorable_text(value: object) -> bool:
@@ -394,8 +424,7 @@ class PostgresStore(Store):
         return None if row is None else _audit_from_row(row)
 
     async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
-        if limit < 0 or offset < 0:
-            raise PermanentError("list_audit: limit and offset must not be negative")
+        require_page(limit, offset)
         rows = await self._fetch_all(
             "list_audit",
             _SELECT_AUDIT
@@ -415,7 +444,7 @@ class PostgresStore(Store):
         if row is None:
             return None
         last_at: datetime = row["last_at"]  # timestamptz: always an aware datetime
-        return last_at
+        return as_utc(last_at)
 
     async def record_auto_reply(self, address: str, at: datetime) -> None:
         require_aware(at=at)
@@ -501,10 +530,15 @@ def _ledger_entry(key: str, row: dict[str, Any]) -> LedgerEntry:
 
 
 def _approval_from_row(row: dict[str, Any]) -> ApprovalRequest:
-    columns = {name: row[name] for name in _APPROVAL_COLUMNS}
-    return _rebuild(ApprovalRequest, {**row["payload"], **columns})
+    return _rebuild(ApprovalRequest, {**row["payload"], **_columns(row, _APPROVAL_COLUMNS)})
 
 
 def _audit_from_row(row: dict[str, Any]) -> AuditEntry:
-    columns = {name: row[name] for name in _AUDIT_COLUMNS}
-    return _rebuild(AuditEntry, {**row["payload"], **columns})
+    return _rebuild(AuditEntry, {**row["payload"], **_columns(row, _AUDIT_COLUMNS)})
+
+
+def _columns(row: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
+    """The named column values, times in UTC."""
+    return {
+        name: as_utc(row[name]) if isinstance(row[name], datetime) else row[name] for name in names
+    }
