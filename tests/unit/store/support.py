@@ -22,7 +22,15 @@ from psycopg.conninfo import make_conninfo
 # really runs on a connection of its own.
 CONCURRENCY = 8
 
-TABLES = ("kv", "processed_messages", "ledger", "approvals", "audit", "auto_replies")
+TABLES = (
+    "kv",
+    "processed_messages",
+    "ledger",
+    "approvals",
+    "audit",
+    "auto_replies",
+    "auto_reply_log",
+)
 
 
 @dataclass(frozen=True)

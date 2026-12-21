@@ -65,7 +65,7 @@ async def test_the_review_label_does_not_need_the_store(temporal: WorkflowEnviro
     async def down(*args: object, **kwargs: object) -> Any:
         raise TransientError("no answer from the database")
 
-    for name in ("ledger_begin", "ledger_complete", "ledger_get", "last_auto_reply_at"):
+    for name in ("ledger_begin", "ledger_complete", "ledger_get", "count_auto_replies"):
         setattr(run.world.store, name, down)
 
     entry = await run.handled()
@@ -98,8 +98,8 @@ class Faults:
                     "get_approval",
                     "set_approval_thread",
                     "set_approval_status",
-                    "last_auto_reply_at",
-                    "record_auto_reply",
+                    "count_auto_replies",
+                    "reserve_auto_reply",
                     "get_audit",
                     "upsert_audit",
                 ),

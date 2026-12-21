@@ -45,3 +45,9 @@ def test_the_largest_times_still_work() -> None:
     assert activity_retry_policy(settings).maximum_attempts == 1_000_000
     assert activity_retry_budget(settings).days == 30
     assert len(build_breakers(settings, MemoryBreakerStore())) == 4
+
+
+def test_at_least_one_automatic_reply_a_day_is_allowed() -> None:
+    assert _settings().auto_reply_daily_limit == 10
+    with pytest.raises(ValueError, match="auto_reply_daily_limit"):
+        _settings(auto_reply_daily_limit=0)

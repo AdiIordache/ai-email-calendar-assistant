@@ -32,7 +32,7 @@ async def dsn(workflow_schema: ScratchSchema) -> str:
 async def pool(dsn: str) -> AsyncIterator[Pool]:
     pool = await create_pool(dsn)
     async with pool.connection() as conn:
-        await conn.execute("TRUNCATE circuit_breakers, approvals, ledger, audit, auto_replies")
+        await conn.execute("TRUNCATE circuit_breakers, approvals, ledger, audit, auto_reply_log")
     try:
         yield pool
     finally:

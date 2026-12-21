@@ -146,6 +146,9 @@ CALLS: dict[str, Call] = {
     "save_approval": lambda s: s.save_approval(approval()),
     "upsert_audit": lambda s: s.upsert_audit(audit_entry()),
     "record_auto_reply": lambda s: s.record_auto_reply("dana@example.com", NOW),
+    "reserve_auto_reply": lambda s: s.reserve_auto_reply(
+        "msg-1", "dana@example.com", NOW, since=NOW, limit=1
+    ),
 }
 
 

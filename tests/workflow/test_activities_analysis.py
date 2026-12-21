@@ -10,7 +10,7 @@ from datetime import timedelta
 import pytest
 from temporalio.exceptions import ApplicationError
 
-from assistant.domain.models import ActionType, DraftPurpose, Link, PrimaryLabel
+from assistant.domain.models import ActionType, DraftPurpose, Link, PrimaryLabel, TemplateId
 from assistant.pipeline import BODY_CUT_MARKER
 from assistant.ports import (
     ContentRefusedError,
@@ -103,21 +103,42 @@ async def test_classification_reads_the_full_email_again() -> None:
     assert BODY_CUT_MARKER not in llm.requests[0].user
 
 
-async def test_the_decision_respects_the_auto_reply_window() -> None:
-    world = World(auto_reply_window_days=7)
-    email = make_email()
+async def test_the_decision_respects_the_daily_limit_of_automatic_replies() -> None:
+    world = World(auto_reply_daily_limit=2)
     sales = make_classification(primary_label="SALES_OUTREACH")
 
-    async def blocked() -> bool:
-        decided = await world.env.run(world.activities.decide, email, make_signals(), sales)
-        return "rate_limited" in decided.decision.block_reasons
+    async def held_back() -> list[str]:
+        decided = await world.env.run(world.activities.decide, make_email(), make_signals(), sales)
+        assert ("rate_limited" in decided.decision.block_reasons) == bool(decided.held_back)
+        return decided.held_back
 
-    assert not await blocked()
-    await world.store.record_auto_reply(SENDER, world.clock() - timedelta(days=6, hours=23))
-    assert await blocked()
-    await world.store.record_auto_reply(SENDER, world.clock())
-    world.clock.advance(days=7, seconds=1)  # type: ignore[attr-defined]
-    assert not await blocked()
+    now = world.clock()
+    await world.store.record_auto_reply(SENDER, now - timedelta(hours=23))
+    await world.store.record_auto_reply("someone@else.example", now)
+    assert await held_back() == []
+    await world.store.record_auto_reply(SENDER, now)
+    assert await held_back() == ["automatic reply limit reached"]
+    world.clock.advance(hours=1, seconds=1)  # type: ignore[attr-defined]
+    assert await held_back() == []
+
+
+async def test_a_thread_that_got_an_automatic_reply_gets_no_other() -> None:
+    world = World()
+    sales = make_classification(primary_label="SALES_OUTREACH")
+    run, activities = world.env.run, world.activities
+    first = world.deliver(message_id="one", thread_id="thread")
+    decided = await run(activities.decide, first, make_signals(), sales)
+    template = TemplateId.SALES_DECLINE
+    assert await run(activities.send_template_reply, first, decided.decision, template) is None
+    world.clock.advance(days=400)  # type: ignore[attr-defined]
+
+    later = world.deliver(message_id="two", thread_id="thread")
+    held = await run(activities.decide, later, make_signals(), sales)
+
+    assert held.held_back == ["one automatic reply per thread"]
+    assert ActionType.SEND_TEMPLATE_REPLY not in [a.type for a in held.plan.actions]
+    again = await run(activities.decide, first, make_signals(), sales)
+    assert again.held_back == []  # its own reply does not count against a repeated step
 
 
 async def test_a_sender_the_store_cannot_look_up_gets_no_automatic_reply() -> None:
@@ -129,6 +150,7 @@ async def test_a_sender_the_store_cannot_look_up_gets_no_automatic_reply() -> No
 
     types = [action.type for action in decided.plan.actions]
     assert types == [ActionType.APPLY_LABELS, ActionType.ARCHIVE]
+    assert decided.held_back == ["the sender's address is too long"]
 
 
 @pytest.mark.parametrize("body", ["", " \n\t", "\u200b\u2060"])

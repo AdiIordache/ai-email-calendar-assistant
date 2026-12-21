@@ -20,6 +20,17 @@ from tests.unit.dashboard.client import html, make_client, seed
 from tests.unit.dashboard.pages import body_rows, field, find, text
 
 
+def test_the_page_says_why_a_reply_was_held_back() -> None:
+    store = MemoryStore()
+    reasons = ["bulk mail", "automatic reply limit reached"]
+    seed(store, [audit_entry("held", block_reasons=reasons), audit_entry("sent")])
+    client = make_client(store)
+
+    held = html(client.get("/emails/held"))
+    assert text(field(held, "Held back because")) == "bulk mail; automatic reply limit reached"
+    assert "Held back" not in client.get("/emails/sent").text
+
+
 def test_every_field_of_the_audit_entry_is_shown() -> None:
     entry = audit_entry(
         "msg-1",
