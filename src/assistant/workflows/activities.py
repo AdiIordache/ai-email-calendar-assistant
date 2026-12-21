@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -34,7 +34,6 @@ from assistant.domain.models import (
     ActionType,
     ApprovalRequest,
     ApprovalStatus,
-    CalendarEvent,
     Classification,
     Decision,
     DraftPurpose,
@@ -48,7 +47,6 @@ from assistant.domain.models import (
     SentMessage,
     Signals,
     SlotProposal,
-    SlotStatus,
     TemplateId,
     TimeSlot,
 )
@@ -68,7 +66,6 @@ from assistant.resilience import (
     activity_retry_policy,
     retry_schedule,
 )
-from assistant.scheduling.slots import propose_slot, search_window
 from assistant.store.postgres import as_utc, require_aware
 
 if TYPE_CHECKING:
@@ -99,6 +96,18 @@ _ACTION_WORDS = {
     ActionType.SEND_DRAFTED_REPLY: "send the reply",
     ActionType.SEND_TEMPLATE_REPLY: "send the reply",
 }
+
+
+# How ``change_labels`` reports that there is nothing left to label.
+MESSAGE_DELETED = "MessageDeleted"
+
+
+class _MessageDeletedError(PermanentError):
+    """The message this run handles was deleted meanwhile."""
+
+
+class _OutdatedError(Exception):
+    """An approved text is not true any more; the message says why, in words of ours."""
 
 
 # --------------------------------------------------------------------------- payloads
@@ -143,6 +152,8 @@ class NoticeKind(StrEnum):
     REMINDER = "approval_reminder"
     EXPIRED = "approval_expired"
     SLOT_TAKEN = "approval_slot_taken"
+    OFFER_OUTDATED = "approval_offer_outdated"
+    WITHDRAWN = "approval_withdrawn"
     NOT_CARRIED_OUT = "approval_not_carried_out"
 
 
@@ -159,6 +170,7 @@ class AuditInput(BaseModel):
     note: str | None = None  # the summary of a message that never got a decision
     marked: bool = False  # the failure path applied the NeedsReview label
     held_back: list[str] = Field(default_factory=list)  # reasons found after the decision
+    retried_steps: list[str] = Field(default_factory=list)  # steps that needed a second budget
 
 
 # --------------------------------------------------------------------------- activities
@@ -337,9 +349,15 @@ class Activities:
     async def change_labels(self, message_id: str, action: Action) -> None:
         """Labels, archive, spam and star: idempotent in Gmail, so in flight means again."""
         async with self._step("change_labels", message_id, action=action.type.value):
-            await self._change_labels(
-                message_id, action.type.value, add=action.add_labels, remove=action.remove_labels
-            )
+            try:
+                await self._change_labels(
+                    message_id,
+                    action.type.value,
+                    add=action.add_labels,
+                    remove=action.remove_labels,
+                )
+            except NotFoundError:
+                raise _MessageDeletedError("the message was deleted") from None
 
     @activity.defn
     async def mark_needs_review(self, message_id: str) -> None:
@@ -444,7 +462,7 @@ class Activities:
             if entry is not None and entry.state is LedgerState.DONE:
                 return Booking(booked=True)
             if entry is None or not await calendar.event_exists(event.event_id):
-                problem = await self._slot_problem(event)
+                problem = await self._slot_problem([TimeSlot(start=event.start, end=event.end)])
                 if problem is not None:
                     return Booking(booked=False, detail=problem)
                 await store.ledger_begin(key, action)
@@ -453,8 +471,15 @@ class Activities:
             return Booking(booked=True)
 
     @activity.defn
-    async def send_approved_reply(self, request_id: str, email: Email, decided: Decided) -> None:
-        """The reply to the sender, with the text stored in the request the manager approved."""
+    async def send_approved_reply(
+        self, request_id: str, email: Email, decided: Decided
+    ) -> str | None:
+        """The reply to the sender, with the text stored in the request the manager approved.
+
+        A reply that offers times goes out only while all of them are free; otherwise nothing
+        is sent and the result says which time is not. The calendar is read right before the
+        send, so a reply that already went out is never judged again.
+        """
         async with self._step("send_approved_reply", email.message_id):
             request = await self._approved(request_id)
             if request.draft_subject is None or request.draft_body is None:
@@ -463,14 +488,21 @@ class Activities:
             if template is None:
                 reply = ReplyDraft(subject=request.draft_subject, body=request.draft_body)
                 mail = pipeline.drafted_reply(email, reply, settings=self._settings)
-                await self._send_once(email.message_id, "drafted_reply", mail)
-                return
+                proposal = decided.proposal
+                offered = proposal.alternatives if proposal and request.event is None else []
+                check = partial(self._slot_problem, offered) if offered else None
+                try:
+                    await self._send_once(email.message_id, "drafted_reply", mail, check=check)
+                except _OutdatedError as outdated:
+                    return str(outdated)
+                return None
             mail = pipeline.template_reply(
                 email, decided.decision, template, settings=self._settings
             )
             # The settings may have changed while the manager decided: send what was shown.
             mail = mail.model_copy(update={"body_text": request.draft_body})
             await self._send_once(email.message_id, "template_reply", mail)
+            return None
 
     @activity.defn
     async def send_notice(
@@ -511,6 +543,7 @@ class Activities:
                 error=entry.error,
                 now=now,
                 held_back=entry.held_back,
+                retried_steps=entry.retried_steps,
             )
             update: dict[str, Any] = {"received_at": _storable(email.date, now)}
             if entry.note is not None:
@@ -534,8 +567,16 @@ class Activities:
         await self._deps.gmail.modify_labels(message_id, add, remove)
         await self._deps.store.ledger_complete(key, {"add": add, "remove": remove})
 
-    async def _send_once(self, message_id: str, action: str, mail: OutgoingEmail) -> SentMessage:
-        """Send ``mail`` unless the ledger, or Gmail itself, shows that it already went out."""
+    async def _send_once(
+        self,
+        message_id: str,
+        action: str,
+        mail: OutgoingEmail,
+        *,
+        check: Callable[[], Awaitable[str | None]] | None = None,
+    ) -> SentMessage:
+        """Send ``mail`` unless the ledger, or Gmail itself, shows that it already went out.
+        ``check`` runs before each send; the problem it names is raised as ``_OutdatedError``."""
         store, gmail = self._deps.store, self._deps.gmail
         key = ids.ledger_key(message_id, action)
         entry = await store.ledger_begin(key, "send")
@@ -551,6 +592,8 @@ class Activities:
                     retry_after_seconds=RESEND_WAIT_SECONDS,
                 )
         if sent is None:
+            if check is not None and (problem := await check()) is not None:
+                raise _OutdatedError(problem)
             sent = await gmail.send(mail)
         await store.ledger_complete(key, sent.model_dump(mode="json"))
         return sent
@@ -587,14 +630,13 @@ class Activities:
             raise PermanentError(f"approval request {request_id} is not approved")
         return request
 
-    async def _slot_problem(self, event: CalendarEvent) -> str | None:
-        """Why the event's time cannot be booked any more, or None (the pipeline's slot rules)."""
-        now, config = self._deps.clock(), self._settings.scheduling()
-        slots = [TimeSlot(start=event.start, end=event.end)]
-        start, end = search_window(slots, now=now, config=config)
-        busy = await self._deps.calendar.list_events(start, end)
-        proposal = propose_slot(slots, busy, now=now, config=config)
-        return None if proposal.status is SlotStatus.PROPOSED_FREE else proposal.notes[0]
+    async def _slot_problem(self, slots: list[TimeSlot]) -> str | None:
+        return await pipeline.slot_problem(
+            slots,
+            calendar=self._deps.calendar,
+            now=self._deps.clock(),
+            settings=self._settings,
+        )
 
     async def _notice(
         self, request: ApprovalRequest, email: Email, kind: NoticeKind, actions: list[ActionRecord]
@@ -702,6 +744,8 @@ class Activities:
 def _error_type(error: Exception) -> tuple[str, bool]:
     """(type, non-retryable) of the ``ApplicationError`` for ``error``."""
     match error:
+        case _MessageDeletedError():
+            return MESSAGE_DELETED, True
         case ContentRefusedError():
             return "ContentRefused", True
         case PermanentError():
@@ -761,6 +805,19 @@ def _notice_text(
                 *[a.detail for a in actions if a.detail],
                 "Nothing was added to your calendar and nothing was sent to the sender.",
                 "Please answer the sender yourself.",
+            ]
+        case NoticeKind.OFFER_OUTDATED:
+            lines = [
+                "You approved this reply, but a time it offers can no longer be used:",
+                *[a.detail for a in actions if a.detail],
+                "The reply was not sent.",
+                "Please answer the sender yourself.",
+            ]
+        case NoticeKind.WITHDRAWN:
+            lines = [
+                "This approval request was withdrawn: the assistant could not complete it.",
+                "Nothing was sent to the sender and nothing was added to your calendar.",
+                "An answer to the request has no effect. Please handle the email yourself.",
             ]
         case NoticeKind.NOT_CARRIED_OUT:
             lines = [

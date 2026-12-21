@@ -55,6 +55,7 @@ from assistant.domain.models import (
     ReplyDraft,
     Signals,
     SlotProposal,
+    SlotStatus,
     TemplateId,
     TimeSlot,
 )
@@ -82,6 +83,9 @@ AUDIT_TEXT_CHARS = 500
 AUTO_REPLY_LIMIT_REACHED = "automatic reply limit reached"
 ONE_AUTO_REPLY_PER_THREAD = "one automatic reply per thread"
 SENDER_ADDRESS_TOO_LONG = "the sender's address is too long"
+APPROVED_TIME_TAKEN = "the approved time is no longer free"
+OFFERED_TIME_TAKEN = "an offered time is no longer free"
+REQUEST_WITHDRAWN = "the approval request was withdrawn"
 _UNCERTAIN = "the classification is uncertain"
 _BLOCK_PHRASES = {
     SUSPICIOUS_LINK: "suspicious link",
@@ -286,6 +290,22 @@ async def _find_slot(
         if waiting and propose_slot(candidates, busy, now=now, config=config).slot != proposal.slot:
             notes = [*notes, HELD_TIME_NOTE]  # the calendar itself shows nothing there
     return proposal.model_copy(update={"notes": [*notes, *proposal.notes]})
+
+
+async def slot_problem(
+    slots: list[TimeSlot], *, calendar: CalendarPort, now: datetime, settings: Settings
+) -> str | None:
+    """Why the first unusable one of ``slots`` cannot be used any more (over, taken, outside
+    the working hours), or None when all are free: the slot search's own rules, on a fresh
+    look at the calendar. Fixed words and times only."""
+    config = settings.scheduling()
+    start, end = search_window(slots, now=now, config=config)
+    busy = await calendar.list_events(start, end)
+    for slot in slots:
+        proposal = propose_slot([slot], busy, now=now, config=config)
+        if proposal.status is not SlotStatus.PROPOSED_FREE:
+            return proposal.notes[0]
+    return None
 
 
 async def draft(
@@ -584,6 +604,7 @@ def audit_entry(
     error: str | None,
     now: datetime,
     held_back: Sequence[str] = (),
+    retried_steps: Sequence[str] = (),
 ) -> AuditEntry:
     """The audit record of one message. ``decided`` is None when the run failed before a
     decision; ``held_back`` adds reasons found while the plan was carried out. Never holds body
@@ -605,6 +626,7 @@ def audit_entry(
         summary=_one_line(decision.summary, AUDIT_TEXT_CHARS) if decision else "",
         error=None if error is None else _one_line(error, AUDIT_TEXT_CHARS),
         block_reasons=list(dict.fromkeys([*(decided.held_back if decided else []), *held_back])),
+        retried_steps=list(retried_steps),
         updated_at=now,
     )
 

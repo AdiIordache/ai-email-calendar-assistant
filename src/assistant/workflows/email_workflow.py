@@ -15,7 +15,12 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from temporalio import workflow
-from temporalio.exceptions import ActivityError, ApplicationError, is_cancelled_exception
+from temporalio.exceptions import (
+    ActivityError,
+    ApplicationError,
+    RetryState,
+    is_cancelled_exception,
+)
 
 with workflow.unsafe.imports_passed_through():
     from assistant.domain.models import (
@@ -31,8 +36,15 @@ with workflow.unsafe.imports_passed_through():
         ModelUsage,
         Outcome,
     )
-    from assistant.pipeline import Decided, Drafted
+    from assistant.pipeline import (
+        APPROVED_TIME_TAKEN,
+        OFFERED_TIME_TAKEN,
+        REQUEST_WITHDRAWN,
+        Decided,
+        Drafted,
+    )
     from assistant.workflows.activities import (
+        MESSAGE_DELETED,
         Activities,
         AuditInput,
         Fetched,
@@ -54,6 +66,8 @@ _VERDICT_STATUS = {
     ApprovalVerdict.REJECT: ApprovalStatus.REJECTED,
 }
 _NOT_REACHED = "not reached: an earlier step failed"
+# The step kept failing until its time or its attempts were used up; it was not refused.
+_OUT_OF_BUDGET = (RetryState.TIMEOUT, RetryState.MAXIMUM_ATTEMPTS_REACHED)
 _DELETED_NOTE = "The message was deleted before the assistant could process it."
 
 
@@ -77,6 +91,7 @@ class EmailWorkflow:
         self._status = ApprovalStatus.PENDING
         self._failure_notice = NoticeKind.NOT_CARRIED_OUT
         self._held_back: list[str] = []  # reasons found while carrying out the plan
+        self._retried_steps: list[str] = []  # steps that needed a second retry budget
         self._decisions: list[ApprovalDecision] = []  # every signal, in arrival order
 
     # ----------------------------------------------------------------- outside interface
@@ -89,7 +104,10 @@ class EmailWorkflow:
         except (ActivityError, _StepFailed) as error:
             if is_cancelled_exception(error):  # an operator cancelled the run
                 raise
-            outcome = await self._end_failed(_reason(error))
+            if _message_deleted(error):
+                outcome = await self._end_deleted()
+            else:
+                outcome = await self._end_failed(_reason(error))
         self._stage = "done"
         return EmailWorkflowResult(message_id=self._message_id, outcome=outcome)
 
@@ -216,18 +234,23 @@ class EmailWorkflow:
             if action.type is ActionType.CREATE_CALENDAR_EVENT:
                 await self._perform(index, self._book(request))
             else:
-                await self._perform(
-                    index,
-                    self._io(
-                        Activities.send_approved_reply, request.request_id, fetched.email, decided
-                    ),
-                )
+                await self._perform(index, self._reply(request, fetched, decided))
 
     async def _book(self, request: ApprovalRequest) -> None:
         booking = await self._io(Activities.book_event, request.request_id)
         if not booking.booked:
             self._failure_notice = NoticeKind.SLOT_TAKEN
+            self._held_back.append(APPROVED_TIME_TAKEN)
             raise _StepFailed(booking.detail or "the time is no longer free")
+
+    async def _reply(self, request: ApprovalRequest, fetched: Fetched, decided: Decided) -> None:
+        problem = await self._io(
+            Activities.send_approved_reply, request.request_id, fetched.email, decided
+        )
+        if problem is not None:
+            self._failure_notice = NoticeKind.OFFER_OUTDATED
+            self._held_back.append(OFFERED_TIME_TAKEN)
+            raise _StepFailed(problem)
 
     # ----------------------------------------------------------------- waiting
 
@@ -282,14 +305,17 @@ class EmailWorkflow:
         if request is not None and self._status is ApprovalStatus.APPROVED:
             await self._best_effort(self._notice(request, self._failure_notice))
         elif request is not None and self._status is ApprovalStatus.PENDING:
-            # Nobody waits for this answer any more.
+            # Nobody waits for this answer any more. The request may have reached the manager,
+            # even when the step that mails it failed, so closing it is not enough.
             closed = self._io(
                 Activities.record_decision,
                 request.request_id,
                 ApprovalStatus.EXPIRED,
                 workflow.now(),
             )
-            await self._best_effort(closed)
+            if await self._best_effort(closed):
+                self._held_back.append(REQUEST_WITHDRAWN)
+                await self._best_effort(self._notice(request, NoticeKind.WITHDRAWN))
         marked = await self._best_effort(self._io(Activities.mark_needs_review, self._message_id))
         outcome = Outcome.NEEDS_REVIEW if marked else Outcome.FAILED
         return await self._end(outcome, error=reason, marked=marked)
@@ -309,6 +335,7 @@ class EmailWorkflow:
             usage=self._usage,
             outcome=outcome,
             held_back=self._held_back,
+            retried_steps=self._retried_steps,
             **details,
         )
         await self._io(Activities.write_audit, entry)
@@ -334,7 +361,10 @@ class EmailWorkflow:
         try:
             held_back = await step
         except (ActivityError, _StepFailed) as error:
-            self._mark(index, ActionStatus.FAILED, _reason(error))
+            if _message_deleted(error):
+                self._mark(index, ActionStatus.SKIPPED, "the message was deleted")
+            else:
+                self._mark(index, ActionStatus.FAILED, _reason(error))
             for later in range(index + 1, len(self._records)):
                 self._mark(later, ActionStatus.SKIPPED, _NOT_REACHED)
             raise
@@ -377,23 +407,48 @@ class EmailWorkflow:
         attempt_limit: timedelta,
         heartbeat: timedelta | None = None,
     ) -> T:
-        return await workflow.execute_activity_method(
-            method,
-            args=args,
-            start_to_close_timeout=attempt_limit,
-            schedule_to_close_timeout=self._options.budget,
-            heartbeat_timeout=heartbeat,
-            retry_policy=self._options.retry,
-        )
+        """Run one step within its retry budget. A step that used it up gets one more, once: an
+        outage or a stop of the workers can outlast the first without the email being at fault."""
+
+        async def within_budget() -> T:
+            return await workflow.execute_activity_method(
+                method,
+                args=args,
+                start_to_close_timeout=attempt_limit,
+                schedule_to_close_timeout=self._options.budget,
+                heartbeat_timeout=heartbeat,
+                retry_policy=self._options.retry,
+            )
+
+        try:
+            return await within_budget()
+        except ActivityError as error:
+            if error.retry_state not in _OUT_OF_BUDGET:
+                raise
+            self._log("step_retry_budget_renewed", step=error.activity_type, error=_reason(error))
+            if error.activity_type not in self._retried_steps:
+                self._retried_steps.append(error.activity_type)
+        return await within_budget()
 
 
-def _reason(error: ActivityError | _StepFailed) -> str:
-    """The step and the error it last ended with, also behind a timeout."""
-    if isinstance(error, _StepFailed):
-        return str(error)
+def _application_error(error: ActivityError) -> ApplicationError | None:
+    """What the activity last raised, also behind a timeout."""
     cause: BaseException | None = error.cause
     while cause is not None and not isinstance(cause, ApplicationError):
         cause = cause.__cause__
+    return cause
+
+
+def _message_deleted(error: ActivityError | _StepFailed) -> bool:
+    cause = _application_error(error) if isinstance(error, ActivityError) else None
+    return cause is not None and cause.type == MESSAGE_DELETED
+
+
+def _reason(error: ActivityError | _StepFailed) -> str:
+    """The step and the error it last ended with."""
+    if isinstance(error, _StepFailed):
+        return str(error)
+    cause = _application_error(error)
     if cause is None:
         return f"{error.activity_type} failed: {error.cause or error}"
     return f"{error.activity_type} failed: {cause.type}: {cause.message}"

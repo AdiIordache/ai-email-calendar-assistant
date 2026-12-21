@@ -367,6 +367,8 @@ class AuditEntry(BaseModel):
     error: str | None = None
     # Why a reply or action was held back, in fixed phrases of ours.
     block_reasons: list[str] = Field(default_factory=list)
+    # Steps that used up one retry budget and were given a second one.
+    retried_steps: list[str] = Field(default_factory=list)
     updated_at: datetime
 
 

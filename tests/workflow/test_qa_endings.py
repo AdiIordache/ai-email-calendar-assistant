@@ -3,13 +3,13 @@ message is deleted, or the approval request cannot be completed."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
 import pytest
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
 
 from assistant.domain.models import (
     ActionStatus,
@@ -17,11 +17,12 @@ from assistant.domain.models import (
     ApprovalMode,
     ApprovalStatus,
     ApprovalVerdict,
+    LLMRequest,
+    LLMResponse,
     Outcome,
     TimeSlot,
 )
 from assistant.ports import PermanentError, TransientError
-from assistant.workflows.email_workflow import EmailWorkflow
 from tests.unit.pipeline.support import make_classification, make_draft
 
 from .harness import Run, _recorded, new_run, statuses
@@ -169,24 +170,26 @@ async def test_a_permanent_error_gets_no_second_budget(temporal: WorkflowEnviron
     assert entry.retried_steps == []
 
 
-async def test_a_worker_stop_longer_than_the_budget_does_not_cost_the_mail(
+async def test_a_step_that_runs_out_of_time_gets_one_fresh_budget(
     temporal: WorkflowEnvironment,
 ) -> None:
-    """The first step is scheduled and then no worker runs activities for two hours."""
-    run = await new_run(temporal, llm=RoleLLM(SALES))
-    async with Worker(
-        temporal.client,
-        task_queue=run.task_queue,
-        workflows=[EmailWorkflow],
-        max_cached_workflows=0,
-    ):
-        await run.start()
-        await temporal.sleep(timedelta(minutes=90))
-    async with run.worker():
-        entry = await run.finish()
+    """Nobody answers within the budget, as when the workers are stopped."""
+    llm = RoleLLM(SALES)
+    run = await new_run(temporal, llm=llm, retry_budget_seconds=1)
+    answers = llm.complete
+
+    async def slow_once(request: LLMRequest) -> LLMResponse:
+        if not llm.requests:
+            llm.requests.append(request)
+            await asyncio.sleep(3)
+        return await answers(request)
+
+    llm.complete = slow_once  # type: ignore[method-assign]
+
+    entry = await run.handled()
 
     assert entry.outcome is Outcome.COMPLETED
-    assert entry.retried_steps == ["load_options"]
+    assert entry.retried_steps == ["classify"]
 
 
 # --------------------------------------------------------------------------- deleted messages
