@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,8 @@ import pytest
 from assistant.ports import PermanentError
 from assistant.store import migrate as migrate_module
 from assistant.store.migrate import migrate
-from tests.unit.store.support import ScratchSchema, fetch
+from assistant.store.postgres import PostgresStore, create_pool
+from tests.unit.store.support import ScratchSchema, execute, fetch
 
 pytestmark = pytest.mark.postgres
 
@@ -108,3 +110,23 @@ async def test_qa_concurrent_failing_runs_all_fail_and_release_the_lock(
     async with asyncio.timeout(30):  # the session lock went with each failed connection
         with pytest.raises(PermanentError):
             await migrate(dsn, directory=broken)
+
+
+async def test_replies_recorded_before_0006_still_count(
+    fresh_schema: ScratchSchema, tmp_path: Path
+) -> None:
+    dsn = fresh_schema.dsn()
+    for path in MIGRATIONS_DIR.glob("*.sql"):
+        if path.name < "0006":
+            (tmp_path / path.name).write_text(path.read_text())
+    await migrate(dsn, directory=tmp_path)
+    await execute(dsn, "INSERT INTO auto_replies VALUES ('dana@example.com', '2026-03-02 09:00Z')")
+
+    await migrate(dsn)
+
+    pool = await create_pool(dsn)
+    try:
+        since = datetime(2026, 3, 1, tzinfo=UTC)
+        assert await PostgresStore(pool).count_auto_replies("Dana@example.com", since) == 1
+    finally:
+        await pool.close()

@@ -27,6 +27,7 @@ from assistant.domain.models import (
 from assistant.ports import PermanentError, Store
 from assistant.store.postgres import (
     as_utc,
+    auto_reply_key,
     encode_json,
     encode_ledger_result,
     require_aware,
@@ -60,7 +61,7 @@ class MemoryStore(Store):
         self._ledger: dict[str, _Intent] = {}
         self._approvals: dict[str, str] = {}  # request id -> the request as JSON
         self._audit: dict[str, str] = {}  # message id -> the entry as JSON
-        self._auto_replies: dict[str, datetime] = {}  # lower-cased address -> last reply
+        self._auto_replies: dict[str, tuple[str, datetime]] = {}  # key -> (address, time)
 
     # ------------------------------------------------------------------ cursor
 
@@ -214,20 +215,35 @@ class MemoryStore(Store):
         text = self._audit.get(message_id)
         return None if text is None else AuditEntry.model_validate_json(text)
 
-    # ------------------------------------------------------------------ auto-reply rate limit
+    # ------------------------------------------------------------------ automatic replies
 
     async def last_auto_reply_at(self, address: str) -> datetime | None:
-        key = address.lower()
-        require_key(address=key)
-        return self._auto_replies.get(key)
+        return max(self._replies_to(address), default=None)
 
     async def record_auto_reply(self, address: str, at: datetime) -> None:
-        key = address.lower()
-        require_key(address=key)
+        address = address.lower()
+        require_key(address=address)
         require_aware(at=at)
-        current = self._auto_replies.get(key)
-        if current is None or at > current:
-            self._auto_replies[key] = as_utc(at)
+        self._auto_replies.setdefault(auto_reply_key(address, at), (address, as_utc(at)))
+
+    async def count_auto_replies(self, address: str, since: datetime) -> int:
+        require_aware(since=since)
+        return sum(sent_at > since for sent_at in self._replies_to(address))
+
+    async def reserve_auto_reply(
+        self, key: str, address: str, at: datetime, *, since: datetime, limit: int
+    ) -> bool:
+        require_key(key=key)
+        require_aware(at=at, since=since)
+        recent = [sent_at for sent_at in self._replies_to(address) if sent_at > since]
+        if key not in self._auto_replies and len(recent) < limit:
+            self._auto_replies[key] = (address.lower(), as_utc(at))
+        return key in self._auto_replies
+
+    def _replies_to(self, address: str) -> list[datetime]:
+        address = address.lower()
+        require_key(address=address)
+        return [sent_at for to, sent_at in self._auto_replies.values() if to == address]
 
 
 def _approval_json(request: ApprovalRequest) -> str:

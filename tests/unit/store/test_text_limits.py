@@ -39,8 +39,12 @@ CALLS: dict[str, Call] = {
     "last_auto_reply_at": lambda s, t: s.last_auto_reply_at(t),
     "record_auto_reply": lambda s, t: s.record_auto_reply(t, NOW),
     "count_auto_replies": lambda s, t: s.count_auto_replies(t, NOW),
-    "reserve_auto_reply-key": lambda s, t: s.reserve_auto_reply(t, "a@b.c", NOW, since=NOW, limit=1),
-    "reserve_auto_reply-address": lambda s, t: s.reserve_auto_reply("m", t, NOW, since=NOW, limit=1),
+    "reserve_auto_reply-key": lambda s, t: s.reserve_auto_reply(
+        t, "a@b.c", NOW, since=NOW, limit=1
+    ),
+    "reserve_auto_reply-address": lambda s, t: s.reserve_auto_reply(
+        "m", t, NOW, since=NOW, limit=1
+    ),
 }
 
 

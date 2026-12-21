@@ -76,6 +76,7 @@ class EmailWorkflow:
         self._request: ApprovalRequest | None = None
         self._status = ApprovalStatus.PENDING
         self._failure_notice = NoticeKind.NOT_CARRIED_OUT
+        self._held_back: list[str] = []  # reasons found while carrying out the plan
         self._decisions: list[ApprovalDecision] = []  # every signal, in arrival order
 
     # ----------------------------------------------------------------- outside interface
@@ -131,10 +132,11 @@ class EmailWorkflow:
             return await self._ask_and_execute(self._fetched, decided)
         return await self._end(self._outcome(decided))
 
-    async def _automatic(self, action: Action, fetched: Fetched, decided: Decided) -> None:
+    async def _automatic(self, action: Action, fetched: Fetched, decided: Decided) -> str | None:
+        """Carry out one automatic action; why it was held back, or None."""
         match action.type:
             case ActionType.SEND_TEMPLATE_REPLY if action.template is not None:
-                await self._io(
+                return await self._io(
                     Activities.send_template_reply,
                     fetched.email,
                     decided.decision,
@@ -151,6 +153,7 @@ class EmailWorkflow:
                 await self._io(Activities.change_labels, self._message_id, action)
             case _:  # the policy never plans it; refused here so it can never run ungated
                 raise _StepFailed(f"{action.type.value} cannot run without approval")
+        return None
 
     async def _ask_and_execute(self, fetched: Fetched, decided: Decided) -> Outcome:
         drafted = await self._draft(fetched, decided)
@@ -305,6 +308,7 @@ class EmailWorkflow:
             actions=self._records,
             usage=self._usage,
             outcome=outcome,
+            held_back=self._held_back,
             **details,
         )
         await self._io(Activities.write_audit, entry)
@@ -324,16 +328,21 @@ class EmailWorkflow:
         for index, _ in self._actions(ApprovalMode.APPROVAL):
             self._mark(index, status)
 
-    async def _perform(self, index: int, step: Awaitable[None]) -> None:
-        """Run one action of the plan and record how it ended."""
+    async def _perform(self, index: int, step: Awaitable[str | None]) -> None:
+        """Run one action of the plan and record how it ended. A step that returns a reason
+        was held back, which is no failure: the run goes on."""
         try:
-            await step
+            held_back = await step
         except (ActivityError, _StepFailed) as error:
             self._mark(index, ActionStatus.FAILED, _reason(error))
             for later in range(index + 1, len(self._records)):
                 self._mark(later, ActionStatus.SKIPPED, _NOT_REACHED)
             raise
-        self._mark(index, ActionStatus.DONE)
+        if held_back is None:
+            self._mark(index, ActionStatus.DONE)
+        else:
+            self._held_back.append(held_back)
+            self._mark(index, ActionStatus.SKIPPED, held_back)
 
     async def _best_effort(self, step: Awaitable[Any]) -> bool:
         """Whether the step succeeded; its failure is logged and stays in the history."""

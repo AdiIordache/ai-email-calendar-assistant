@@ -178,9 +178,32 @@ WHERE EXCLUDED.updated_at >= audit.updated_at
 _SELECT_AUDIT = "SELECT message_id, payload, outcome, received_at, updated_at FROM audit"
 
 _RECORD_AUTO_REPLY = """
-INSERT INTO auto_replies (address, last_at) VALUES (%(address)s, %(at)s)
-ON CONFLICT (address) DO UPDATE SET last_at = EXCLUDED.last_at
-WHERE EXCLUDED.last_at > auto_replies.last_at
+INSERT INTO auto_reply_log (key, address, sent_at) VALUES (%(key)s, %(address)s, %(at)s)
+ON CONFLICT (key) DO NOTHING
+"""
+
+_COUNT_AUTO_REPLIES = """
+SELECT count(*) AS replies FROM auto_reply_log
+WHERE address = %(address)s AND sent_at > %(since)s
+"""
+
+# Held to the end of the transaction, so reservations for one address run one by one: the
+# count of the next one sees the row of the one before. The key is a 64-bit hash of a name.
+_LOCK_NAME = "SELECT pg_advisory_xact_lock(hashtextextended(%(name)s, 0))"
+
+_RESERVE_AUTO_REPLY = """
+WITH reserved AS (
+    INSERT INTO auto_reply_log (key, address, sent_at)
+    SELECT %(key)s, %(address)s, %(at)s
+    WHERE (
+        SELECT count(*) FROM auto_reply_log
+        WHERE address = %(address)s AND sent_at > %(since)s
+    ) < %(limit)s
+    ON CONFLICT (key) DO NOTHING
+    RETURNING key
+)
+SELECT EXISTS (SELECT 1 FROM reserved)
+    OR EXISTS (SELECT 1 FROM auto_reply_log WHERE key = %(key)s) AS reserved
 """
 
 # ---------------------------------------------------------------- rules shared with MemoryStore
@@ -270,6 +293,11 @@ def as_utc(moment: datetime) -> datetime:
     the session's zone keeps the answer the same whatever the server is configured with.
     """
     return moment.astimezone(UTC)
+
+
+def auto_reply_key(address: str, at: datetime) -> str:
+    """The name of a reply recorded without one: the same address and instant is the same reply."""
+    return f"{address} {as_utc(at).isoformat()}"
 
 
 def _has_unstorable_text(value: object) -> bool:
@@ -520,26 +548,47 @@ class PostgresStore(Store):
         )
         return [_audit_from_row(row) for row in rows]
 
-    # ------------------------------------------------------------------ auto-reply rate limit
+    # ------------------------------------------------------------------ automatic replies
 
     async def last_auto_reply_at(self, address: str) -> datetime | None:
         address = address.lower()
         require_key(address=address)
         row = await self._fetch_one(
             "last_auto_reply_at",
-            "SELECT last_at FROM auto_replies WHERE address = %(address)s",
+            "SELECT max(sent_at) AS last_at FROM auto_reply_log WHERE address = %(address)s",
             {"address": address},
         )
-        if row is None:
-            return None
-        last_at: datetime = row["last_at"]  # timestamptz: always an aware datetime
-        return as_utc(last_at)
+        last_at: datetime | None = row["last_at"] if row else None  # timestamptz: aware
+        return None if last_at is None else as_utc(last_at)
 
     async def record_auto_reply(self, address: str, at: datetime) -> None:
         address = address.lower()
         require_key(address=address)
         require_aware(at=at)
-        await self._execute("record_auto_reply", _RECORD_AUTO_REPLY, {"address": address, "at": at})
+        params = {"key": auto_reply_key(address, at), "address": address, "at": at}
+        await self._execute("record_auto_reply", _RECORD_AUTO_REPLY, params)
+
+    async def count_auto_replies(self, address: str, since: datetime) -> int:
+        address = address.lower()
+        require_key(address=address)
+        require_aware(since=since)
+        row = await self._fetch_one(
+            "count_auto_replies", _COUNT_AUTO_REPLIES, {"address": address, "since": since}
+        )
+        return int(row["replies"]) if row else 0
+
+    async def reserve_auto_reply(
+        self, key: str, address: str, at: datetime, *, since: datetime, limit: int
+    ) -> bool:
+        address = address.lower()
+        require_key(key=key, address=address)
+        require_aware(at=at, since=since)
+        params = {"key": key, "address": address, "at": at, "since": since, "limit": limit}
+        async with self._read_committed("reserve_auto_reply") as cursor:
+            await cursor.execute(_LOCK_NAME, {"name": f"auto_reply:{address}"})
+            await cursor.execute(_RESERVE_AUTO_REPLY, params)
+            row = await cursor.fetchone()
+        return row is not None and bool(row["reserved"])
 
     # ------------------------------------------------------------------ plumbing
 

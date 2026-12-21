@@ -20,6 +20,9 @@
 <dt>Urgent</dt><dd>{{ "yes" if is_urgent(entry) else "no" }}</dd>
 <dt>Outcome</dt><dd>{{ badge(entry.outcome) }}</dd>
 <dt>Summary</dt><dd>{% if entry.summary %}<bdi class="prose">{{ display(entry.summary) }}</bdi>{% else %}<span class="muted">none</span>{% endif %}</dd>
+{% if entry.block_reasons %}
+<dt>Held back because</dt><dd><bdi>{{ display(entry.block_reasons | join("; ")) }}</bdi></dd>
+{% endif %}
 <dt>Error</dt><dd>{% if entry.error %}<bdi class="error">{{ display(entry.error) }}</bdi>{% else %}<span class="muted">none</span>{% endif %}</dd>
 <dt>Message id</dt><dd><code><bdi>{{ display(entry.message_id) }}</bdi></code></dd>
 <dt>Thread id</dt><dd><code><bdi>{{ display(entry.thread_id) }}</bdi></code></dd>

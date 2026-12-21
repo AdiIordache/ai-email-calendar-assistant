@@ -155,6 +155,19 @@ class Store(Protocol):
         """Newest first."""
         ...
 
-    # auto-reply rate limit
+    # automatic replies per address (compared without regard to case)
     async def last_auto_reply_at(self, address: str) -> datetime | None: ...
     async def record_auto_reply(self, address: str, at: datetime) -> None: ...
+    async def count_auto_replies(self, address: str, since: datetime) -> int:
+        """How many automatic replies the address got after ``since``."""
+        ...
+
+    async def reserve_auto_reply(
+        self, key: str, address: str, at: datetime, *, since: datetime, limit: int
+    ) -> bool:
+        """Count one more automatic reply unless ``limit`` went out after ``since``.
+
+        Atomic, so replies prepared at the same time cannot exceed the limit together.
+        ``key`` names the reply: asking again for one already counted is True and adds nothing.
+        """
+        ...

@@ -81,6 +81,7 @@ _TIMEOUT_MARGIN_SECONDS = 30
 _BRIDGE_WAIT_SECONDS = 1800
 _BRIDGE_HEARTBEAT = timedelta(minutes=2)
 _ERROR_CHARS = 500
+_DAY = timedelta(days=1)
 # Suspicious links kept in history. A finding holds the whole URL, which the sender writes:
 # unbounded, one mail could exceed Temporal's payload limit (2 MB) and never be processed.
 _MAX_FINDINGS = 50
@@ -153,6 +154,7 @@ class AuditInput(BaseModel):
     error: str | None = None
     note: str | None = None  # the summary of a message that never got a decision
     marked: bool = False  # the failure path applied the NeedsReview label
+    held_back: list[str] = Field(default_factory=list)  # reasons found after the decision
 
 
 # --------------------------------------------------------------------------- activities
@@ -238,11 +240,13 @@ class Activities:
         """Guardrails, policy and, for a meeting, the slot search in the calendar."""
         async with self._step("decide", email.message_id):
             now = self._deps.clock()
+            block = await self._auto_reply_block(email, now)
             return await pipeline.decide(
                 email,
                 signals,
                 classification,
-                recently_auto_replied=await self._recently_auto_replied(email, now),
+                recently_auto_replied=block is not None,
+                auto_reply_block=block or pipeline.AUTO_REPLY_LIMIT_REACHED,
                 calendar=self._deps.calendar,
                 now=now,
                 settings=self._settings,
@@ -266,18 +270,39 @@ class Activities:
                 raise PermanentError("the model wrote an empty reply")
             return drafted
 
-    async def _recently_auto_replied(self, email: Email, now: datetime) -> bool:
-        """Whether the sender got an automatic reply inside the window. An address the store
-        refuses (over-long: the sender writes it) counts as yes: the rate limit cannot be
-        kept for it, so it gets no automatic reply, and the rest of the plan goes on."""
+    async def _auto_reply_block(self, email: Email, now: datetime) -> str | None:
+        """Why this email gets no automatic reply, or None. An address the store refuses
+        (over-long: the sender writes it) gets none: the limit cannot be kept for it. The rest
+        of the plan goes on."""
+        store = self._deps.store
         try:
-            last = await self._deps.store.last_auto_reply_at(email.from_address)
+            replies = await store.count_auto_replies(email.from_address, now - _DAY)
         except PermanentError as error:
             line = {"event": "auto_reply_lookup_refused", "message_id": email.message_id}
             logger.warning(json.dumps(line | {"error": str(error)[:_ERROR_CHARS]}))
-            return True
-        window = timedelta(days=self._settings.auto_reply_window_days)
-        return last is not None and now - last < window
+            return pipeline.SENDER_ADDRESS_TOO_LONG
+        answered = await store.ledger_get(ids.auto_reply_key(email.thread_id))
+        if answered is not None and answered.kind != _auto_reply_kind(email):
+            return pipeline.ONE_AUTO_REPLY_PER_THREAD
+        if replies >= self._settings.auto_reply_daily_limit:
+            return pipeline.AUTO_REPLY_LIMIT_REACHED
+        return None
+
+    async def _reserve_auto_reply(self, email: Email) -> str | None:
+        """Take the reply's place under both limits before it is sent; why not, or None. The
+        plan was made earlier: other mails of the sender may have been answered since."""
+        store, now = self._deps.store, self._deps.clock()
+        if not await store.reserve_auto_reply(
+            email.message_id,
+            email.from_address,
+            now,
+            since=now - _DAY,
+            limit=self._settings.auto_reply_daily_limit,
+        ):
+            return pipeline.AUTO_REPLY_LIMIT_REACHED
+        kind = _auto_reply_kind(email)
+        answered = await store.ledger_begin(ids.auto_reply_key(email.thread_id), kind)
+        return None if answered.kind == kind else pipeline.ONE_AUTO_REPLY_PER_THREAD
 
     # ----------------------------------------------------------------- automatic actions
 
@@ -301,12 +326,22 @@ class Activities:
     @activity.defn
     async def send_template_reply(
         self, email: Email, decision: Decision, template: TemplateId
-    ) -> None:
-        """The automatic fixed-text reply; it starts the sender's auto-reply window."""
-        async with self._step("send_template_reply", email.message_id, action=template.value):
+    ) -> str | None:
+        """The automatic fixed-text reply, or why it was held back: at most one per thread and
+        a limited number per sender and day."""
+        async with self._step(
+            "send_template_reply", email.message_id, action=template.value
+        ) as fields:
             mail = pipeline.template_reply(email, decision, template, settings=self._settings)
-            await self._send_once(email.message_id, "template_reply", mail)
-            await self._deps.store.record_auto_reply(mail.to, self._deps.clock())
+            held_back = await self._reserve_auto_reply(email)
+            if held_back is not None:
+                fields["held_back"] = held_back
+                return held_back
+            sent = await self._send_once(email.message_id, "template_reply", mail)
+            await self._deps.store.ledger_complete(
+                ids.auto_reply_key(email.thread_id), sent.model_dump(mode="json")
+            )
+            return None
 
     @activity.defn
     async def notify_manager(self, email: Email, decision: Decision) -> None:
@@ -406,7 +441,6 @@ class Activities:
             # The settings may have changed while the manager decided: send what was shown.
             mail = mail.model_copy(update={"body_text": request.draft_body})
             await self._send_once(email.message_id, "template_reply", mail)
-            await self._deps.store.record_auto_reply(mail.to, self._deps.clock())
 
     @activity.defn
     async def send_notice(
@@ -446,6 +480,7 @@ class Activities:
                 outcome=entry.outcome,
                 error=entry.error,
                 now=now,
+                held_back=entry.held_back,
             )
             update: dict[str, Any] = {"received_at": _storable(email.date, now)}
             if entry.note is not None:
@@ -454,6 +489,7 @@ class Activities:
                 update["labels"] = [*audit.labels, NEEDS_REVIEW_LABEL]
             audit = audit.model_copy(update=update)
             fields["labels"] = audit.labels
+            fields["block_reasons"] = audit.block_reasons
             await self._deps.store.upsert_audit(audit)
 
     # ----------------------------------------------------------------- side effects, once
@@ -646,6 +682,12 @@ def _error_type(error: Exception) -> tuple[str, bool]:
             return "EndpointUnavailable", False
         case _:
             return "Transient", False
+
+
+def _auto_reply_kind(email: Email) -> str:
+    """The kind of the ledger row for a thread's automatic reply: it names the email whose
+    reply took the place, so a repeated step recognises its own."""
+    return f"auto_reply:{email.message_id}"
 
 
 def _request_action(request: ApprovalRequest) -> str:

@@ -13,16 +13,26 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from assistant.config import SchedulingConfig, Settings
 from assistant.domain import ids
 from assistant.domain.approval import render_approval_request, render_manager_notification
-from assistant.domain.guardrails import apply_guardrails
+from assistant.domain.guardrails import (
+    AUTO_SUBMITTED,
+    BULK,
+    DMARC_FAIL,
+    FROM_SELF,
+    NOREPLY,
+    RATE_LIMITED,
+    REPLY_TO_MISMATCH,
+    SUSPICIOUS_LINK,
+    apply_guardrails,
+)
 from assistant.domain.models import (
     NEEDS_REVIEW_LABEL,
     Action,
@@ -64,6 +74,23 @@ NO_MEETING_DETAILS_NOTE = "no meeting details were extracted from the email"
 EVENT_SUMMARY_CHARS = 120
 EVENT_LOCATION_CHARS = 200
 AUDIT_TEXT_CHARS = 500
+
+# Why a reply was held back, as the audit entry and the dashboard show it: fixed phrases only,
+# never text from the email or a provider.
+AUTO_REPLY_LIMIT_REACHED = "automatic reply limit reached"
+ONE_AUTO_REPLY_PER_THREAD = "one automatic reply per thread"
+SENDER_ADDRESS_TOO_LONG = "the sender's address is too long"
+_UNCERTAIN = "the classification is uncertain"
+_BLOCK_PHRASES = {
+    SUSPICIOUS_LINK: "suspicious link",
+    DMARC_FAIL: "sender not authenticated (DMARC)",
+    REPLY_TO_MISMATCH: "answers would go to another domain (Reply-To)",
+    BULK: "bulk mail",
+    AUTO_SUBMITTED: "automatic mail",
+    NOREPLY: "no-reply sender",
+    FROM_SELF: "sent by the assistant's own address",
+    RATE_LIMITED: AUTO_REPLY_LIMIT_REACHED,
+}
 
 # The only headers any step reads: mail.signals reads Gmail's authentication results, the
 # bulk-mail and the auto-reply headers; the router recognises mail the assistant sent itself
@@ -125,6 +152,7 @@ class Decided(BaseModel):
     decision: Decision
     plan: ActionPlan
     proposal: SlotProposal | None = None  # only for meeting requests that reach the slot finder
+    held_back: list[str] = Field(default_factory=list)  # why a reply that was due is not planned
 
 
 class Drafted(BaseModel):
@@ -162,8 +190,12 @@ async def decide(
     calendar: CalendarPort,
     now: datetime,
     settings: Settings,
+    auto_reply_block: str = AUTO_REPLY_LIMIT_REACHED,
 ) -> Decided:
     """Guardrails, then policy; for a meeting the plan still books, the slot search.
+
+    ``recently_auto_replied`` means the sender gets no automatic reply now;
+    ``auto_reply_block`` is the phrase that says why.
 
     The calendar is read once, and only when the plan still holds meeting actions (a
     blocked meeting request is handed to the manager without them). Calendar errors
@@ -174,12 +206,36 @@ async def decide(
         classification, signals, recently_auto_replied=recently_auto_replied
     )
     plan = build_plan(decision, signals, settings.policy())
+    held_back = _held_back(decision, plan, signals, auto_reply_block, settings)
     if not _books_a_meeting(plan):
-        return Decided(decision=decision, plan=plan)
+        return Decided(decision=decision, plan=plan, held_back=held_back)
     proposal = await _find_slot(
         email, decision.meeting, calendar=calendar, now=now, config=settings.scheduling()
     )
     return Decided(decision=decision, plan=refine_meeting_plan(plan, proposal), proposal=proposal)
+
+
+def _held_back(
+    decision: Decision,
+    plan: ActionPlan,
+    signals: Signals,
+    auto_reply_block: str,
+    settings: Settings,
+) -> list[str]:
+    """Why the plan lacks a reply that the policy would otherwise hold; empty when it lacks none."""
+    unblocked = decision.model_copy(
+        update={"replies_blocked": False, "block_reasons": [], "needs_review": False}
+    )
+    if _replies(plan) or not _replies(build_plan(unblocked, signals, settings.policy())):
+        return []
+    phrases = _BLOCK_PHRASES | {RATE_LIMITED: auto_reply_block}
+    reasons = [phrases[reason] for reason in decision.block_reasons if reason in phrases]
+    return [*reasons, _UNCERTAIN] if decision.needs_review else reasons
+
+
+def _replies(plan: ActionPlan) -> bool:
+    kinds = (ActionType.SEND_TEMPLATE_REPLY, ActionType.SEND_DRAFTED_REPLY)
+    return any(action.type in kinds for action in plan.actions)
 
 
 def _books_a_meeting(plan: ActionPlan) -> bool:
@@ -514,9 +570,11 @@ def audit_entry(
     outcome: Outcome,
     error: str | None,
     now: datetime,
+    held_back: Sequence[str] = (),
 ) -> AuditEntry:
     """The audit record of one message. ``decided`` is None when the run failed before a
-    decision. Never holds body text; the error and the summary are single, capped lines."""
+    decision; ``held_back`` adds reasons found while the plan was carried out. Never holds body
+    text; the error and the summary are single, capped lines."""
     _require_aware(now, "now")
     decision = decided.decision if decided else None
     return AuditEntry(
@@ -533,6 +591,7 @@ def audit_entry(
         model_usage=usage,
         summary=_one_line(decision.summary, AUDIT_TEXT_CHARS) if decision else "",
         error=None if error is None else _one_line(error, AUDIT_TEXT_CHARS),
+        block_reasons=list(dict.fromkeys([*(decided.held_back if decided else []), *held_back])),
         updated_at=now,
     )
 
