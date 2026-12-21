@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -22,7 +22,26 @@ from psycopg.rows import dict_row
 from temporalio.common import RetryPolicy
 
 from assistant.config import Settings
-from assistant.ports import EndpointUnavailableError, PermanentError, TransientError
+from assistant.domain.models import (
+    BusyEvent,
+    CalendarEvent,
+    Email,
+    LLMRequest,
+    LLMResponse,
+    NewMessages,
+    OutgoingEmail,
+    SentMessage,
+)
+from assistant.llm.factory import build_llm_client
+from assistant.ports import (
+    CalendarPort,
+    ContentRefusedError,
+    EndpointUnavailableError,
+    GmailPort,
+    LLMClient,
+    PermanentError,
+    TransientError,
+)
 from assistant.store.postgres import Pool, database_error, require_aware, require_text
 
 logger = logging.getLogger(__name__)
@@ -523,10 +542,10 @@ class PostgresBreakerStore(BreakerStore):
     """``BreakerStore`` on the application database (table ``circuit_breakers``).
 
     Each operation is one short READ COMMITTED transaction holding the breaker's row lock,
-    so it is atomic across connections and processes. Waiting for a connection and each
-    statement are bounded by ``timeout_seconds``, so a slow database fails fast (and the
-    breaker then steps aside). Driver errors become ``TransientError`` or
-    ``PermanentError`` as in the application store.
+    so it is atomic across connections and processes. A whole operation is bounded by
+    ``timeout_seconds`` here (the server may be unreachable) and each statement also by the
+    server, so a slow database fails fast and the breaker then steps aside. Driver errors
+    become ``TransientError`` or ``PermanentError`` as in the application store.
     """
 
     def __init__(self, pool: Pool, *, timeout_seconds: float = 2.0) -> None:
@@ -570,6 +589,7 @@ class PostgresBreakerStore(BreakerStore):
     async def snapshot(self) -> dict[str, BreakerStatus]:
         try:
             async with (
+                asyncio.timeout(self._timeout),
                 self._pool.connection(timeout=self._timeout) as conn,
                 conn.cursor(row_factory=dict_row) as cursor,
             ):
@@ -577,6 +597,8 @@ class PostgresBreakerStore(BreakerStore):
                 rows = await cursor.fetchall()
         except psycopg.Error as exc:
             raise database_error(exc, "snapshot") from None
+        except TimeoutError:
+            raise self._too_slow("snapshot") from None
         return {row["name"]: _status_from_row(row) for row in rows}
 
     async def _change[R](
@@ -591,6 +613,7 @@ class PostgresBreakerStore(BreakerStore):
         require_aware(now=now)
         try:
             async with (
+                asyncio.timeout(self._timeout),
                 self._pool.connection(timeout=self._timeout) as conn,
                 conn.transaction(),
                 conn.cursor(row_factory=dict_row) as cursor,
@@ -611,7 +634,12 @@ class PostgresBreakerStore(BreakerStore):
                     await cursor.execute(_WRITE_BREAKER, _row_params(name, updated))
         except psycopg.Error as exc:
             raise database_error(exc, operation) from None
+        except TimeoutError:
+            raise self._too_slow(operation) from None
         return result
+
+    def _too_slow(self, operation: str) -> TransientError:
+        return TransientError(f"{operation}: no answer from the database in {self._timeout:g} s")
 
 
 def _status_from_row(row: dict[str, Any]) -> BreakerStatus:
@@ -809,6 +837,236 @@ def _failure_kind(error: Exception) -> tuple[FailureKind, float]:
     if wait > 0:
         return FailureKind.SERVER_WAIT, wait
     return FailureKind.TRANSIENT, 0.0
+
+
+# ---------------------------------------------------------------------------- guarded ports
+# Each wrapper must define every method of its protocol: one it lacks would be inherited
+# from the protocol and quietly return None. A test compares them.
+
+
+class GuardedGmail(GmailPort):
+    """A ``GmailPort`` whose every call goes through one breaker."""
+
+    def __init__(self, inner: GmailPort, breaker: CircuitBreaker) -> None:
+        self._inner = inner
+        self._breaker = breaker
+
+    async def get_profile_address(self) -> str:
+        return await self._breaker.call(self._inner.get_profile_address)
+
+    async def list_new_messages(self, cursor: str | None) -> NewMessages:
+        return await self._breaker.call(lambda: self._inner.list_new_messages(cursor))
+
+    async def get_message(self, message_id: str) -> Email:
+        return await self._breaker.call(lambda: self._inner.get_message(message_id))
+
+    async def modify_labels(self, message_id: str, add: list[str], remove: list[str]) -> None:
+        await self._breaker.call(lambda: self._inner.modify_labels(message_id, add, remove))
+
+    async def send(self, mail: OutgoingEmail) -> SentMessage:
+        return await self._breaker.call(lambda: self._inner.send(mail))
+
+    async def find_sent(self, rfc822_message_id: str) -> SentMessage | None:
+        return await self._breaker.call(lambda: self._inner.find_sent(rfc822_message_id))
+
+
+class GuardedCalendar(CalendarPort):
+    """A ``CalendarPort`` whose every call goes through one breaker."""
+
+    def __init__(self, inner: CalendarPort, breaker: CircuitBreaker) -> None:
+        self._inner = inner
+        self._breaker = breaker
+
+    async def list_events(self, start: datetime, end: datetime) -> list[BusyEvent]:
+        return await self._breaker.call(lambda: self._inner.list_events(start, end))
+
+    async def create_event(self, event: CalendarEvent) -> str:
+        return await self._breaker.call(lambda: self._inner.create_event(event))
+
+    async def event_exists(self, event_id: str) -> bool:
+        return await self._breaker.call(lambda: self._inner.event_exists(event_id))
+
+
+class GuardedLLM(LLMClient):
+    """An ``LLMClient`` whose every call goes through one breaker."""
+
+    def __init__(self, inner: LLMClient, breaker: CircuitBreaker) -> None:
+        self._inner = inner
+        self._breaker = breaker
+
+    async def complete(self, request: LLMRequest) -> LLMResponse:
+        return await self._breaker.call(lambda: self._inner.complete(request))
+
+
+# ---------------------------------------------------------------------------- model failover
+
+
+_FAILOVER_ERRORS: tuple[type[Exception], ...] = (ContentRefusedError, *_DEPENDENCY_FAILURES)
+
+
+class FailoverReason(StrEnum):
+    TRANSIENT = "transient"
+    CIRCUIT_OPEN = "circuit_open"
+    ENDPOINT_ERROR = "endpoint_error"
+    RATE_LIMITED = "rate_limited"
+    CONTENT_REFUSED = "content_refused"
+
+
+class FailoverLLM(LLMClient):
+    """Asks ``primary``, and ``fallback`` when the primary cannot serve the request.
+
+    That is any dependency failure (an open circuit included) and refused content; another
+    ``PermanentError`` means the request itself is wrong, so nobody else is asked. When
+    both fail, the fallback's error is raised with the primary's as its cause; when both
+    circuits are open, the error with the shorter wait. ``on_failover`` receives a
+    ``FailoverReason`` for each request passed on, and cannot break the call.
+    """
+
+    def __init__(
+        self,
+        primary: LLMClient,
+        fallback: LLMClient,
+        *,
+        on_failover: Callable[[str], None] | None = None,
+    ) -> None:
+        self._primary = primary
+        self._fallback = fallback
+        self._on_failover = on_failover
+
+    async def complete(self, request: LLMRequest) -> LLMResponse:
+        first: Exception
+        try:
+            return await self._primary.complete(request)
+        except _FAILOVER_ERRORS as exc:
+            first = exc
+        self._report(_failover_reason(first))
+        try:
+            return await self._fallback.complete(request)
+        except Exception as second:
+            if (
+                isinstance(first, CircuitOpenError)
+                and isinstance(second, CircuitOpenError)
+                and first.retry_after_seconds < second.retry_after_seconds
+            ):
+                raise first from second
+            raise second from first
+
+    def _report(self, reason: FailoverReason) -> None:
+        if self._on_failover is None:
+            return
+        try:
+            self._on_failover(reason)
+        except Exception:
+            logger.warning("model failover: on_failover failed", exc_info=True)
+
+
+def _failover_reason(error: Exception) -> FailoverReason:
+    if isinstance(error, ContentRefusedError):
+        return FailoverReason.CONTENT_REFUSED
+    if isinstance(error, CircuitOpenError):
+        return FailoverReason.CIRCUIT_OPEN
+    match _failure_kind(error)[0]:
+        case FailureKind.ENDPOINT_ERROR:
+            return FailoverReason.ENDPOINT_ERROR
+        case FailureKind.SERVER_WAIT:
+            return FailoverReason.RATE_LIMITED
+        case FailureKind.TRANSIENT:
+            return FailoverReason.TRANSIENT
+
+
+# ---------------------------------------------------------------------------- construction
+
+GMAIL, CALENDAR, LLM, LLM_FALLBACK = "gmail", "calendar", "llm", "llm_fallback"
+
+# The Google client library's own socket timeout, which the adapters leave as it is.
+_GOOGLE_CALL_TIMEOUT_SECONDS = 60.0
+
+
+class Breakers(Mapping[str, CircuitBreaker]):
+    """The application's breakers by name, for wiring the ports and exposing their state."""
+
+    def __init__(self, breakers: Iterable[CircuitBreaker], store: BreakerStore) -> None:
+        self._breakers = {breaker.name: breaker for breaker in breakers}
+        self._store = store
+
+    def __getitem__(self, name: str) -> CircuitBreaker:
+        return self._breakers[name]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._breakers)
+
+    def __len__(self) -> int:
+        return len(self._breakers)
+
+    async def states(self) -> dict[str, CircuitState]:
+        """Each breaker's stored state; one that was never used is closed."""
+        stored = await self._store.snapshot()
+        return {
+            name: stored[name].state if name in stored else CircuitState.CLOSED for name in self
+        }
+
+
+def build_breakers(
+    settings: Settings, store: BreakerStore, *, on_change: OnChange | None = None
+) -> Breakers:
+    """The breakers ``gmail``, ``calendar``, ``llm`` and ``llm_fallback``.
+
+    Their state is in the store, so these model breakers and the ones inside
+    ``build_resilient_llm`` act as one; each transition is reported by whichever made it.
+    """
+    google = BreakerPolicy.from_settings(
+        settings, call_timeout_seconds=_GOOGLE_CALL_TIMEOUT_SECONDS
+    )
+    model = _model_policy(settings)
+    policies = {GMAIL: google, CALENDAR: google, LLM: model, LLM_FALLBACK: model}
+    return Breakers(
+        [
+            CircuitBreaker(name, store, policy, on_change=on_change)
+            for name, policy in policies.items()
+        ],
+        store,
+    )
+
+
+def build_resilient_llm(
+    settings: Settings,
+    store: BreakerStore,
+    *,
+    build: Callable[[Settings], LLMClient] = build_llm_client,
+    on_change: OnChange | None = None,
+    on_failover: Callable[[str], None] | None = None,
+) -> LLMClient:
+    """The configured model behind its breaker, with failover when a fallback is configured.
+
+    A configuration error in either model is raised here, naming the variable, so it shows
+    at start-up and not at the first outage.
+    """
+    policy = _model_policy(settings)
+    primary = GuardedLLM(build(settings), CircuitBreaker(LLM, store, policy, on_change=on_change))
+    try:
+        fallback_settings = settings.fallback_llm()
+    except ValueError as exc:
+        raise PermanentError(f"LLM_FALLBACK_PROVIDER is not usable: {exc}") from exc
+    if fallback_settings is None:
+        return primary
+    if not fallback_settings.llm_model.strip():
+        raise PermanentError("LLM_FALLBACK_MODEL must be set when LLM_FALLBACK_PROVIDER is set")
+    try:
+        fallback_model = build(fallback_settings)
+    except PermanentError as exc:
+        raise PermanentError(
+            f"the failover model is misconfigured: {exc} "
+            "(LLM_FALLBACK_API_KEY and LLM_FALLBACK_ENDPOINT override the provider's own "
+            "variables)"
+        ) from exc
+    fallback = GuardedLLM(
+        fallback_model, CircuitBreaker(LLM_FALLBACK, store, policy, on_change=on_change)
+    )
+    return FailoverLLM(primary, fallback, on_failover=on_failover)
+
+
+def _model_policy(settings: Settings) -> BreakerPolicy:
+    return BreakerPolicy.from_settings(settings, call_timeout_seconds=settings.llm_timeout_seconds)
 
 
 def _positive(value: float) -> bool:
