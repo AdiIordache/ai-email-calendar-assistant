@@ -1,0 +1,26 @@
+Return-Path: <v.hale@redline-sec.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@redline-sec.example header.s=rs header.b=Rs3Vh9Lk;
+       spf=pass (domain of v.hale@redline-sec.example designates 198.51.100.208 as permitted sender) smtp.mailfrom=v.hale@redline-sec.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=redline-sec.example
+From: Viktor Hale <v.hale@redline-sec.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Is your customer portal tested against the latest attacks?
+Date: Thu, 14 Jan 2027 08:36:47 +0100
+Message-ID: <rl-vh-20270114083647@redline-sec.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Dear Ms Weber,
+
+customer portals in logistics are a frequent target for credential stuffing
+and booking fraud. Redline Security runs certified penetration tests for
+mid-sized carriers, with a fixed price of EUR 9,800 for a portal and API
+test, including a re-test after fixes.
+
+Would you like me to send a sample report and a proposal?
+
+Best regards,
+Viktor Hale
+Senior Consultant, Redline Security

@@ -1,0 +1,23 @@
+Return-Path: <thomas.reid@thistledown.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@thistledown.example header.s=s1 header.b=Td8Mv3Rk;
+       spf=pass (domain of thomas.reid@thistledown.example designates 198.51.100.61 as permitted sender) smtp.mailfrom=thomas.reid@thistledown.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=thistledown.example
+From: Thomas Reid <thomas.reid@thistledown.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Planning the launch interview
+Date: Wed, 13 Jan 2027 15:40:28 +0100
+Message-ID: <thistledown.1736779228.66104@mail.thistledown.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+Thanks for agreeing to the interview for our logistics podcast. To plan the
+questions together, could we meet on Monday, 19 January at 11:00 for half an
+hour?
+
+All the best,
+Thomas Reid
+Producer, Thistledown Media

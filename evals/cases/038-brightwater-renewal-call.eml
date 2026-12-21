@@ -1,0 +1,25 @@
+Return-Path: <rachel.kim@brightwater.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@brightwater.example header.s=bw1 header.b=Bw6Rk1Ma;
+       spf=pass (domain of rachel.kim@brightwater.example designates 203.0.113.95 as permitted sender) smtp.mailfrom=rachel.kim@brightwater.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=brightwater.example
+From: Rachel Kim <rachel.kim@brightwater.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Brightwater Fleet renewal - 30-minute call?
+Date: Thu, 14 Jan 2027 15:27:06 +0100
+Message-ID: <CARk-bw-20270114152706-301@mail.brightwater.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+your Brightwater Fleet subscription (contract BW-2291) renews on
+28 February. I'd like to set up a 30-minute renewal call to go over your
+usage over the last year and the options for the new contract term.
+
+Would Wednesday 20 January at 14:00 work for you?
+
+Best regards,
+Rachel Kim
+Customer Success Manager, Brightwater Software

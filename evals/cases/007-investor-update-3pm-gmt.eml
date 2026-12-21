@@ -1,0 +1,25 @@
+Return-Path: <oliver.hughes@ashgrove.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@ashgrove.example header.s=selector1 header.b=Ah6Rt2Wq;
+       spf=pass (domain of oliver.hughes@ashgrove.example designates 198.51.100.77 as permitted sender) smtp.mailfrom=oliver.hughes@ashgrove.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=ashgrove.example
+From: Oliver Hughes <oliver.hughes@ashgrove.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Quick call on the Q4 numbers
+Date: Tue, 12 Jan 2027 10:15:00 +0000
+Message-ID: <LO2P265MB1234A0B1C2@ashgrove.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Dear Dana,
+
+I've gone through the Q4 operations pack you sent over and have a handful of
+questions before our board meeting. Would Fri 15 Jan at 3pm GMT suit you for a
+30-minute call? I'm in London all week.
+
+Many thanks,
+Oliver
+
+Oliver Hughes
+Investment Director, Ashgrove Capital

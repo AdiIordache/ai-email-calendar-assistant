@@ -130,7 +130,8 @@ Strict JSON schema, every field required, optionals nullable, no extra propertie
 4. `confidence = low` marks the message `needs_review` and suppresses automatic sends; labels are still applied.
 5. Automatic replies are also blocked for bulk mail, auto-submitted mail, no-reply senders, mail from the agent itself, and when the sender already received an automatic reply inside the rate-limit window.
 6. "Internal" is `sender_is_internal` from configuration, never the model's opinion.
-7. Proposed meeting times are validated in code: parseable, in the future relative to the email date, weekday in the source phrase matches the date when one is named; a missing zone falls back to the manager's zone and is flagged in the approval summary.
+7. A message with any of those signals except the rate limit (suspicious link, DMARC fail, reply-to mismatch, bulk, auto-submitted, no-reply sender) gets no reply at all, not even an approval-gated one, and no calendar event. A meeting request or urgent internal message in that state gets the `NeedsReview` label so the manager handles it by hand. The rate limit only applies to automatic replies.
+8. Proposed meeting times are validated in code: parseable, in the future relative to the email date, weekday in the source phrase matches the date when one is named; a missing zone falls back to the manager's zone and is flagged in the approval summary.
 
 ### 4.5 Policy (code)
 
@@ -148,7 +149,7 @@ Each action has a mode, `auto` or `approval`, taken from configuration. Defaults
 | `urgent` and internal sender | the notification carries a drafted acknowledgement; sent to the sender only after `APPROVE` (approval) |
 | `needs_review` | add `NeedsReview` label; no automatic sends |
 
-Gmail label names are the task's label names. `SPAM` maps to Gmail's system Spam label because that name is reserved. Labels are applied per message.
+Gmail label names are the task's label names, with an optional prefix from configuration that the policy applies (the Gmail adapter uses the names as given). `SPAM` maps to Gmail's system Spam label because that name is reserved. Labels are applied per message.
 
 ### 4.6 Tools (ports)
 
@@ -159,7 +160,7 @@ Every port has a real adapter and an in-memory fake with the same behaviour for 
 | `gmail.list_new(cursor)` | nothing | | no | cursor is monotonic; stale cursor triggers full sync |
 | `gmail.get_message(id)` | nothing | | no | |
 | `gmail.modify_labels(id, add, remove)` | labels | label names from the fixed set | no | naturally idempotent |
-| `gmail.send(message)` | sends mail | recipient is the original sender or the manager; reply blockers; template or approved draft only | per policy | deterministic `Message-ID`; ledger; lookup by `rfc822msgid` before a retry |
+| `gmail.send(message)` | sends mail | recipient is the original sender or the manager; reply blockers; template or approved draft only | per policy | deterministic idempotency key sent as the `X-Assistant-Key` header; ledger; before a retry, look for that key in the thread or in the newest sent mail |
 | `calendar.list_events(start, end)` | nothing | | no | |
 | `calendar.create_event(event)` | creates event | approved request exists; slot re-checked free | always | deterministic event id; 409 = success |
 | `llm.complete(request)` | nothing | | no | retries owned by Temporal |
@@ -172,9 +173,9 @@ An email agent has all three risky ingredients (private data, untrusted content,
 
 ### 5.2 Approval by email
 
-1. The run saves an `ApprovalRequest` (random token, the exact actions and parameters, expiry) and sends the manager a summary: what arrived, what will be done, the draft text, and "reply APPROVE or REJECT". The subject carries a short tag; the token is in the body and in a header.
+1. The run saves an `ApprovalRequest` (random token, the exact actions and parameters, expiry) and sends the manager a summary: what arrived, what will be done, the draft text, and "reply APPROVE or REJECT". The token is in the subject, because a reply always keeps the subject even when the mail client drops the quoted text, and again in the body.
 2. The run waits on a durable timer loop: reminder after `APPROVAL_REMINDER_HOURS`, expiry after `APPROVAL_EXPIRY_HOURS`. No worker is held.
-3. The poller recognises a reply when all hold: it is in an approval thread we created; it carries the token of a pending request; it is from the manager (when the manager address is the inbox itself, the message has Gmail's `SENT` label, which inbound mail cannot have; otherwise Gmail's own authentication result for the manager's domain passes). The first non-quoted, non-empty line decides: `APPROVE` or `REJECT`, case-insensitive. Anything else gets one clarification reply and the request stays pending.
+3. The poller recognises a reply when all hold: it is in an approval thread we created; its subject or body contains the token of the pending request for that thread (the known token is looked for; a token is never extracted from text, which the sender or the model could have written); it is from the manager (when the manager address is the inbox itself, the message has Gmail's `SENT` label, which inbound mail cannot have; otherwise Gmail's own DMARC result is pass, since SPF or DKIM alone are not tied to the From address). The first non-quoted, non-empty line decides: `APPROVE` or `REJECT`, case-insensitive. Anything else gets one clarification reply and the request stays pending.
 4. On `APPROVE` the run re-validates before acting (for a meeting: the slot is still free; otherwise a new request with a new slot is sent), executes, and records the outcome. On `REJECT` or expiry nothing is executed and the audit entry says why.
 
 Approval threads and the agent's own sent mail are never classified as new mail.
@@ -185,7 +186,7 @@ Temporal persists each completed step, so a restarted worker continues where the
 
 - one run per message: workflow id `email-<message id>`, duplicate starts rejected, plus a processed-message row in PostgreSQL (the workflow-id check only covers Temporal's retention window);
 - a ledger row per side effect with a unique key (`<message id>:<action>`): intent before the call, outcome after; an entry with intent and no outcome is reconciled against Gmail or Calendar before any retry, because a timeout is not a failure;
-- sends use a deterministic `Message-ID`; calendar inserts use a deterministic event id and treat 409 as success; label changes are idempotent by nature.
+- sends carry a deterministic idempotency key in the `X-Assistant-Key` header (checked against the live API: Gmail replaces the `Message-ID` of sent mail but keeps this header, and shows it in the thread immediately); calendar inserts use a deterministic event id and treat 409 as success unless the event was deleted; label changes are idempotent by nature.
 
 Transient errors retry with backoff; permanent errors (4xx, schema violation after one repair attempt) are non-retryable. A run that cannot finish labels the message `NeedsReview`, writes the audit entry with the error and ends cleanly, so one bad email never blocks the inbox.
 

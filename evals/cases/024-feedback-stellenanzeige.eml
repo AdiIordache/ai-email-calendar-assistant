@@ -1,0 +1,23 @@
+Return-Path: <katrin.schulz@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Ks3Pt6Gh;
+       spf=pass (domain of katrin.schulz@northwind.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=katrin.schulz@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: Katrin Schulz <katrin.schulz@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Feedback zur Stellenanzeige Teamleitung Disposition
+Date: Mon, 11 Jan 2027 11:08:59 +0100
+Message-ID: <CAKs-20270111110859-6612@mail.northwind.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Hallo Dana,
+
+der Entwurf für die Stellenanzeige "Teamleitung Disposition (m/w/d)" liegt
+im Recruiting-Ordner. Kannst du mir bis Mittwoch nächster Woche Feedback
+geben, vor allem zu den Anforderungen und zur Gehaltsspanne? Dann kann die
+Anzeige Ende Januar online gehen.
+
+Viele Grüße
+Katrin

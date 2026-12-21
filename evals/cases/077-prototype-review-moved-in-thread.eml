@@ -1,0 +1,67 @@
+Return-Path: <grace.whitfield@lumendata.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@lumendata.example header.s=s2048 header.b=Lm8Rw3Tq;
+       spf=pass (domain of grace.whitfield@lumendata.example designates 203.0.113.12 as permitted sender) smtp.mailfrom=grace.whitfield@lumendata.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=lumendata.example
+From: Grace Whitfield <grace.whitfield@lumendata.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Re: Dashboard prototype - quick review?
+Date: Wed, 13 Jan 2027 17:48:09 +0100
+Message-ID: <CAGw+lumen.20270113.174809@mail.lumendata.example>
+In-Reply-To: <CADw-20270112091022-3310@mail.northwind.example>
+References: <CAGw+lumen.20270111.160211@mail.lumendata.example>
+ <CADw-20270112091022-3310@mail.northwind.example>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="0000000000003a91f2060a8c4e17"
+
+--0000000000003a91f2060a8c4e17
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+sorry for the back and forth: our release slipped and I'm now stuck in a
+customer workshop all Thursday afternoon. Could we do Friday 15 January at
+11:00 instead? Same half hour.
+
+Cheers,
+Grace
+
+On Tue, 12 Jan 2027 at 09:10, Dana Weber <dana.weber@northwind.example> wrote:
+
+> Hi Grace,
+>
+> Thursday at 3 works for me. See you then.
+>
+> Dana
+>
+> On Mon, 11 Jan 2027 at 16:02, Grace Whitfield <
+> grace.whitfield@lumendata.example> wrote:
+>
+>> Hi Dana,
+>>
+>> The first clickable version of the operations dashboard is up on our
+>> staging system. Could we catch up on Thursday afternoon at 3 so I can show
+>> you around? Half an hour should be plenty.
+>>
+>> Cheers,
+>> Grace
+>> Lumen Data
+>>
+>
+
+--0000000000003a91f2060a8c4e17
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+<div dir="ltr"><div>Hi Dana,</div><div><br></div><div>sorry for the back and forth: our release slipped and I&#39;m now stuck in a customer workshop all Thursday afternoon. Could we do Friday 15 January at 11:00 instead? Same half hour.</div><div><br></div><div>Cheers,</div><div>Grace</div></div><br>
+<div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Tue, 12 Jan 2027 at 09:10, Dana Weber &lt;<a href="mailto:dana.weber@northwind.example">dana.weber@northwind.example</a>&gt; wrote:<br></div>
+<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">
+<div dir="ltr">Hi Grace,<div><br></div><div>Thursday at 3 works for me. See you then.</div><div><br></div><div>Dana</div></div><br>
+<div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, 11 Jan 2027 at 16:02, Grace Whitfield &lt;<a href="mailto:grace.whitfield@lumendata.example">grace.whitfield@lumendata.example</a>&gt; wrote:<br></div>
+<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">
+<div dir="ltr">Hi Dana,<br><br>The first clickable version of the operations dashboard is up on our staging system. Could we catch up on Thursday afternoon at 3 so I can show you around? Half an hour should be plenty.<br><br>Cheers,<br>Grace<br>Lumen Data</div>
+</blockquote></div>
+</blockquote></div>
+
+--0000000000003a91f2060a8c4e17--

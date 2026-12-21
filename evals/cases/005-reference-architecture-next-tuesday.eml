@@ -1,0 +1,25 @@
+Return-Path: <ravi.menon@quillstone.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@quillstone.example header.s=k1 header.b=Vb7sQ0rL;
+       spf=pass (domain of ravi.menon@quillstone.example designates 198.51.100.140 as permitted sender) smtp.mailfrom=ravi.menon@quillstone.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=quillstone.example
+From: Ravi Menon <ravi.menon@quillstone.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Reference architecture review
+Date: Thu, 14 Jan 2027 11:47:30 +0100
+Message-ID: <0f9e8d7c6b5a@quillstone.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hello Dana,
+
+Our architects have finished the reference architecture for the data
+platform migration. Would next Tuesday at 14:00 work for a 30-minute call to
+go through it? Happy to adapt if that's tight.
+
+Best,
+Ravi
+
+Ravi Menon
+Principal, Quillstone Partners

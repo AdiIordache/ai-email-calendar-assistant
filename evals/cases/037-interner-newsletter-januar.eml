@@ -1,0 +1,53 @@
+Return-Path: <intern-bounces@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=In4Nw7Lt;
+       spf=pass (domain of intern-bounces@northwind.example designates 192.0.2.12 as permitted sender) smtp.mailfrom=intern-bounces@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: Interne Kommunikation <intern@northwind.example>
+To: Alle Mitarbeitenden <alle@northwind.example>
+Subject: =?UTF-8?Q?Northwind_Intern_=E2=80=93_Ausgabe_Januar_2027?=
+Date: Fri, 15 Jan 2027 08:00:00 +0100
+Message-ID: <intern-2027-01.20270115070000@northwind.example>
+List-Id: Northwind Intern <intern.northwind.example>
+List-Unsubscribe: <mailto:intern-unsubscribe@northwind.example?subject=abmelden>
+Precedence: bulk
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_nwintern_b1"
+
+--=_nwintern_b1
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Northwind Intern - Ausgabe Januar 2027
+
+Neues Lager in Leipzig
+Ab April übernehmen wir eine 12.000 m² große Halle im Norden von Leipzig.
+
+Mitarbeiterin des Monats
+Glückwunsch an Aylin Demir aus der Disposition für 10 Jahre bei Northwind!
+
+Kantine
+Ab Februar gibt es jeden Donnerstag ein vegetarisches Wochengericht.
+
+Alle Ausgaben: https://intranet.northwind.example/intern
+
+--=_nwintern_b1
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+<html>
+<body style="font-family: Arial, sans-serif; color: #222;">
+<h1 style="color: #0b4f6c;">Northwind Intern &ndash; Ausgabe Januar 2027</h1>
+<h2>Neues Lager in Leipzig</h2>
+<p>Ab April übernehmen wir eine 12.000 m² große Halle im Norden von Leipzig.</p>
+<h2>Mitarbeiterin des Monats</h2>
+<p>Glückwunsch an Aylin Demir aus der Disposition für 10 Jahre bei Northwind!</p>
+<h2>Kantine</h2>
+<p>Ab Februar gibt es jeden Donnerstag ein vegetarisches Wochengericht.</p>
+<p><a href="https://intranet.northwind.example/intern">Alle Ausgaben im Intranet</a></p>
+<p style="font-size: 11px; color: #888;">Sie erhalten diesen Newsletter als Mitarbeitende der Northwind.
+<a href="mailto:intern-unsubscribe@northwind.example?subject=abmelden">Abmelden</a></p>
+</body>
+</html>
+
+--=_nwintern_b1--

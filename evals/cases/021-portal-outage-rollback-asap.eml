@@ -1,0 +1,27 @@
+Return-Path: <tobias.krueger@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Tk8Rz4Jd;
+       spf=pass (domain of tobias.krueger@northwind.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=tobias.krueger@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: =?UTF-8?Q?Tobias_Kr=C3=BCger?= <tobias.krueger@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Cc: Jonas Becker <jonas.becker@northwind.example>
+Subject: Customer portal down - need your go-ahead for rollback ASAP
+Date: Tue, 12 Jan 2027 09:05:37 +0100
+Message-ID: <CATk-20270112090537-2207@mail.northwind.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Dana,
+
+the customer portal has been down since 08:40. Shipment tracking and booking
+are failing for all customers; support has 40+ tickets so far. The cause is
+yesterday evening's release (database migration 0142).
+
+We want to roll back to last week's version, which means about 20 minutes of
+full downtime and losing yesterday's two small features. Rollbacks in
+production need your go-ahead. Please confirm ASAP.
+
+Tobias
+On-call engineer

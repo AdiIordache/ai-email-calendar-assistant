@@ -4,13 +4,16 @@ SHELL := /bin/bash
 TEST_DB_PORT ?= 54329
 TEST_DATABASE_URL ?= postgresql://assistant:assistant@localhost:$(TEST_DB_PORT)/assistant_test
 
-.PHONY: help install fmt lint typecheck test test-db-up test-db-down check
+.PHONY: help install auth fmt lint typecheck test test-db-up test-db-down check
 
 help: ## List the available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
 
 install: ## Create the virtualenv and install all dependencies
 	uv sync
+
+auth: ## One-time Google sign-in: prints the GOOGLE_REFRESH_TOKEN line for .env
+	uv run python -m assistant.google.auth
 
 fmt: ## Format the code
 	uv run ruff format .
@@ -36,3 +39,6 @@ test: ## Run the test suite (store tests need TEST_DATABASE_URL, see test-db-up)
 	TEST_DATABASE_URL=$(TEST_DATABASE_URL) uv run pytest
 
 check: lint typecheck test ## Lint, type check and test
+
+# Cloud deployment targets (deploy, destroy, tunnel, ...) live next to the Terraform code.
+-include deploy/gcp/gcp.mk

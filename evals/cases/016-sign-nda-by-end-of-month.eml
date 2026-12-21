@@ -1,0 +1,26 @@
+Return-Path: <n.petrova@westbrook-legal.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@westbrook-legal.example header.s=k2 header.b=Wl3Nd8Ra;
+       spf=pass (domain of n.petrova@westbrook-legal.example designates 198.51.100.33 as permitted sender) smtp.mailfrom=n.petrova@westbrook-legal.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=westbrook-legal.example
+From: Nadia Petrova <n.petrova@westbrook-legal.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Mutual NDA for the Fernhill pilot - signature needed
+Date: Tue, 12 Jan 2027 11:03:48 +0100
+Message-ID: <wl-20270112-110348-NP@westbrook-legal.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Dear Ms Weber,
+
+On behalf of Fernhill Analytics I have uploaded the final version of the
+mutual non-disclosure agreement to the shared data room. Both parties'
+comments are incorporated.
+
+Could you please sign it and upload the signed copy by Friday 29 January?
+The pilot data exchange cannot start before the NDA is in place.
+
+Kind regards,
+Nadia Petrova
+Associate, Westbrook Legal

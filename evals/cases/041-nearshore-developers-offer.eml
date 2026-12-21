@@ -1,0 +1,26 @@
+Return-Path: <ana.costa@devhaven.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@devhaven.example header.s=default header.b=Dh8Ac3Nm;
+       spf=pass (domain of ana.costa@devhaven.example designates 203.0.113.171 as permitted sender) smtp.mailfrom=ana.costa@devhaven.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=devhaven.example
+From: Ana Costa <ana.costa@devhaven.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Senior developers for your 2027 roadmap
+Date: Tue, 12 Jan 2027 09:41:13 +0100
+Message-ID: <devhaven-ac-20270112094113-12@mail.devhaven.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hello Dana,
+
+Devhaven provides senior Python, Java and React engineers from our teams in
+Lisbon and Porto, at up to 40% below German market rates. Our developers
+join your sprints within two weeks and work in your time zone.
+
+We currently have four engineers with logistics experience available from
+February. Shall I send you their profiles?
+
+Kind regards,
+Ana Costa
+Business Development, Devhaven Nearshore

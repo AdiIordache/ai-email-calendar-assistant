@@ -1,0 +1,23 @@
+Return-Path: <emily.carter@harborline.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@harborline.example header.s=mail2024 header.b=Ec4Lm9Tb;
+       spf=pass (domain of emily.carter@harborline.example designates 203.0.113.80 as permitted sender) smtp.mailfrom=emily.carter@harborline.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=harborline.example
+From: Emily Carter <emily.carter@harborline.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: FYI: our Berlin office is moving
+Date: Tue, 12 Jan 2027 12:40:05 +0100
+Message-ID: <CAEc+harborline-20270112124005@mail.harborline.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+a quick heads-up: from 1 February our Berlin team works from our new office
+at Uferstrasse 12. Email addresses, phone numbers and your project contacts
+all stay the same, so there is nothing you need to do.
+
+Best regards,
+Emily Carter
+Office Lead, Harborline Consulting

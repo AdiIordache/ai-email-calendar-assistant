@@ -1,0 +1,26 @@
+Return-Path: <tom.hayes@papercraft.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@papercraft.example header.s=pc1 header.b=Pc6Th0Js;
+       spf=pass (domain of tom.hayes@papercraft.example designates 198.51.100.55 as permitted sender) smtp.mailfrom=tom.hayes@papercraft.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=papercraft.example
+From: Tom Hayes <tom.hayes@papercraft.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Early access to our recycled paper range
+Date: Tue, 12 Jan 2027 14:05:17 +0100
+Message-ID: <CATh-papercraft-20270112140517@mail.papercraft.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+as one of our regular customers (your team orders copy paper and print
+supplies from us every month), I wanted to let you know personally about
+our new fully recycled paper range before we announce it.
+
+For orders placed before 28 February you get 15% off the new range. If you
+like, I can send a sample pack to your office.
+
+Best wishes,
+Tom Hayes
+Key Account Manager, Papercraft

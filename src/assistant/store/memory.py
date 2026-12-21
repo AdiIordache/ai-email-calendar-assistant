@@ -1,0 +1,231 @@
+"""The application store in memory, for workflow and unit tests in other slices.
+
+Same protocol and semantics as ``PostgresStore``: one behavioural test suite runs against
+both, and the same rules refuse what PostgreSQL would refuse (``require_text``,
+``require_aware``, ``encode_json``). Values are kept as JSON text and models rebuilt on
+every read, so callers never share mutable objects with the store.
+
+No method awaits, so each runs to completion without interleaving; that makes the store
+safe for concurrent tasks on one event loop (it is not meant for threads).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from assistant.domain.models import (
+    ApprovalRequest,
+    ApprovalStatus,
+    AuditEntry,
+    LedgerEntry,
+    LedgerState,
+)
+from assistant.ports import PermanentError, Store
+from assistant.store.postgres import (
+    as_utc,
+    encode_json,
+    require_aware,
+    require_page,
+    require_text,
+)
+
+_DIGITS = re.compile(r"[0-9]+")
+
+
+@dataclass(frozen=True)
+class _Intent:
+    kind: str
+    result: str | None = None  # JSON text once completed
+
+    def entry(self, key: str) -> LedgerEntry:
+        if self.result is None:
+            return LedgerEntry(key=key, kind=self.kind, state=LedgerState.IN_FLIGHT)
+        return LedgerEntry(
+            key=key, kind=self.kind, state=LedgerState.DONE, result=json.loads(self.result)
+        )
+
+
+class MemoryStore(Store):
+    """``Store`` held in process memory."""
+
+    def __init__(self) -> None:
+        self._cursor: str | None = None
+        self._processed: set[str] = set()
+        self._ledger: dict[str, _Intent] = {}
+        self._approvals: dict[str, str] = {}  # request id -> the request as JSON
+        self._audit: dict[str, str] = {}  # message id -> the entry as JSON
+        self._auto_replies: dict[str, datetime] = {}  # lower-cased address -> last reply
+
+    # ------------------------------------------------------------------ cursor
+
+    async def get_cursor(self) -> str | None:
+        return self._cursor
+
+    async def set_cursor(self, cursor: str) -> None:
+        require_text(cursor=cursor)
+        current = self._cursor
+        if (
+            current is not None
+            and _DIGITS.fullmatch(current)
+            and _DIGITS.fullmatch(cursor)
+            and int(cursor) <= int(current)
+        ):
+            return
+        self._cursor = cursor
+
+    # ------------------------------------------------------------------ processed messages
+
+    async def mark_processed(self, message_id: str) -> bool:
+        require_text(message_id=message_id)
+        if message_id in self._processed:
+            return False
+        self._processed.add(message_id)
+        return True
+
+    # ------------------------------------------------------------------ side-effect ledger
+
+    async def ledger_begin(self, key: str, kind: str) -> LedgerEntry:
+        require_text(key=key, kind=kind)
+        intent = self._ledger.get(key)
+        if intent is None:
+            self._ledger[key] = _Intent(kind=kind)
+            return LedgerEntry(key=key, kind=kind, state=LedgerState.NEW)
+        return intent.entry(key)
+
+    async def ledger_complete(self, key: str, result: dict[str, Any]) -> None:
+        require_text(key=key)
+        text = encode_json(result, what="ledger result")
+        intent = self._ledger.get(key)
+        if intent is None:
+            raise PermanentError(f"ledger_complete: no intent recorded for {key!r}")
+        if intent.result is None:
+            self._ledger[key] = _Intent(kind=intent.kind, result=text)
+
+    async def ledger_get(self, key: str) -> LedgerEntry | None:
+        require_text(key=key)
+        intent = self._ledger.get(key)
+        return None if intent is None else intent.entry(key)
+
+    # ------------------------------------------------------------------ approvals
+
+    async def save_approval(self, request: ApprovalRequest) -> None:
+        current = self._approval(request.request_id)
+        if request.approval_thread_id is None and current is not None:
+            request = request.model_copy(update={"approval_thread_id": current.approval_thread_id})
+        text = _approval_json(request)
+        if current is not None and current.status is not ApprovalStatus.PENDING:
+            return
+        if any(
+            other.token == request.token and other.request_id != request.request_id
+            for other in self._all_approvals()
+        ):
+            raise PermanentError("save_approval: the token belongs to another request")
+        self._approvals[request.request_id] = text
+
+    async def get_approval(self, request_id: str) -> ApprovalRequest | None:
+        return self._approval(request_id)
+
+    async def get_approval_by_token(self, token: str) -> ApprovalRequest | None:
+        require_text(token=token)
+        return next((r for r in self._all_approvals() if r.token == token), None)
+
+    async def get_approval_by_thread(self, thread_id: str) -> ApprovalRequest | None:
+        require_text(thread_id=thread_id)
+        in_thread = [r for r in self._all_approvals() if r.approval_thread_id == thread_id]
+        return max(in_thread, key=_newest_order, default=None)
+
+    async def set_approval_thread(self, request_id: str, thread_id: str) -> None:
+        current = self._approval(request_id)
+        if current is None:
+            raise PermanentError(f"set_approval_thread: unknown request {request_id!r}")
+        updated = current.model_copy(update={"approval_thread_id": thread_id})
+        self._approvals[request_id] = _approval_json(updated)
+
+    async def set_approval_status(
+        self, request_id: str, status: ApprovalStatus, decided_at: datetime | None
+    ) -> None:
+        if status is ApprovalStatus.PENDING:
+            raise PermanentError("set_approval_status: pending is not a decision")
+        require_aware(decided_at=decided_at)
+        current = self._approval(request_id)
+        if current is None:
+            raise PermanentError(f"set_approval_status: unknown request {request_id!r}")
+        if current.status is ApprovalStatus.PENDING:
+            decided = current.model_copy(update={"status": status, "decided_at": decided_at})
+            self._approvals[request_id] = _approval_json(decided)
+
+    async def list_approvals(self, status: ApprovalStatus | None = None) -> list[ApprovalRequest]:
+        matching = [r for r in self._all_approvals() if status is None or r.status is status]
+        return sorted(matching, key=_newest_order, reverse=True)
+
+    def _approval(self, request_id: str) -> ApprovalRequest | None:
+        require_text(request_id=request_id)
+        text = self._approvals.get(request_id)
+        return None if text is None else ApprovalRequest.model_validate_json(text)
+
+    def _all_approvals(self) -> list[ApprovalRequest]:
+        return [ApprovalRequest.model_validate_json(text) for text in self._approvals.values()]
+
+    # ------------------------------------------------------------------ audit
+
+    async def upsert_audit(self, entry: AuditEntry) -> None:
+        require_aware(received_at=entry.received_at, updated_at=entry.updated_at)
+        entry = entry.model_copy(
+            update={
+                "received_at": as_utc(entry.received_at),
+                "updated_at": as_utc(entry.updated_at),
+            }
+        )
+        text = encode_json(entry.model_dump(mode="json"), what="audit entry")
+        self._audit[entry.message_id] = text
+
+    async def get_audit(self, message_id: str) -> AuditEntry | None:
+        require_text(message_id=message_id)
+        text = self._audit.get(message_id)
+        return None if text is None else AuditEntry.model_validate_json(text)
+
+    async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
+        require_page(limit, offset)
+        entries = [AuditEntry.model_validate_json(text) for text in self._audit.values()]
+        # Same order as PostgresStore: update time, then message id in byte order.
+        entries.sort(key=lambda e: (e.updated_at, e.message_id), reverse=True)
+        return entries[offset : offset + limit]
+
+    # ------------------------------------------------------------------ auto-reply rate limit
+
+    async def last_auto_reply_at(self, address: str) -> datetime | None:
+        require_text(address=address)
+        return self._auto_replies.get(address.lower())
+
+    async def record_auto_reply(self, address: str, at: datetime) -> None:
+        require_text(address=address)
+        require_aware(at=at)
+        key = address.lower()
+        current = self._auto_replies.get(key)
+        if current is None or at > current:
+            self._auto_replies[key] = as_utc(at)
+
+
+def _approval_json(request: ApprovalRequest) -> str:
+    require_aware(
+        created_at=request.created_at,
+        expires_at=request.expires_at,
+        decided_at=request.decided_at,
+    )
+    in_utc = request.model_copy(
+        update={
+            "created_at": as_utc(request.created_at),
+            "expires_at": as_utc(request.expires_at),
+            "decided_at": None if request.decided_at is None else as_utc(request.decided_at),
+        }
+    )
+    return encode_json(in_utc.model_dump(mode="json"), what="approval request")
+
+
+def _newest_order(request: ApprovalRequest) -> tuple[datetime, str]:
+    """Sort key matching PostgresStore: creation time, then request id in byte order."""
+    return (request.created_at, request.request_id)

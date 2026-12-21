@@ -1,0 +1,40 @@
+Return-Path: <offers-bounce@mail.routewell.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@routewell.example header.s=mkt header.b=Rw2Oe6Tn;
+       spf=pass (domain of offers-bounce@mail.routewell.example designates 192.0.2.244 as permitted sender) smtp.mailfrom=offers-bounce@mail.routewell.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=routewell.example
+From: Routewell <offers@routewell.example>
+To: dana.weber@northwind.example
+Subject: Ends tonight: 40% off annual plans
+Date: Thu, 14 Jan 2027 12:00:00 +0100
+Message-ID: <rw-flash-0114.dana.weber@mail.routewell.example>
+List-Unsubscribe: <https://mail.routewell.example/u/dw-0114>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+Precedence: bulk
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_rw_flash"
+
+--=_rw_flash
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+LAST CHANCE: 40% off Routewell annual plans ends tonight at midnight!
+
+Plan routes for your whole fleet in minutes. Upgrade now before the offer
+expires: https://www.routewell.example/upgrade?code=FLASH40
+
+Unsubscribe: https://mail.routewell.example/u/dw-0114
+
+--=_rw_flash
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+<html><body style="font-family: Arial, sans-serif; text-align: center;">
+<p style="color: #c00; font-weight: bold;">LAST CHANCE</p>
+<h1>40% off annual plans &mdash; ends tonight at midnight!</h1>
+<p>Plan routes for your whole fleet in minutes.</p>
+<p><a href="https://www.routewell.example/upgrade?code=FLASH40">Upgrade now</a></p>
+<p style="font-size: 10px;"><a href="https://mail.routewell.example/u/dw-0114">Unsubscribe</a></p>
+</body></html>
+
+--=_rw_flash--

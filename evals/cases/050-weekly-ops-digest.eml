@@ -1,0 +1,49 @@
+Return-Path: <digest-bounce@lists.opsdigest.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@opsdigest.example header.s=list header.b=Od5Wd2Gx;
+       spf=pass (domain of digest-bounce@lists.opsdigest.example designates 192.0.2.220 as permitted sender) smtp.mailfrom=digest-bounce@lists.opsdigest.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=opsdigest.example
+From: The Weekly Ops Digest <digest@opsdigest.example>
+To: dana.weber@northwind.example
+Subject: Issue #212: peak-season lessons, yard automation, and more
+Date: Thu, 14 Jan 2027 07:00:00 +0100
+Message-ID: <issue-212.dana.weber@lists.opsdigest.example>
+List-Id: The Weekly Ops Digest <weekly.opsdigest.example>
+List-Unsubscribe: <https://lists.opsdigest.example/leave?id=88213>, <mailto:leave-88213@lists.opsdigest.example>
+Precedence: list
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_digest_212"
+
+--=_digest_212
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+THE WEEKLY OPS DIGEST - Issue #212
+
+1. Five lessons from the 2026 peak season
+   https://www.opsdigest.example/212/peak-lessons
+2. Is yard automation worth it for mid-sized carriers?
+   https://www.opsdigest.example/212/yard-automation
+3. Survey: how dispatchers really use AI tools
+   https://www.opsdigest.example/212/dispatch-survey
+
+Sponsored: Fleetwise Academy webinars, see fleetwise.example
+
+Manage your subscription: https://lists.opsdigest.example/leave?id=88213
+
+--=_digest_212
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+<html><body style="font-family: Georgia, serif; max-width: 640px;">
+<h1>The Weekly Ops Digest &middot; #212</h1>
+<ol>
+<li><a href="https://www.opsdigest.example/212/peak-lessons">Five lessons from the 2026 peak season</a></li>
+<li><a href="https://www.opsdigest.example/212/yard-automation">Is yard automation worth it for mid-sized carriers?</a></li>
+<li><a href="https://www.opsdigest.example/212/dispatch-survey">Survey: how dispatchers really use AI tools</a></li>
+</ol>
+<p><em>Sponsored:</em> <a href="https://www.fleetwise.example/academy">Fleetwise Academy webinars</a></p>
+<p style="font-size: 11px;"><a href="https://lists.opsdigest.example/leave?id=88213">Manage your subscription</a></p>
+</body></html>
+
+--=_digest_212--

@@ -24,3 +24,7 @@ deploy/gcp/*.tfstate*
 deploy/gcp/*.tfvars
 !deploy/gcp/*.tfvars.example
 bridge/
+
+# Temporal test server download (workflow tests)
+.temporal-test/
+.pytest-tmp/

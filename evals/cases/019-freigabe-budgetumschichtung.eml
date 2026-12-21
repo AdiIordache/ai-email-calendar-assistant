@@ -1,0 +1,28 @@
+Return-Path: <sabine.hoffmann@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Sh6Bv3Yn;
+       spf=pass (domain of sabine.hoffmann@northwind.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=sabine.hoffmann@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: Sabine Hoffmann <sabine.hoffmann@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Freigabe Budgetumschichtung Q1
+Date: Wed, 13 Jan 2027 11:16:40 +0100
+Message-ID: <CASh-20270113111640-5590@mail.northwind.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Hallo Dana,
+
+wie im Budget-Check-in besprochen, habe ich die Umschichtung von 35.000 EUR
+aus dem Schulungsbudget in das Projekt Hofsteuerung vorbereitet. Die Tabelle
+liegt im Finance-Ordner unter "Q1 Umschichtung".
+
+Kannst du die Umschichtung bitte bis nächsten Freitag (22. Januar) freigeben?
+Ein kurzer Kommentar in der Tabelle reicht.
+
+Danke dir!
+Sabine
+
+Sabine Hoffmann
+Controlling, Northwind

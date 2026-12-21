@@ -1,0 +1,26 @@
+Return-Path: <no-reply@deskbound.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@deskbound.example header.s=orders header.b=Db9Fs4Ka;
+       spf=pass (domain of no-reply@deskbound.example designates 203.0.113.33 as permitted sender) smtp.mailfrom=no-reply@deskbound.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=deskbound.example
+From: Deskbound Office Supplies <no-reply@deskbound.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Your order DB-448120 has shipped
+Date: Thu, 14 Jan 2027 13:12:50 +0100
+Message-ID: <ship-DB-448120.20270114121250@deskbound.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hello Dana Weber,
+
+good news: your order DB-448120 is on its way.
+
+  Items:     4 x monitor arm, 2 x whiteboard 120x90
+  Carrier:   standard parcel service
+  Tracking:  https://track.deskbound.example/DB-448120
+  Expected:  Monday 18 January 2027
+
+This is an automated message; replies to this address are not read.
+
+Deskbound Office Supplies

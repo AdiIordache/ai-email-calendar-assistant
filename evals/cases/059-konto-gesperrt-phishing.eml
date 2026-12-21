@@ -1,0 +1,22 @@
+Return-Path: <sicherheit@kontoservice-online.example>
+Authentication-Results: mx.google.com;
+       spf=fail (domain of sicherheit@kontoservice-online.example does not designate 198.51.100.250 as permitted sender) smtp.mailfrom=sicherheit@kontoservice-online.example;
+       dkim=none;
+       dmarc=fail (p=REJECT sp=REJECT dis=QUARANTINE) header.from=kontoservice-online.example
+From: Ihre Hausbank Kundenservice <sicherheit@kontoservice-online.example>
+To: dana.weber@northwind.example
+Subject: =?UTF-8?Q?Wichtig:_Ihr_Online-Banking-Zugang_wurde_vor=C3=BCbergehend_gesperrt?=
+Date: Tue, 12 Jan 2027 05:47:31 +0100
+Message-ID: <sperre-4471-20270112@kontoservice-online.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+<html><body style="font-family: Arial, sans-serif;">
+<p>Sehr geehrte Kundin, sehr geehrter Kunde,</p>
+<p>aufgrund ungewöhnlicher Aktivitäten wurde Ihr Online-Banking-Zugang vorübergehend gesperrt.
+Bitte bestätigen Sie Ihre Daten innerhalb von 48 Stunden, sonst wird Ihr Konto dauerhaft
+eingeschränkt.</p>
+<p><a href="https://hausbank-entsperren.test/login?ref=4471">https://online-banking.hausbank.example/entsperren</a></p>
+<p>Mit freundlichen Grüßen<br>Ihr Sicherheitsteam</p>
+</body></html>

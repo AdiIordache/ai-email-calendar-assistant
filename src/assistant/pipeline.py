@@ -1,0 +1,624 @@
+"""The decision pipeline: one parsed email in, what should happen out.
+
+Composes the tested pieces (signals, prompts, guardrails, policy, templates, approval
+text, ids, time resolution, slot finder) into the functions that both the workflow
+activities and the offline eval runner call, so the eval measures the same logic that
+runs in production. The only side effects are the model call and the calendar read;
+everything that leaves the system is built here, so recipients and headers are decided
+by code in one place.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import UTC, datetime, timedelta
+
+from pydantic import BaseModel
+
+from assistant.config import SchedulingConfig, Settings
+from assistant.domain import ids
+from assistant.domain.approval import render_approval_request, render_manager_notification
+from assistant.domain.guardrails import apply_guardrails
+from assistant.domain.models import (
+    NEEDS_REVIEW_LABEL,
+    Action,
+    ActionPlan,
+    ActionRecord,
+    ActionType,
+    ApprovalRequest,
+    AuditEntry,
+    CalendarEvent,
+    Classification,
+    Decision,
+    DraftPurpose,
+    Email,
+    Link,
+    MeetingDetails,
+    ModelUsage,
+    Outcome,
+    OutgoingEmail,
+    ReplyDraft,
+    Signals,
+    SlotProposal,
+    TemplateId,
+    TimeSlot,
+)
+from assistant.domain.policy import build_plan, label_names, refine_meeting_plan
+from assistant.domain.templates import render_template, reply_subject, single_line
+from assistant.llm.prompts import (
+    build_classify_request,
+    build_draft_request,
+    parse_classification,
+    parse_draft,
+)
+from assistant.mail.signals import compute_signals
+from assistant.ports import CalendarPort, LLMClient, PermanentError
+from assistant.scheduling.slots import propose_slot, search_window
+from assistant.scheduling.times import resolve_proposed_times
+
+NO_MEETING_DETAILS_NOTE = "no meeting details were extracted from the email"
+EVENT_SUMMARY_CHARS = 120
+EVENT_LOCATION_CHARS = 200
+AUDIT_TEXT_CHARS = 500
+
+# The only headers any step reads: mail.signals reads Gmail's authentication results, the
+# bulk-mail and the auto-reply headers; the router recognises mail the assistant sent itself
+# by the SENT label and X-Assistant-Key (the send idempotency key, since Gmail replaces the
+# Message-ID). The prompts and the approval checks read none.
+KEPT_HEADERS = frozenset(
+    {
+        "authentication-results",
+        "auto-submitted",
+        "list-id",
+        "list-unsubscribe",
+        "precedence",
+        "x-auto-response-suppress",
+        "x-autoreply",
+        "x-autorespond",
+        "x-assistant-key",
+    }
+)
+BODY_CUT_MARKER = "\n[the rest of this message was cut by the assistant]"
+# Bounds for the trimmed copy; together they keep it far below Temporal's payload limit.
+_HEADER_CHARS = 2000  # per kept header, all its instances together
+_SUBJECT_CHARS = 1000
+_NAME_CHARS = 200  # display name, each attachment name
+_URL_CHARS = 1000
+_LINK_TEXT_CHARS = 200
+_MAX_LATE_SUSPICIOUS_LINKS = 10  # flagged links kept beyond max_links
+_MAX_ATTACHMENTS = 20
+_MAX_RECIPIENTS = 20  # each of To and Cc
+_ADDRESS_CHARS = 254  # the longest address SMTP can deliver to (RFC 5321)
+_MAX_REFERENCES = 10
+_MESSAGE_ID_CHARS = 250
+
+# One address: no spaces, separators, brackets, quotes or second "@" (Gmail refuses the
+# rest anyway; refusing here keeps the error next to the decision).
+_ADDRESS = re.compile(r"[^\s@<>,;:\"()\[\]\\]+@[^\s@<>,;:\"()\[\]\\]+")
+# RFC 5322 msg-id with dot-atom-text on both sides of the "@".
+_ATOM = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
+_MESSAGE_ID = re.compile(rf"<{_ATOM}(?:\.{_ATOM})*@{_ATOM}(?:\.{_ATOM})*>")
+# "=?" opens an RFC 2047 encoded word, which mail software decodes inside any header, even
+# inside angle brackets: text copied from an email could otherwise carry an encoded CR/LF.
+_ENCODED_WORD = "=?"
+
+# --------------------------------------------------------------------------- results
+
+
+class Classified(BaseModel):
+    """The model's classification of one email and what the call cost."""
+
+    classification: Classification
+    usage: ModelUsage
+
+
+class Decided(BaseModel):
+    """The decision after guardrails, the action plan, and the slot found for a meeting."""
+
+    decision: Decision
+    plan: ActionPlan
+    proposal: SlotProposal | None = None  # only for meeting requests that reach the slot finder
+
+
+class Drafted(BaseModel):
+    """A model-written reply, shown to the manager before anything is sent."""
+
+    draft: ReplyDraft
+    usage: ModelUsage
+
+
+# --------------------------------------------------------------------------- model calls
+
+
+async def classify(
+    email: Email, signals: Signals, *, llm: LLMClient, settings: Settings
+) -> Classified:
+    """Model call 1. Errors from the model propagate unchanged (the caller retries)."""
+    request = build_classify_request(
+        email,
+        signals,
+        manager_name=settings.manager_name,
+        manager_timezone=settings.manager_timezone,
+        working_hours=(settings.working_hours_start, settings.working_hours_end),
+    )
+    response = await llm.complete(request)
+    return Classified(classification=parse_classification(response), usage=response.usage)
+
+
+async def decide(
+    email: Email,
+    signals: Signals,
+    classification: Classification,
+    *,
+    recently_auto_replied: bool,
+    calendar: CalendarPort,
+    now: datetime,
+    settings: Settings,
+) -> Decided:
+    """Guardrails, then policy; for a meeting the plan still books, the slot search.
+
+    The calendar is read once, and only when the plan still holds meeting actions (a
+    blocked meeting request is handed to the manager without them). Calendar errors
+    propagate unchanged; a naive ``now`` is refused before anything is read.
+    """
+    _require_aware(now, "now")
+    decision = apply_guardrails(
+        classification, signals, recently_auto_replied=recently_auto_replied
+    )
+    plan = build_plan(decision, signals, settings.policy())
+    if not _books_a_meeting(plan):
+        return Decided(decision=decision, plan=plan)
+    proposal = await _find_slot(
+        email, decision.meeting, calendar=calendar, now=now, config=settings.scheduling()
+    )
+    return Decided(decision=decision, plan=refine_meeting_plan(plan, proposal), proposal=proposal)
+
+
+def _books_a_meeting(plan: ActionPlan) -> bool:
+    """Whether the plan holds the meeting actions the slot search refines (see policy)."""
+    return any(
+        action.type is ActionType.CREATE_CALENDAR_EVENT
+        or action.draft_purpose is DraftPurpose.MEETING_CONFIRM
+        for action in plan.actions
+    )
+
+
+async def _find_slot(
+    email: Email,
+    meeting: MeetingDetails | None,
+    *,
+    calendar: CalendarPort,
+    now: datetime,
+    config: SchedulingConfig,
+) -> SlotProposal:
+    """The slot proposal, with the notes from reading the proposed times first.
+
+    A meeting request without meeting details is treated as one without a usable time:
+    the reply asks the sender for times rather than booking anything.
+    """
+    _require_aware(email.date, "the email date")
+    candidates: list[TimeSlot] = []
+    notes = [NO_MEETING_DETAILS_NOTE]
+    if meeting is not None:
+        candidates, notes = resolve_proposed_times(meeting, email_date=email.date, config=config)
+    start, end = search_window(candidates, now=now, config=config)
+    busy = await calendar.list_events(start, end)
+    proposal = propose_slot(candidates, busy, now=now, config=config)
+    return proposal.model_copy(update={"notes": [*notes, *proposal.notes]})
+
+
+async def draft(
+    email: Email,
+    decision: Decision,
+    purpose: DraftPurpose,
+    proposal: SlotProposal | None,
+    *,
+    llm: LLMClient,
+    settings: Settings,
+) -> Drafted:
+    """Model call 2, only for an approval-gated reply. Errors propagate unchanged."""
+    request = build_draft_request(
+        email,
+        decision,
+        purpose,
+        proposal=proposal,
+        manager_name=settings.manager_name,
+        manager_timezone=settings.manager_timezone,
+    )
+    response = await llm.complete(request)
+    return Drafted(draft=parse_draft(response), usage=response.usage)
+
+
+# --------------------------------------------------------------------------- outgoing mail
+#
+# Recipients come from two places only: the parsed sender (``email.from_address``, never
+# Reply-To or an address in the text) and the configured manager. Subjects are one line,
+# reply headers carry only well-formed message ids (always the other side's: Gmail
+# replaces the Message-ID of what we send), and ``OutgoingEmail.message_id`` is derived
+# from the email and the action, so a retried send carries the same idempotency key.
+
+
+def template_reply(
+    email: Email, decision: Decision, template: TemplateId, *, settings: Settings
+) -> OutgoingEmail:
+    """A fixed-text reply to the sender, in the sender's thread, marked as automatic."""
+    subject, body = _template_text(email, decision, template, settings)
+    return _reply(email, subject, body, "template_reply", auto_submitted=True, settings=settings)
+
+
+def drafted_reply(email: Email, reply: ReplyDraft, *, settings: Settings) -> OutgoingEmail:
+    """The approved model-written reply to the sender, in the sender's thread.
+
+    The model's subject is ignored (a reply in a thread keeps the thread's subject); the
+    body is sent as approved, with only its line endings normalised.
+    """
+    subject, body = _draft_text(email, reply)
+    return _reply(email, subject, body, "drafted_reply", auto_submitted=False, settings=settings)
+
+
+def manager_notification(email: Email, decision: Decision, *, settings: Settings) -> OutgoingEmail:
+    """The note telling the manager an urgent email arrived, in a new thread."""
+    subject, body = render_manager_notification(email, decision)
+    return _to_manager(email, subject, body, "notify_manager", settings=settings)
+
+
+def approval_request_mail(
+    request: ApprovalRequest,
+    email: Email,
+    decision: Decision,
+    proposal: SlotProposal | None,
+    *,
+    settings: Settings,
+) -> OutgoingEmail:
+    """The approval request for the manager, in a new thread, with the token in the subject."""
+    subject, body = render_approval_request(
+        request, email, decision, proposal, timezone=settings.manager_timezone
+    )
+    action = f"approval_request:{request.request_id}"
+    return _to_manager(email, subject, body, action, settings=settings)
+
+
+def _reply(
+    email: Email,
+    subject: str,
+    body: str,
+    action: str,
+    *,
+    auto_submitted: bool,
+    settings: Settings,
+) -> OutgoingEmail:
+    parent = email.rfc822_message_id if _is_message_id(email.rfc822_message_id) else None
+    references = [ref for ref in email.references if _is_message_id(ref)]
+    if parent is not None:
+        references.append(parent)
+    return OutgoingEmail(
+        to=_sender(email),
+        subject=subject,
+        body_text=body,
+        message_id=_message_id(email, action, settings),
+        thread_id=email.thread_id,
+        in_reply_to=parent,
+        references=list(dict.fromkeys(references)),
+        auto_submitted=auto_submitted,
+    )
+
+
+def _to_manager(
+    email: Email, subject: str, body: str, action: str, *, settings: Settings
+) -> OutgoingEmail:
+    manager = settings.manager_address
+    if not manager:
+        raise PermanentError("no manager address configured (MANAGER_EMAIL or GMAIL_ADDRESS)")
+    return OutgoingEmail(
+        to=manager,
+        subject=_header_text(subject),
+        body_text=body,
+        message_id=_message_id(email, action, settings),
+        auto_submitted=True,
+    )
+
+
+def _template_text(
+    email: Email, decision: Decision, template: TemplateId, settings: Settings
+) -> tuple[str, str]:
+    subject, body = render_template(
+        template,
+        decision.language,
+        sender_name=email.from_name,
+        manager_name=settings.manager_name,
+        original_subject=email.subject,
+    )
+    return _header_text(subject), body
+
+
+def _draft_text(email: Email, reply: ReplyDraft) -> tuple[str, str]:
+    body = reply.body.replace("\r\n", "\n").replace("\r", "\n")
+    return _header_text(reply_subject(email.subject)), body
+
+
+def _header_text(text: str) -> str:
+    """Header text that mail software cannot decode into something else (see _ENCODED_WORD).
+
+    Inserting a space cannot form a new "=?", so the result is safe and changing it again
+    leaves it as it is.
+    """
+    return text.replace(_ENCODED_WORD, "= ?")
+
+
+def _sender(email: Email) -> str:
+    """The parsed sender, the only outside address the system writes to or invites."""
+    address = email.from_address
+    if not address.isprintable() or _ENCODED_WORD in address or _ADDRESS.fullmatch(address) is None:
+        raise PermanentError("the sender address is not a single address that can be answered")
+    return address
+
+
+def _message_id(email: Email, action: str, settings: Settings) -> str:
+    local, at, domain = settings.gmail_address.rpartition("@")
+    try:
+        if not (local and at):
+            raise ValueError("no local part")
+        return ids.outgoing_message_id(email.message_id, action, domain)
+    except ValueError as err:
+        raise PermanentError("GMAIL_ADDRESS is not an address to build a Message-ID with") from err
+
+
+def _is_message_id(value: str | None) -> bool:
+    """A well-formed id that is safe in In-Reply-To and References."""
+    return (
+        value is not None
+        and _ENCODED_WORD not in value
+        and _MESSAGE_ID.fullmatch(value) is not None
+    )
+
+
+# --------------------------------------------------------------------------- approval
+
+
+def calendar_event(
+    email: Email, decision: Decision, slot: TimeSlot, *, settings: Settings
+) -> CalendarEvent:
+    """The event to create for ``slot``, inviting the sender and nobody else.
+
+    The id is derived from the message and the slot's start in UTC: a retry of the same
+    slot gets the same id (Calendar answers 409, which counts as success), while a slot
+    proposed again after a conflict gets a new one.
+    """
+    _require_aware(slot.start, "the slot start")
+    _require_aware(slot.end, "the slot end")
+    meeting = decision.meeting
+    key = json.dumps([email.message_id, slot.start.astimezone(UTC).isoformat()])
+    topic = _one_line(meeting.topic if meeting else "", EVENT_SUMMARY_CHARS)
+    location = _one_line(meeting.location or "" if meeting else "", EVENT_LOCATION_CHARS)
+    return CalendarEvent(
+        event_id=ids.calendar_event_id(key),
+        summary=topic or _one_line(email.subject, EVENT_SUMMARY_CHARS) or "Meeting",
+        start=slot.start,
+        end=slot.end,
+        timezone=settings.manager_timezone,
+        attendees=[_sender(email)],
+        location=location or None,
+    )
+
+
+def build_approval_request(
+    email: Email,
+    decided: Decided,
+    drafted: Drafted | None,
+    *,
+    request_id: str,
+    token: str,
+    workflow_id: str,
+    now: datetime,
+    settings: Settings,
+) -> ApprovalRequest:
+    """The request for the plan's gated actions, holding exactly what will be done.
+
+    The reply text is the text that will be sent (the reply subject, not the model's;
+    for a gated template, the rendered template), and the event is the one that will be
+    created. PermanentError when there is nothing to approve or a piece is missing.
+    """
+    _require_aware(now, "now")
+    gated = decided.plan.gated()
+    if not gated:
+        raise PermanentError("the plan has nothing that needs approval")
+    subject, body = _gated_reply_text(email, decided, drafted, gated, settings)
+    return ApprovalRequest(
+        request_id=request_id,
+        token=token,
+        message_id=email.message_id,
+        workflow_id=workflow_id,
+        summary=decided.decision.summary,
+        actions=gated,
+        draft_subject=subject,
+        draft_body=body,
+        event=_gated_event(email, decided, gated, settings),
+        created_at=now,
+        expires_at=now + timedelta(hours=settings.approval_expiry_hours),
+    )
+
+
+def _gated_reply_text(
+    email: Email,
+    decided: Decided,
+    drafted: Drafted | None,
+    gated: list[Action],
+    settings: Settings,
+) -> tuple[str | None, str | None]:
+    for action in gated:
+        if action.type is ActionType.SEND_DRAFTED_REPLY:
+            if drafted is None:
+                raise PermanentError("the plan sends a drafted reply but no draft was written")
+            return _draft_text(email, drafted.draft)
+        if action.type is ActionType.SEND_TEMPLATE_REPLY and action.template is not None:
+            return _template_text(email, decided.decision, action.template, settings)
+    return None, None
+
+
+def _gated_event(
+    email: Email, decided: Decided, gated: list[Action], settings: Settings
+) -> CalendarEvent | None:
+    if all(action.type is not ActionType.CREATE_CALENDAR_EVENT for action in gated):
+        return None
+    slot = decided.proposal.slot if decided.proposal else None
+    if slot is None:
+        raise PermanentError("the plan creates a calendar event but no free slot was found")
+    return calendar_event(email, decided.decision, slot, settings=settings)
+
+
+# --------------------------------------------------------------------------- audit
+
+
+def audit_entry(
+    email: Email,
+    decided: Decided | None,
+    *,
+    workflow_id: str,
+    actions: list[ActionRecord],
+    usage: list[ModelUsage],
+    outcome: Outcome,
+    error: str | None,
+    now: datetime,
+) -> AuditEntry:
+    """The audit record of one message. ``decided`` is None when the run failed before a
+    decision. Never holds body text; the error and the summary are single, capped lines."""
+    _require_aware(now, "now")
+    decision = decided.decision if decided else None
+    return AuditEntry(
+        message_id=email.message_id,
+        thread_id=email.thread_id,
+        workflow_id=workflow_id,
+        from_address=email.from_address,
+        subject=email.subject,
+        received_at=email.date,
+        labels=_audit_labels(decided) if decided else [],
+        urgent=decision.urgent if decision else False,
+        actions=actions,
+        outcome=outcome,
+        model_usage=usage,
+        summary=_one_line(decision.summary, AUDIT_TEXT_CHARS) if decision else "",
+        error=None if error is None else _one_line(error, AUDIT_TEXT_CHARS),
+        updated_at=now,
+    )
+
+
+def _audit_labels(decided: Decided) -> list[str]:
+    """The label names, without the prefix, including NeedsReview when the policy handed
+    the message to the manager (the plan's label action carries it, the decision not)."""
+    applied = [
+        label
+        for action in decided.plan.actions
+        if action.type is ActionType.APPLY_LABELS
+        for label in action.add_labels
+    ]
+    # Label names may carry the configured prefix, so match on the ending.
+    handed_off = any(label.endswith(NEEDS_REVIEW_LABEL) for label in applied)
+    decision = decided.decision
+    needs_review = decision.needs_review or handed_off
+    return label_names(decision.model_copy(update={"needs_review": needs_review}))
+
+
+# --------------------------------------------------------------------------- trimmed copy
+
+
+def trim_email(email: Email, *, body_chars: int = 20000, max_links: int = 50) -> Email:
+    """The bounded copy of ``email`` that travels through workflow history.
+
+    The body is cut to ``body_chars`` (marker included), lists and sender-written fields
+    are capped (links the signals flag outlive the link cap, within a bound), and only the
+    headers some step reads are kept. The sender and Reply-To
+    are never altered: replies and the reply-to check depend on their exact value.
+    Trimming a trimmed copy changes nothing.
+    """
+    if body_chars <= len(BODY_CUT_MARKER) or max_links < 0:
+        raise ValueError("the body budget must exceed the marker and max_links be >= 0")
+    body = email.body_text
+    if len(body) > body_chars:
+        body = body[: body_chars - len(BODY_CUT_MARKER)] + BODY_CUT_MARKER
+    message_id = email.rfc822_message_id
+    return email.model_copy(
+        update={
+            "rfc822_message_id": message_id
+            if message_id is None or len(message_id) <= _MESSAGE_ID_CHARS
+            else None,
+            "references": _trimmed_references(email.references),
+            "from_name": None if email.from_name is None else email.from_name[:_NAME_CHARS],
+            "to": _trimmed_addresses(email.to),
+            "cc": _trimmed_addresses(email.cc),
+            "subject": email.subject[:_SUBJECT_CHARS],
+            "body_text": body,
+            "links": _trimmed_links(email, max_links),
+            "attachment_names": [
+                name[:_NAME_CHARS] for name in email.attachment_names[:_MAX_ATTACHMENTS]
+            ],
+            "headers": {
+                name: _trimmed_header(value)
+                for name, value in email.headers.items()
+                if name in KEPT_HEADERS
+            },
+        },
+        deep=True,
+    )
+
+
+def _trimmed_links(email: Email, max_links: int) -> list[Link]:
+    """The first ``max_links`` links, then the later ones the signals flag (up to a bound),
+    in their order: harmless links in front must not push a phishing link out of sight."""
+    late = email.links[max_links:]
+    flagged: set[str] = set()
+    if late:
+        signals = compute_signals(
+            email.model_copy(update={"links": late}), internal_domains=[], own_address=""
+        )
+        # A finding is "<reason>:<url>"; reasons hold no colon.
+        flagged = {finding.partition(":")[2] for finding in signals.suspicious_links}
+    kept = (
+        email.links[:max_links]
+        + [link for link in late if link.url in flagged][:_MAX_LATE_SUSPICIOUS_LINKS]
+    )
+    return [Link(url=link.url[:_URL_CHARS], text=link.text[:_LINK_TEXT_CHARS]) for link in kept]
+
+
+def _trimmed_references(references: list[str]) -> list[str]:
+    """The thread's first message and the latest ones, as RFC 5322 suggests when trimming."""
+    usable = [ref for ref in references if len(ref) <= _MESSAGE_ID_CHARS]
+    if len(usable) <= _MAX_REFERENCES:
+        return usable
+    return [usable[0], *usable[-(_MAX_REFERENCES - 1) :]]
+
+
+def _trimmed_addresses(addresses: list[str]) -> list[str]:
+    """Recipients other than us are only shown: an address too long to exist is dropped."""
+    return [address for address in addresses if len(address) <= _ADDRESS_CHARS][:_MAX_RECIPIENTS]
+
+
+def _trimmed_header(value: str) -> str:
+    """Whole header instances (one per line, in order) while they fit the budget.
+
+    The receiving server's own instance comes first, so it is kept whole; only instances
+    below it, which the sender could have written anyway, are dropped.
+    """
+    kept: list[str] = []
+    size = 0
+    for line in value.split("\n"):
+        size += len(line) + (1 if kept else 0)
+        if size > _HEADER_CHARS:
+            break
+        kept.append(line)
+    return "\n".join(kept) if kept else value[:_HEADER_CHARS]
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def _require_aware(value: datetime, name: str) -> None:
+    """A naive datetime is a caller's bug that no retry can fix."""
+    if value.utcoffset() is None:
+        raise PermanentError(f"{name} must be timezone-aware")
+
+
+def _one_line(text: str, limit: int) -> str:
+    """Outside text on one line, invisible characters removed, at most ``limit`` long."""
+    flat = single_line(text)
+    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "\u2026"

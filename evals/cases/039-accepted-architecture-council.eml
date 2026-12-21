@@ -1,0 +1,48 @@
+Return-Path: <jonas.becker@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Jb5Cn8Rv;
+       spf=pass (domain of jonas.becker@northwind.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=jonas.becker@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: Jonas Becker <jonas.becker@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Accepted: Architecture council @ Tue 19 Jan 2027 15:00 - 16:00 (CET)
+Date: Tue, 12 Jan 2027 09:15:41 +0100
+Message-ID: <calendar-reply-arch-council-0119-jb@northwind.example>
+Auto-Submitted: auto-generated
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_cal_reply_4c2d"
+
+--=_cal_reply_4c2d
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Jonas Becker has accepted this invitation.
+
+Architecture council
+When: Tuesday 19 January 2027, 15:00 - 16:00 (Central European Time)
+Organizer: Dana Weber
+
+--=_cal_reply_4c2d
+Content-Type: text/calendar; charset="UTF-8"; method=REPLY
+Content-Transfer-Encoding: 7bit
+
+BEGIN:VCALENDAR
+PRODID:-//Northwind//Calendar 1.0//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+METHOD:REPLY
+BEGIN:VEVENT
+DTSTART:20270119T140000Z
+DTEND:20270119T150000Z
+DTSTAMP:20270112T081541Z
+ORGANIZER;CN=Dana Weber:mailto:dana.weber@northwind.example
+UID:arch-council-20270119@northwind.example
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;CN=Jonas
+ Becker:mailto:jonas.becker@northwind.example
+SUMMARY:Architecture council
+SEQUENCE:0
+STATUS:CONFIRMED
+END:VEVENT
+END:VCALENDAR
+
+--=_cal_reply_4c2d--

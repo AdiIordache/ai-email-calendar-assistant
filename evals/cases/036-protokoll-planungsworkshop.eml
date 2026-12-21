@@ -1,0 +1,29 @@
+Return-Path: <felix.braun@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Fb8Mt2Wc;
+       spf=pass (domain of felix.braun@northwind.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=felix.braun@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: Felix Braun <felix.braun@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Cc: Jonas Becker <jonas.becker@northwind.example>, Priya Raman <priya.raman@northwind.example>
+Subject: Protokoll Q1-Planungsworkshop
+Date: Wed, 13 Jan 2027 09:02:18 +0100
+Message-ID: <CAFb-20270113090218-6650@mail.northwind.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Hallo zusammen,
+
+das Protokoll vom Q1-Planungsworkshop am Dienstag liegt im Projektordner
+("2027-01-12 Workshop Protokoll"). Die wichtigsten Punkte:
+
+  - Hofsteuerung: Entscheidung zum Anbieter bis 21. Januar (läuft separat)
+  - Lager Spandau: zweite Schicht ab März
+  - Kundenportal: Stabilisierung hat Vorrang vor neuen Features
+
+Alle Aufgaben sind im Projektboard eingetragen. Dana, für dich ist nichts
+Neues dabei, das ist nur zur Info.
+
+Viele Grüße
+Felix

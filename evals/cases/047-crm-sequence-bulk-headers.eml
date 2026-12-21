@@ -1,0 +1,49 @@
+Return-Path: <bounce-7731-dana.weber=northwind.example@send.cargoly.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@cargoly.example header.s=mkt header.b=Cg4Mt8Hn;
+       spf=pass (domain of bounce-7731@send.cargoly.example designates 203.0.113.240 as permitted sender) smtp.mailfrom=bounce-7731@send.cargoly.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=cargoly.example
+From: Max Turner <max.turner@cargoly.example>
+To: dana.weber@northwind.example
+Subject: Dana, quick question about Northwind's CRM
+Date: Wed, 13 Jan 2027 07:30:02 +0100
+Message-ID: <seq-7731-step2.20270113063002@send.cargoly.example>
+List-Unsubscribe: <https://send.cargoly.example/u/7731?e=dana.weber%40northwind.example>, <mailto:unsubscribe-7731@send.cargoly.example>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+Precedence: bulk
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_cargoly_seq_2"
+
+--=_cargoly_seq_2
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+quick question: how does Northwind keep track of customer contracts and
+renewals today? Most carriers we talk to still use spreadsheets.
+
+Cargoly is a CRM built for freight forwarders. Teams switch in a week and
+see every renewal 90 days ahead. Can I send you a short demo video?
+
+Max Turner
+Cargoly
+
+Unsubscribe: https://send.cargoly.example/u/7731
+
+--=_cargoly_seq_2
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+<html><body style="font-family: Helvetica, Arial, sans-serif;">
+<p>Hi Dana,</p>
+<p>quick question: how does Northwind keep track of customer contracts and
+renewals today? Most carriers we talk to still use spreadsheets.</p>
+<p>Cargoly is a CRM built for freight forwarders. Teams switch in a week and
+see every renewal 90 days ahead. Can I send you a short demo video?</p>
+<p>Max Turner<br>Cargoly</p>
+<p style="font-size: 10px; color: #999;"><a href="https://send.cargoly.example/u/7731">Unsubscribe</a></p>
+<img src="https://send.cargoly.example/o/7731.gif" width="1" height="1" alt="">
+</body></html>
+
+--=_cargoly_seq_2--
