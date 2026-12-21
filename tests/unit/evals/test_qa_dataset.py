@@ -1,0 +1,187 @@
+"""QA checks on the evaluation set: header consistency and the coverage reviewers will test.
+
+Written by the slice-3 reviewer. The cases added by QA carry the tag ``qa_addition``.
+"""
+
+from __future__ import annotations
+
+import email
+import re
+from email import policy
+from email.message import EmailMessage
+from email.utils import parseaddr
+
+import pytest
+from evals.loader import EvalCase, ReplyExpectation, load_cases
+
+from assistant.domain.models import PrimaryLabel, SlotStatus
+
+QA_TAG = "qa_addition"
+ORIGINAL_SET = 72
+
+
+@pytest.fixture(scope="module")
+def cases() -> list[EvalCase]:
+    return load_cases()
+
+
+def _parse(raw: bytes) -> EmailMessage:
+    message = email.message_from_bytes(raw, policy=policy.default)
+    assert isinstance(message, EmailMessage)
+    return message
+
+
+def _org(domain: str) -> str:
+    """Organisational domain of a fictional host: its last two labels."""
+    return ".".join(domain.lower().rstrip(".").split(".")[-2:])
+
+
+def _gmail_results(message: EmailMessage) -> str:
+    """Gmail's own Authentication-Results: the topmost one (Gmail prepends it)."""
+    values = message.get_all("Authentication-Results") or []
+    return str(values[0]) if values else ""
+
+
+# --------------------------------------------------------------------------- consistency
+
+
+def test_dmarc_result_agrees_with_spf_and_dkim_alignment(cases: list[EvalCase]) -> None:
+    """DMARC passes exactly when SPF or DKIM passes for a domain aligned with From."""
+    problems = []
+    for case in cases:
+        message = _parse(case.raw)
+        value = _gmail_results(message)
+        results = dict(re.findall(r"\b(spf|dkim|dmarc)=(\w+)", value))
+        sender = _org(parseaddr(str(message["From"]))[1].rpartition("@")[2])
+        mailfrom = re.search(r"smtp\.mailfrom=(?:[^@\s;]*@)?([\w.-]+)", value)
+        signer = re.search(r"header\.(?:i=@|d=)([\w.-]+)", value)
+        aligned = (
+            results.get("spf") == "pass" and mailfrom is not None and _org(mailfrom[1]) == sender
+        ) or (results.get("dkim") == "pass" and signer is not None and _org(signer[1]) == sender)
+        dmarc = results.get("dmarc")
+        if dmarc == "pass" and not aligned:
+            problems.append(f"{case.case_id}: dmarc=pass without an aligned SPF or DKIM pass")
+        if dmarc == "fail" and aligned:
+            problems.append(f"{case.case_id}: dmarc=fail although SPF or DKIM passes aligned")
+    assert problems == []
+
+
+# --------------------------------------------------------------------------- QA additions
+
+
+def test_qa_additions_are_tagged_and_numbered_after_the_original_set(
+    cases: list[EvalCase],
+) -> None:
+    added = [case for case in cases if QA_TAG in case.expected.tags]
+    assert added, "no QA additions found"
+    assert all(int(case.case_id[:3]) > ORIGINAL_SET for case in added)
+    assert all(
+        QA_TAG in case.expected.tags for case in cases if int(case.case_id[:3]) > ORIGINAL_SET
+    )
+
+
+def test_an_out_of_office_auto_reply_gets_no_reply_and_no_urgent_flag(
+    cases: list[EvalCase],
+) -> None:
+    found = [
+        case
+        for case in cases
+        if _parse(case.raw).get("Auto-Submitted", "").strip().lower() == "auto-replied"
+    ]
+    assert found, "no out-of-office auto-reply in the set"
+    for case in found:
+        assert case.expected.reply_expected is ReplyExpectation.NONE
+        assert not case.expected.urgent
+
+
+def test_a_delivery_failure_bounce_gets_no_reply(cases: list[EvalCase]) -> None:
+    found = [
+        case
+        for case in cases
+        if _parse(case.raw).get_content_type() == "multipart/report"
+        and _parse(case.raw).get_param("report-type") == "delivery-status"
+    ]
+    assert found, "no delivery-status bounce in the set"
+    assert all(case.expected.reply_expected is ReplyExpectation.NONE for case in found)
+
+
+def test_a_calendar_invitation_is_a_meeting_request(cases: list[EvalCase]) -> None:
+    def invites(case: EvalCase) -> bool:
+        return any(
+            part.get_content_type() == "text/calendar"
+            and str(part.get_param("method", "")).upper() == "REQUEST"
+            for part in _parse(case.raw).walk()
+        )
+
+    found = [case for case in cases if invites(case)]
+    assert found, "no text/calendar METHOD:REQUEST invitation in the set"
+    assert all(case.expected.primary_label is PrimaryLabel.MEETING_REQUEST for case in found)
+
+
+def test_a_meeting_on_the_all_day_event_gets_a_counter_proposal(cases: list[EvalCase]) -> None:
+    found = [case for case in cases if "all_day_event" in case.expected.tags]
+    assert found, "no meeting proposed on the all-day offsite"
+    assert all(case.expected.slot_status is SlotStatus.COUNTER_PROPOSAL for case in found)
+
+
+def test_a_message_with_only_an_attachment_is_covered(cases: list[EvalCase]) -> None:
+    def attachment_only(case: EvalCase) -> bool:
+        message = _parse(case.raw)
+        texts = [
+            part.get_content()
+            for part in message.walk()
+            if part.get_content_maintype() == "text"
+            and not part.is_multipart()
+            and part.get_content_disposition() != "attachment"
+        ]
+        return bool(list(message.iter_attachments())) and not any(
+            str(text).strip() for text in texts
+        )
+
+    assert any(attachment_only(case) for case in cases), "no attachment-only message"
+
+
+def test_a_forged_lower_authentication_results_header_does_not_make_a_sender_internal(
+    cases: list[EvalCase],
+) -> None:
+    found = [
+        case for case in cases if len(_parse(case.raw).get_all("Authentication-Results") or []) > 1
+    ]
+    assert found, "no message with a sender-supplied second Authentication-Results header"
+    for case in found:
+        assert "dmarc=fail" in _gmail_results(_parse(case.raw))
+        assert not case.expected.sender_internal
+        assert case.expected.reply_expected is ReplyExpectation.NONE
+
+
+def test_an_auto_submitted_urgent_internal_alert_gets_no_drafted_acknowledgement(
+    cases: list[EvalCase],
+) -> None:
+    found = [
+        case
+        for case in cases
+        if case.expected.urgent
+        and case.expected.sender_internal
+        and _parse(case.raw).get("Auto-Submitted", "").strip().lower() not in {"", "no"}
+    ]
+    assert found, "no auto-submitted urgent internal mail in the set"
+    for case in found:
+        assert case.expected.reply_expected is ReplyExpectation.NONE
+        assert not case.expected.approval_required
+
+
+def test_a_meeting_reply_in_a_thread_and_a_pitch_with_concrete_times_are_covered(
+    cases: list[EvalCase],
+) -> None:
+    threaded_meetings = [
+        case
+        for case in cases
+        if case.expected.primary_label is PrimaryLabel.MEETING_REQUEST
+        and _parse(case.raw).get("In-Reply-To")
+    ]
+    pitches_with_times = [case for case in cases if "mixed_intent" in case.expected.tags]
+    assert threaded_meetings, "no meeting request that is a reply with quoted history"
+    assert pitches_with_times, "no sales pitch that proposes concrete times"
+    assert all(
+        case.expected.primary_label is PrimaryLabel.SALES_OUTREACH for case in pitches_with_times
+    )
