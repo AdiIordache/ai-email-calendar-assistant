@@ -80,8 +80,9 @@ Step lines carry `attempt`, `duration_ms`, `outcome` (`ok` or the kind of error)
 **What never appears:** the subject or body of an email, the part of an address before the `@`,
 tokens and keys. The code does not log them, and the formatter removes them again: the secrets of
 the settings, whatever looks like a token, and values under names such as `subject`. An exception
-shows its types and code places, not its text. The text of libraries other than Temporal's is
-left out, since it may quote a request.
+shows its types and code places, not its text. The text of libraries is
+left out, since it may quote a request; Temporal's, and the connection pool's reason why the
+database cannot be reached, are kept.
 
 ### The `poll_completed` line
 

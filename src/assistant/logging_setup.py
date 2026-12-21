@@ -15,10 +15,14 @@ import re
 import sys
 import traceback
 from collections.abc import Iterable
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import quote, unquote, urlsplit
+
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
 
 from assistant.config import Settings
 from assistant.ports import PermanentError
@@ -31,7 +35,8 @@ _PRIVATE_NAMES = frozenset(
     {"subject", "body", "body_text", "draft", "draft_body", "draft_subject", "summary"}
     | {"from", "from_address", "from_name", "sender", "to", "cc", "reply_to", "token"}
 )
-_TRUSTED_TEXT = ("assistant", "temporalio")  # loggers whose plain text is fixed words and ids
+# Loggers whose plain text is fixed words and ids; psycopg.pool says why it cannot connect.
+_TRUSTED_TEXT = ("assistant", "temporalio", "psycopg.pool")
 _WORD_START = r"(?<![A-Za-z0-9])"
 _TOKENS = [
     (re.compile(pattern), replacement)
@@ -78,10 +83,21 @@ def secret_values(settings: Settings) -> set[str]:
         for name in type(settings).model_fields
         if _SECRET_FIELD.search(name)
     }
-    password = urlsplit(settings.database_url).password or ""
-    values |= {password, unquote(password)}
+    values |= _database_passwords(settings.database_url)
     values.discard("")
     return values | {quote(value, safe="") for value in values}
+
+
+def _database_passwords(url: str) -> set[str]:
+    """The password as the driver reads it, in any form of the setting, and as a URL has it."""
+    found: set[str] = set()
+    with suppress(psycopg.ProgrammingError):  # reported when the pool is opened
+        found.add(str(conninfo_to_dict(url).get("password") or ""))
+    try:
+        written = urlsplit(url).password or ""
+    except ValueError:
+        raise PermanentError("DATABASE_URL is not a valid URL") from None
+    return found | {written, unquote(written)}
 
 
 class JsonFormatter(logging.Formatter):
@@ -114,7 +130,7 @@ class JsonFormatter(logging.Formatter):
 
     def _fields(self, record: logging.LogRecord) -> dict[str, Any]:
         """The event the code logged, or the plain text as an event of its own."""
-        if record.name.partition(".")[0] not in _TRUSTED_TEXT:
+        if not record.name.startswith(_TRUSTED_TEXT):
             place = f"{record.module}:{record.lineno}"
             return {"event": "log", "message": f"[library text left out] {place}"}
         try:

@@ -79,6 +79,7 @@ from assistant.dashboard.totals import WINDOW, summarize
 from assistant.domain.models import ApprovalStatus, LLMRequest
 from assistant.google.auth import build_calendar_service
 from assistant.google.calendar import CalendarAdapter
+from assistant.google.gmail import recipient_address
 from assistant.llm.factory import build_llm_client
 from assistant.logging_setup import JsonFormatter, configure_logging, secret_values
 from assistant.ports import PermanentError, Store, TransientError
@@ -104,6 +105,8 @@ GRACEFUL_STOP = timedelta(seconds=25)
 _POLL_TIMEOUT = timedelta(hours=3)
 _CATCHUP_WINDOW = timedelta(minutes=1)  # after an outage one poll is enough
 _RPC_TIMEOUT = timedelta(seconds=10)
+_MAX_POLL_INTERVAL = 24 * 3600
+_MAX_APPROVAL_HOURS = 365 * 24
 _CIRCUITS = (GMAIL, CALENDAR, LLM, LLM_FALLBACK)
 _MIGRATE_HINT = "run python -m assistant.store.migrate"
 
@@ -125,14 +128,36 @@ def load_settings() -> Settings:
         settings = Settings()
     except ValidationError as error:
         raise PermanentError("; ".join(_problems(error))) from None
-    if settings.poll_interval_seconds < 1:
-        raise PermanentError("POLL_INTERVAL_SECONDS must be at least 1")
+    if not 1 <= settings.poll_interval_seconds <= _MAX_POLL_INTERVAL:
+        raise PermanentError(f"POLL_INTERVAL_SECONDS must be between 1 and {_MAX_POLL_INTERVAL}")
+    # Without these checks every email would fail instead of the start.
+    if not 0 <= settings.approval_reminder_hours <= _MAX_APPROVAL_HOURS:
+        raise PermanentError(f"APPROVAL_REMINDER_HOURS must be from 0 to {_MAX_APPROVAL_HOURS}")
+    if not 0 < settings.approval_expiry_hours <= _MAX_APPROVAL_HOURS:
+        raise PermanentError(f"APPROVAL_EXPIRY_HOURS must be above 0, up to {_MAX_APPROVAL_HOURS}")
+    for name in ("gmail_address", "manager_email"):
+        address = getattr(settings, name)
+        if address and not _is_one_address(address):
+            raise PermanentError(f"{name.upper()} must be one plain email address")
     if not 0 <= settings.metrics_port <= 65535:
         raise PermanentError("METRICS_PORT must be between 0 (any free port) and 65535")
-    for name in ("temporal_address", "temporal_namespace", "temporal_task_queue"):
+    for name in (
+        "google_calendar_id",
+        "temporal_address",
+        "temporal_namespace",
+        "temporal_task_queue",
+    ):
         if not getattr(settings, name).strip():
             raise PermanentError(f"{name.upper()} must be set")
     return settings
+
+
+def _is_one_address(address: str) -> bool:
+    """Whether mail can be sent to it, by the rule of the Gmail adapter."""
+    try:
+        return recipient_address(address) == address
+    except PermanentError:
+        return False
 
 
 def _problems(error: ValidationError) -> Iterator[str]:
@@ -166,6 +191,8 @@ async def connections(settings: Settings) -> AsyncIterator[Connections]:
             deps = await stack.enter_async_context(build_deps(settings))
         except ValueError as error:  # a setting that the resilience policies refuse
             raise PermanentError(str(error)) from None
+        except TransientError as error:  # only the database is opened here
+            raise TransientError(f"no connection to PostgreSQL at DATABASE_URL: {error}") from None
         pool = await create_pool(settings.database_url, max_size=2)
         stack.push_async_callback(pool.close)
         store = PostgresBreakerStore(pool)
