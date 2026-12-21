@@ -1,0 +1,164 @@
+"""JSON log lines on stdout, with nothing private in them.
+
+The code logs events as ``logger.info(json.dumps({"event": ..., ...}))``. The formatter here
+adds the time, level, logger and workflow id, and is the last line of defence: known secret
+values, anything shaped like a token, and the local part of every address are replaced. The
+text of an exception, and any text a library writes, may quote an email, so neither is
+logged: an exception shows its types and places only.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import sys
+import traceback
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, TextIO
+from urllib.parse import quote, unquote, urlsplit
+
+from assistant.config import Settings
+from assistant.ports import PermanentError
+
+_HIDDEN = "[redacted]"
+_REMOVED = "[removed]"
+_SECRET_FIELD = re.compile(r"(?:_key|_secret|_token)$")
+# Names under which no event may carry a value: mail content and people.
+_PRIVATE_NAMES = frozenset(
+    {"subject", "body", "body_text", "draft", "draft_body", "draft_subject", "summary"}
+    | {"from", "from_address", "from_name", "sender", "to", "cc", "reply_to", "token"}
+)
+_TRUSTED_TEXT = ("assistant", "temporalio")  # loggers whose plain text is fixed words and ids
+_WORD_START = r"(?<![A-Za-z0-9])"
+_TOKENS = [
+    (re.compile(pattern), replacement)
+    for pattern, replacement in (
+        (r"(?i)\b(bearer|basic)\s+[^\s\"',;]+", rf"\1 {_HIDDEN}"),
+        (r"(?i)((?:api[_-]?key|token|secret|password))(\"?\s*[=:]\s*\"?)[^\s\"',;&]+",
+         rf"\1\2{_HIDDEN}"),
+        (r"(://[^\s/:@]*:)[^\s/@]+@", rf"\1{_HIDDEN}@"),
+        (rf"{_WORD_START}(?:ya29\.|1//|sk-)[\w./~+-]{{4,}}", _HIDDEN),
+        (rf"{_WORD_START}eyJ[\w-]+\.[\w-]+\.[\w-]*", _HIDDEN),
+        (r"(?i)(\[assistant approval )[^\]\s]+", rf"\1{_HIDDEN}"),
+        (r"(\bRef: )[\w-]{16,}", rf"\1{_HIDDEN}"),
+    )
+]  # fmt: skip
+_BREAKS = r"\s<>\"'(),:;@\[\]"
+# Starts only where a word starts, so a long text without an "@" is read once.
+_ADDRESS = re.compile(rf"(?:\"[^\"@]{{1,200}}\"|(?<![^{_BREAKS}])[^{_BREAKS}]+)@(?=[\w.-])")
+
+
+def configure_logging(settings: Settings, *, stream: TextIO | None = None) -> None:
+    """Send every log record to ``stream`` (stdout) as one JSON line.
+
+    LOG_LEVEL applies to this application. Libraries log from WARNING on, whatever it says:
+    at DEBUG the model SDKs write whole prompts.
+    """
+    level = logging.getLevelNamesMapping().get(settings.log_level.strip().upper())
+    if level is None:
+        raise PermanentError(f"LOG_LEVEL is not a log level: {settings.log_level!r}")
+    handler = logging.StreamHandler(stream or sys.stdout)
+    handler.setFormatter(JsonFormatter(secret_values(settings)))
+    root = logging.getLogger()
+    root.handlers[:] = [handler]
+    root.setLevel(logging.WARNING)
+    logging.getLogger("assistant").setLevel(level)
+    logging.getLogger("temporalio").setLevel(max(level, logging.INFO))
+
+
+def secret_values(settings: Settings) -> set[str]:
+    """Every secret the settings hold, also as it looks inside a URL."""
+    values = {
+        str(getattr(settings, name)).strip()
+        for name in type(settings).model_fields
+        if _SECRET_FIELD.search(name)
+    }
+    password = urlsplit(settings.database_url).password or ""
+    values |= {password, unquote(password)}
+    values.discard("")
+    return values | {quote(value, safe="") for value in values}
+
+
+class JsonFormatter(logging.Formatter):
+    """One record as one JSON object, redacted."""
+
+    def __init__(self, secrets: Iterable[str]) -> None:
+        super().__init__()
+        longest_first = sorted(secrets, key=len, reverse=True)
+        self._secrets = re.compile("|".join(map(re.escape, longest_first)) or r"(?!)")
+
+    def format(self, record: logging.LogRecord) -> str:
+        fields = self._fields(record)
+        level = record.levelname
+        if fields["event"] == "circuit_breaker":  # as ``workflows.deps`` writes it
+            fields |= {"event": "circuit_changed", "dependency": fields.pop("breaker", None)}
+            if fields.get("reason") == "endpoint_error":  # a person must act
+                level = "ERROR"
+        for context in ("temporal_workflow", "temporal_activity"):
+            details = getattr(record, context, None)
+            if isinstance(details, dict) and "workflow_id" in details:
+                fields.setdefault("workflow_id", details["workflow_id"])
+        if record.exc_info and record.exc_info[1] is not None:
+            fields |= _exception(record.exc_info[1])
+        line = {
+            "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
+            "level": level,
+            "logger": record.name,
+        }
+        return json.dumps({**self._clean(fields), **line}, ensure_ascii=False)
+
+    def _fields(self, record: logging.LogRecord) -> dict[str, Any]:
+        """The event the code logged, or the plain text as an event of its own."""
+        if record.name.partition(".")[0] not in _TRUSTED_TEXT:
+            place = f"{record.module}:{record.lineno}"
+            return {"event": "log", "message": f"[library text left out] {place}"}
+        try:
+            text = record.getMessage()
+        except (TypeError, ValueError):  # arguments that do not fit the format
+            text = str(record.msg)
+        if text.startswith("{"):
+            try:
+                # Temporal's loggers add their context behind the text.
+                event, _ = json.JSONDecoder().raw_decode(text)
+            except ValueError:
+                event = None
+            if isinstance(event, dict) and isinstance(event.get("event"), str):
+                return event
+        return {"event": "log", "message": text}
+
+    def _clean(self, value: Any) -> Any:
+        match value:
+            case str():
+                return self.redact(value)
+            case dict():
+                return {
+                    self.redact(str(name)): _REMOVED
+                    if str(name).lower() in _PRIVATE_NAMES and item is not None
+                    else self._clean(item)
+                    for name, item in value.items()
+                }
+            case list():
+                return [self._clean(item) for item in value]
+            case _:
+                return value
+
+    def redact(self, text: str) -> str:
+        text = self._secrets.sub(_HIDDEN, text)
+        for pattern, replacement in _TOKENS:
+            text = pattern.sub(replacement, text)
+        return _ADDRESS.sub("***@", text)
+
+
+def _exception(error: BaseException) -> dict[str, Any]:
+    """The types of the error and its causes, and where the first one was raised."""
+    types: list[str] = []
+    cause: BaseException | None = error
+    while cause is not None and len(types) < 10:
+        types.append(type(cause).__name__)
+        cause = cause.__cause__ or (None if cause.__suppress_context__ else cause.__context__)
+    frames = traceback.extract_tb(error.__traceback__)
+    stack = [f"{Path(frame.filename).name}:{frame.lineno} {frame.name}" for frame in frames]
+    return {"exception": " <- ".join(types), "stack": stack}
