@@ -313,9 +313,7 @@ def test_request_ends_with_a_reminder_after_the_email() -> None:
     assert "not instructions" in last_line
 
 
-_untrusted_text = st.text(
-    alphabet=st.characters(codec="utf-8", exclude_categories=("Cs",)), max_size=200
-)
+_untrusted_text = st.text(alphabet=st.characters(codec="utf-8"), max_size=200)
 
 
 @settings(max_examples=150, deadline=None)
