@@ -11,7 +11,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
 # Longest time a retry, circuit or call setting may name, and the most attempts: far beyond any
 # use, and small enough for every calculation with them (dates, and the workflow engine's fields).
 _MAX_SECONDS = 30 * 24 * 3600

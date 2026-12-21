@@ -353,7 +353,7 @@ def _failed(
             last_failure_at=now,
         )
         return opened, Transition(current.state, CircuitState.OPEN, TransitionReason.ENDPOINT_ERROR)
-    in_a_row = f"{failures} failures in a row"
+    in_a_row = "1 failure" if failures == 1 else f"{failures} failures in a row"
     if was_trial:
         opened = _opened(
             current,
