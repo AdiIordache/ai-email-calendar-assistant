@@ -16,7 +16,12 @@ from anthropic import AsyncAnthropic
 from anthropic.types import Message, TextBlock
 
 from assistant.domain.models import LLMRequest, LLMResponse, ModelUsage
-from assistant.llm.schema import is_transient_status, output_token_ceiling, parse_json_object
+from assistant.llm.schema import (
+    is_transient_status,
+    output_token_ceiling,
+    parse_json_object,
+    provider_text,
+)
 from assistant.ports import PermanentError, TransientError
 
 PROVIDER = "anthropic"
@@ -53,12 +58,16 @@ class AnthropicLLMClient:
                 output_config={"format": {"type": "json_schema", "schema": request.json_schema}},
             )
         except anthropic.APIConnectionError as exc:  # timeouts included
-            raise TransientError(f"{PROVIDER}: {type(exc).__name__}: {exc.message}") from exc
+            raise TransientError(
+                f"{PROVIDER}: {type(exc).__name__}: {provider_text(exc.message)}"
+            ) from exc
         except anthropic.APIStatusError as exc:
             error = TransientError if is_transient_status(exc.status_code) else PermanentError
-            raise error(f"{PROVIDER}: HTTP {exc.status_code}: {exc.message}") from exc
+            raise error(
+                f"{PROVIDER}: HTTP {exc.status_code}: {provider_text(exc.message)}"
+            ) from exc
         except anthropic.AnthropicError as exc:
-            raise PermanentError(f"{PROVIDER}: {type(exc).__name__}: {exc}") from exc
+            raise PermanentError(f"{PROVIDER}: {type(exc).__name__}: {provider_text(exc)}") from exc
         latency_ms = round((self._clock() - started) * 1000)
 
         data = _answer(message)

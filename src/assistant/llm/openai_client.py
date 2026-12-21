@@ -17,7 +17,12 @@ from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletion
 
 from assistant.domain.models import LLMRequest, LLMResponse, ModelUsage
-from assistant.llm.schema import is_transient_status, output_token_ceiling, parse_json_object
+from assistant.llm.schema import (
+    is_transient_status,
+    output_token_ceiling,
+    parse_json_object,
+    provider_text,
+)
 from assistant.ports import PermanentError, TransientError
 
 
@@ -58,12 +63,16 @@ class OpenAILLMClient:
                 max_completion_tokens=output_token_ceiling(request.max_output_tokens),
             )
         except openai.APIConnectionError as exc:  # timeouts included
-            raise TransientError(f"{provider}: {type(exc).__name__}: {exc.message}") from exc
+            raise TransientError(
+                f"{provider}: {type(exc).__name__}: {provider_text(exc.message)}"
+            ) from exc
         except openai.APIStatusError as exc:
             error = TransientError if is_transient_status(exc.status_code) else PermanentError
-            raise error(f"{provider}: HTTP {exc.status_code}: {exc.message}") from exc
+            raise error(
+                f"{provider}: HTTP {exc.status_code}: {provider_text(exc.message)}"
+            ) from exc
         except openai.OpenAIError as exc:
-            raise PermanentError(f"{provider}: {type(exc).__name__}: {exc}") from exc
+            raise PermanentError(f"{provider}: {type(exc).__name__}: {provider_text(exc)}") from exc
         latency_ms = round((self._clock() - started) * 1000)
 
         data = _answer(completion, provider)
