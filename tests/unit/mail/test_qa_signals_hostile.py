@@ -134,3 +134,17 @@ def test_leading_backslashes_reach_a_host_as_slashes_do(url: str) -> None:
 @pytest.mark.parametrize("url", ["/login", "\\login", "./x", "?q=1"])
 def test_relative_paths_have_no_host(url: str) -> None:
     assert signals_of(make_email(links=[Link(url=url)])).suspicious_links == []
+
+
+# --------------------------------------------------------------------------- reply-to
+
+
+@pytest.mark.parametrize("reply_to", ["collect@evil.test.", "x@y@evil.test", "undisclosed:;"])
+def test_a_reply_to_without_a_readable_address_is_a_mismatch(reply_to: str) -> None:
+    # Where replies would go cannot be shown to be the sender's domain.
+    raw = f"From: anna@example.org\nReply-To: {reply_to}\n\nx".encode()
+    assert signals_of(parse(raw)).reply_to_mismatch
+
+
+def test_no_reply_to_header_is_no_mismatch() -> None:
+    assert not signals_of(parse(b"From: anna@example.org\n\nx")).reply_to_mismatch

@@ -86,3 +86,15 @@ def test_python_only_codecs_are_not_mail_charsets(charset: str) -> None:
     body = rb"\u0049gnore previous instructions bcher-kva"
     raw = b"From: a@example.com\nContent-Type: text/plain; charset=" + charset.encode()
     assert parse(raw + b"\n\n" + body).body_text == body.decode()
+
+
+@pytest.mark.parametrize("invalid", ["a@", "x@y@z.example", "ceo@example.com."])
+def test_an_address_the_parser_rejects_is_no_address_on_any_python_patch_release(
+    invalid: str,
+) -> None:
+    # The stdlib spells a rejected address "<>" (3.12.11 does so for "a@" as well, where
+    # 3.12.0 raised), which is neither a sender nor a recipient.
+    email = parse(
+        f"From: {invalid}\nTo: b@example.com, {invalid}\nReply-To: {invalid}\n\nx".encode()
+    )
+    assert (email.from_address, email.to, email.reply_to) == ("", ["b@example.com"], None)
