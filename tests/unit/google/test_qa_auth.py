@@ -18,6 +18,7 @@ def test_running_the_module_without_configuration_fails_cleanly() -> None:
     # Empty variables win over any .env; the cwd has no .env either. No browser flow runs.
     env = {
         "PATH": os.environ.get("PATH", ""),
+        "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
         "PYTHONDONTWRITEBYTECODE": "1",
         "GOOGLE_CLIENT_ID": "",
         "GOOGLE_CLIENT_SECRET": "",
