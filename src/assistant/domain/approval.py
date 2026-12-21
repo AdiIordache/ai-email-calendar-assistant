@@ -32,6 +32,7 @@ from assistant.domain.models import (
     Email,
     Signals,
     SlotProposal,
+    SlotStatus,
     TemplateId,
 )
 from assistant.domain.policy import label_names
@@ -171,6 +172,8 @@ def render_approval_request(
     lines += ["", "On approval the assistant will:"]
     for action in gated:
         lines += _describe(action, request, email, zone, links)
+    if proposal is not None:
+        lines += _alternatives(proposal, zone)
     if proposal is not None and proposal.notes:
         lines.append("")
         lines += [_field("Note", note, links=links) for note in proposal.notes]
@@ -284,6 +287,19 @@ def _describe_event(event: CalendarEvent, zone: ZoneInfo, links: _Links) -> list
     # Each address is capped on its own: the manager sees every person who gets invited.
     attendees = ", ".join(_shown(address) for address in event.attendees)
     lines.append(f"  Attendees: {attendees.strip() or 'none'}")
+    return lines
+
+
+def _alternatives(proposal: SlotProposal, zone: ZoneInfo) -> list[str]:
+    """For a counter-proposal, the free times the slot finder found, one line each.
+
+    Written by code, so the manager can check them against the times in the model's draft.
+    """
+    if proposal.status is not SlotStatus.COUNTER_PROPOSAL or not proposal.alternatives:
+        return []
+    lines = ["", "None of the proposed times is free. Free times found in your calendar:"]
+    for number, slot in enumerate(proposal.alternatives, start=1):
+        lines.append(f"Alternative {number}: {_span(slot.start, slot.end, zone)}")
     return lines
 
 
