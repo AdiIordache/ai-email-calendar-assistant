@@ -27,7 +27,7 @@ from httplib2.error import ServerNotFoundError  # type: ignore[import-untyped]
 
 from assistant.domain.models import Email, NewMessages, OutgoingEmail, SentMessage
 from assistant.google.transport import RequestNotRepeated
-from assistant.ports import GmailPort, PermanentError, TransientError
+from assistant.ports import GmailPort, NotFoundError, PermanentError, TransientError
 
 # Gmail system labels: their names are their ids. Every other name is a user label.
 SYSTEM_LABELS: Final = frozenset(
@@ -275,6 +275,10 @@ def _map_error(exc: Exception, operation: str) -> PermanentError | TransientErro
     return None
 
 
+def _gone(message_id: str) -> NotFoundError:
+    return NotFoundError(f"Gmail message {message_id} does not exist (any more)")
+
+
 # --------------------------------------------------------------------------- adapter
 
 
@@ -422,10 +426,15 @@ class GmailAdapter(GmailPort):
         )
 
     async def get_message(self, message_id: str) -> Email:
-        message = await self._execute(
-            self._users().messages().get(userId=self._user_id, id=message_id, format="raw"),
-            "messages.get",
-        )
+        try:
+            message = await self._execute(
+                self._users().messages().get(userId=self._user_id, id=message_id, format="raw"),
+                "messages.get",
+            )
+        except _ClientError as exc:
+            if exc.status == 404:
+                raise _gone(message_id) from exc
+            raise
         return self._parser(
             _decode_raw(message["raw"]),
             message_id=message_id,
@@ -468,6 +477,30 @@ class GmailAdapter(GmailPort):
     async def modify_labels(self, message_id: str, add: list[str], remove: list[str]) -> None:
         if not add and not remove:
             return
+        uses_user_labels = any(name not in SYSTEM_LABELS for name in (*add, *remove))
+        attempts = 2 if uses_user_labels else 1
+        for attempt in range(1, attempts + 1):
+            body = await self._label_change(add, remove)
+            if body is None:
+                return
+            try:
+                await self._execute(
+                    self._users().messages().modify(userId=self._user_id, id=message_id, body=body),
+                    "messages.modify",
+                )
+                return
+            except _ClientError as exc:
+                if exc.status in (400, 404) and attempt < attempts:
+                    # A cached label id may be stale: the label was deleted or renamed in
+                    # Gmail while the worker ran. Look the names up again, once.
+                    self._label_cache = None
+                    continue
+                if exc.status == 404:
+                    raise _gone(message_id) from exc
+                raise
+
+    async def _label_change(self, add: list[str], remove: list[str]) -> dict[str, list[str]] | None:
+        """The messages.modify body for these label names, or None when nothing changes."""
         add_ids = [await self._label_id_creating(name) for name in add]
         remove_ids: list[str] = []
         for name in remove:
@@ -476,12 +509,8 @@ class GmailAdapter(GmailPort):
             if label_id is not None:
                 remove_ids.append(label_id)
         if not add_ids and not remove_ids:
-            return
-        body = {"addLabelIds": _unique(add_ids), "removeLabelIds": _unique(remove_ids)}
-        await self._execute(
-            self._users().messages().modify(userId=self._user_id, id=message_id, body=body),
-            "messages.modify",
-        )
+            return None
+        return {"addLabelIds": _unique(add_ids), "removeLabelIds": _unique(remove_ids)}
 
     async def _labels(self, *, reload: bool = False) -> dict[str, str]:
         """Label ids by case-folded name, from one cached labels.list."""

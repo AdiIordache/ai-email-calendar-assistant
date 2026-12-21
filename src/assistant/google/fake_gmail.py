@@ -30,7 +30,7 @@ from assistant.google.gmail import (
     parse_history_cursor,
     recipient_address,
 )
-from assistant.ports import GmailPort, PermanentError
+from assistant.ports import GmailPort, NotFoundError, PermanentError
 
 _PORT_METHODS: Final = frozenset(
     {
@@ -247,7 +247,7 @@ class FakeGmail(GmailPort):
         try:
             return self._mailbox[message_id]
         except KeyError:
-            raise PermanentError(f"message {message_id} not found") from None
+            raise NotFoundError(f"message {message_id} not found") from None
 
     def _thread_ids(self) -> set[str]:
         return {stored.email.thread_id for stored in self._mailbox.values()}
