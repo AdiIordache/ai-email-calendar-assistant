@@ -63,6 +63,9 @@ async def test_two_exports_are_identical(tmp_path: Path) -> None:
     write_requests(tmp_path / "a", await _requests())
     write_requests(tmp_path / "b", await _requests())
     write_requests(tmp_path / "b", await _requests())  # again, over itself
+    (tmp_path / "a" / ".DS_Store").write_bytes(b"")
+    write_requests(tmp_path / "a", await _requests())
+    (tmp_path / "a" / ".DS_Store").unlink()
     assert _files(tmp_path / "a") == _files(tmp_path / "b")
 
 
