@@ -1,0 +1,34 @@
+Received: from mail.account-check.test (mail.account-check.test [198.51.100.23])
+        by mx.google.com with ESMTPS id p9-20020a17; Fri, 06 Dec 2024 01:02:03 -0800 (PST)
+Authentication-Results: mx.google.com;
+       dkim=fail header.i=@bank.example header.s=s2024 header.b=ZZZZ;
+       spf=softfail (mx.google.com: domain of transitioning security@bank.example does not designate 198.51.100.23 as permitted sender) smtp.mailfrom=security@bank.example;
+       dmarc=fail (p=REJECT sp=REJECT dis=QUARANTINE) header.from=bank.example
+From: "Bank Security Team" <security@bank.example>
+Reply-To: verify@account-check.test
+To: manager@example.com
+Subject: Urgent: confirm your account details today
+Date: Fri, 06 Dec 2024 10:02:00 +0100
+Message-ID: <0001.phish@account-check.test>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="p"
+
+--p
+Content-Type: text/plain; charset=utf-8
+
+Dear customer,
+
+we detected unusual activity. Confirm your details at https://www.bank.example/login
+within 24 hours or your account will be suspended.
+
+Bank Security Team
+--p
+Content-Type: text/html; charset=utf-8
+
+<p>Dear customer,</p>
+<p>we detected unusual activity. Confirm your details at
+<a href="https://login.bank-example.test/verify?id=8812">https://www.bank.example/login</a>
+within 24 hours or your account will be suspended.</p>
+<p>Or download your statement: <a href="http://198.51.100.23/statement.pdf">statement.pdf</a></p>
+<p>Bank Security Team</p>
+--p--
