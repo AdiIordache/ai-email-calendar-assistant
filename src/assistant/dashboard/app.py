@@ -28,6 +28,7 @@ from prometheus_client import CONTENT_TYPE_LATEST
 from starlette.convertors import Convertor, register_url_convertor
 from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from assistant.config import Settings, get_settings
 from assistant.dashboard.metrics import MetricsCache, render_metrics
@@ -49,7 +50,7 @@ from assistant.dashboard.query import (
     ListQuery,
     parse_list_query,
 )
-from assistant.dashboard.security import SecurityHeaders, security_headers
+from assistant.dashboard.security import AllowedHosts, SecurityHeaders, security_headers
 from assistant.dashboard.totals import NO_LABEL, WINDOW, is_urgent, summarize
 from assistant.domain.models import ApprovalStatus, AuditEntry, Outcome
 from assistant.ports import PermanentError, Store, TransientError
@@ -155,6 +156,11 @@ def _dashboard(request: Request) -> _Dashboard:
     return dashboard
 
 
+def _allowed_hosts(scope: Scope) -> frozenset[str] | None:
+    dashboard: _Dashboard | None = scope["app"].state.dashboard
+    return None if dashboard is None else dashboard.settings.dashboard_hosts()
+
+
 def _build_app(*, lifespan: Lifespan | None) -> FastAPI:
     app = FastAPI(
         title="Email assistant dashboard",
@@ -165,6 +171,8 @@ def _build_app(*, lifespan: Lifespan | None) -> FastAPI:
     )
     app.state.dashboard = None
     app.state.templates = _templates()
+    # Added first, so SecurityHeaders wraps it and a refusal carries the headers too.
+    app.add_middleware(AllowedHosts, allowed=_allowed_hosts)
     app.add_middleware(SecurityHeaders)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
