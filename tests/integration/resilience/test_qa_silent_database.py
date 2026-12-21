@@ -26,24 +26,34 @@ class Network:
         parts = conninfo_to_dict(dsn)
         self._dsn = dsn
         self._target = (str(parts.get("host") or "localhost"), int(parts.get("port") or 5432))
+        self._relays: set[asyncio.Task[None]] = set()
         self._writers: list[asyncio.StreamWriter] = []
         self.cut_at: bytes | None = None
         self.silent = False
 
     @contextlib.asynccontextmanager
     async def dsn(self) -> AsyncIterator[str]:
-        server = await asyncio.start_server(self._relay, "127.0.0.1", 0)
+        server = await asyncio.start_server(self._accept, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
         try:
             yield make_conninfo(self._dsn, host="127.0.0.1", port=port, sslmode="disable")
         finally:
             server.close()
+            for relay in self._relays:
+                relay.cancel()
+            await asyncio.gather(*self._relays, return_exceptions=True)
             for writer in self._writers:
                 writer.close()
+                with contextlib.suppress(OSError):
+                    await writer.wait_closed()
+
+    def _accept(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self._writers.append(writer)
+        self._relays.add(asyncio.create_task(self._relay(reader, writer)))
 
     async def _relay(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         upstream, to_server = await asyncio.open_connection(*self._target)
-        self._writers += [writer, to_server]
+        self._writers.append(to_server)
         await asyncio.gather(
             self._pump(reader, to_server, watch=True), self._pump(upstream, writer, watch=False)
         )
