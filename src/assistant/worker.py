@@ -83,9 +83,8 @@ from assistant.google.gmail import recipient_address
 from assistant.llm.factory import build_llm_client
 from assistant.logging_setup import JsonFormatter, configure_logging, secret_values
 from assistant.ports import PermanentError, Store, TransientError
-from assistant.resilience import Breakers, GuardedLLM, build_breakers
+from assistant.resilience import Breakers, GuardedLLM, OnChange, TransitionReason, build_breakers
 from assistant.store.postgres import Pool, create_pool, database_error
-from assistant.workflows import deps as workflow_deps
 from assistant.workflows.activities import Activities
 from assistant.workflows.contracts import POLL_SCHEDULE_ID, POLL_WORKFLOW
 from assistant.workflows.deps import Deps, build_deps, log_transition
@@ -185,10 +184,18 @@ class Connections:
 
 
 @asynccontextmanager
-async def connections(settings: Settings) -> AsyncIterator[Connections]:
+async def connections(
+    settings: Settings,
+    *,
+    on_circuit_change: OnChange | None = None,
+    on_failover: Callable[[str], None] | None = None,
+) -> AsyncIterator[Connections]:
     async with AsyncExitStack() as stack:
         try:
-            deps = await stack.enter_async_context(build_deps(settings))
+            building = build_deps(
+                settings, on_circuit_change=on_circuit_change, on_failover=on_failover
+            )
+            deps = await stack.enter_async_context(building)
         except ValueError as error:  # a setting that the resilience policies refuse
             raise PermanentError(str(error)) from None
         except TransientError as error:  # only the database is opened here
@@ -287,6 +294,48 @@ def _what_matters(schedule: Schedule) -> tuple[object, ...]:
 # --------------------------------------------------------------------------- metrics
 
 
+class Counters:
+    """What this process counts itself. They exist before the dependencies, which report
+    failovers and circuit changes to them, at any log level."""
+
+    def __init__(self) -> None:
+        self._registry = registry = CollectorRegistry(auto_describe=True)
+        self.polls = Counter(
+            "assistant_polls", "Finished polls of the inbox.", ["outcome"], registry=registry
+        )
+        self.activity_failures = Counter(
+            "assistant_activity_failures",
+            "Failed attempts of activities; most are retried.",
+            ["activity"],
+            registry=registry,
+        )
+        self.failovers = Counter(
+            "assistant_model_failovers",
+            "Model calls handed to the fallback model.",
+            registry=registry,
+        )
+        self.circuit_changes = Counter(
+            "assistant_circuit_changes",
+            "Changes of a circuit breaker caused by this process, by the new state.",
+            ["dependency", "state", "reason"],
+            registry=registry,
+        )
+
+    def polled(self, summary: PollSummary) -> None:
+        self.polls.labels(outcome=summary.outcome.value).inc()
+
+    def failed_over(self, _reason: str) -> None:
+        self.failovers.inc()
+
+    def circuit_changed(
+        self, name: str, _old: CircuitState, new: CircuitState, reason: TransitionReason
+    ) -> None:
+        self.circuit_changes.labels(dependency=name, state=new.value, reason=reason.value).inc()
+
+    def exposition(self) -> bytes:
+        return generate_latest(self._registry)
+
+
 class Metrics:
     """The gauges are read from the database and so the same in every worker; the counters
     are of this process."""
@@ -295,44 +344,19 @@ class Metrics:
         self,
         store: Store,
         breakers: BreakerStore,
+        counters: Counters | None = None,
         *,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._store, self._breakers, self._clock = store, breakers, clock
+        self._counters = counters or Counters()
         self._stored = MetricsCache(self._read_stored, clock)
         self._registry = CollectorRegistry(auto_describe=True)
-        self.polls = Counter(
-            "assistant_polls", "Finished polls of the inbox.", ["outcome"], registry=self._registry
-        )
-        self.activity_failures = Counter(
-            "assistant_activity_failures",
-            "Failed attempts of activities; most are retried.",
-            ["activity"],
-            registry=self._registry,
-        )
-        self.failovers = Counter(
-            "assistant_model_failovers",
-            "Model calls handed to the fallback model.",
-            registry=self._registry,
-        )
         self._database_up = Gauge(
             "assistant_database_up",
             "1 when the last read for these metrics worked; else the other gauges are absent.",
             registry=self._registry,
         )
-
-    def polled(self, summary: PollSummary) -> None:
-        self.polls.labels(outcome=summary.outcome.value).inc()
-
-    @contextmanager
-    def counting_failovers(self) -> Iterator[None]:
-        """Failovers are only reported as a log event, so they are counted from the log."""
-        handler, source = _OnFailover(self.failovers.inc), workflow_deps.logger
-        source.addHandler(handler)
-        try:
-            yield
-        finally:
-            source.removeHandler(handler)
 
     async def exposition(self) -> bytes:
         try:
@@ -340,7 +364,7 @@ class Metrics:
         except (TransientError, PermanentError):
             stored = b""
         self._database_up.set(1 if stored else 0)
-        return stored + generate_latest(self._registry)
+        return stored + generate_latest(self._registry) + self._counters.exposition()
 
     async def _read_stored(self) -> bytes:
         entries = await self._store.list_audit(limit=WINDOW)
@@ -410,24 +434,14 @@ def _effective_state(status: BreakerStatus | None) -> CircuitState:
             return status.state
 
 
-class _OnFailover(logging.Handler):
-    def __init__(self, count: Callable[[], None]) -> None:
-        super().__init__()
-        self._count = count
-
-    def emit(self, record: logging.LogRecord) -> None:
-        if '"event": "model_failover"' in record.getMessage():
-            self._count()
-
-
 class _CountFailures(Interceptor):
     """Counts the failed attempts of every activity."""
 
-    def __init__(self, metrics: Metrics) -> None:
-        self._metrics = metrics
+    def __init__(self, counters: Counters) -> None:
+        self._counters = counters
 
     def intercept_activity(self, next: ActivityInboundInterceptor) -> ActivityInboundInterceptor:
-        failures = self._metrics.activity_failures
+        failures = self._counters.activity_failures
 
         class Counting(ActivityInboundInterceptor):
             async def execute_activity(self, input: ExecuteActivityInput) -> Any:
@@ -498,46 +512,54 @@ def concurrent_activities(settings: Settings) -> int:
 
 async def run(settings: Settings, stop: asyncio.Event) -> None:
     """Everything the process does, until ``stop`` is set."""
-    async with connections(settings) as c:
+    counters = Counters()
+    opened = connections(
+        settings, on_circuit_change=counters.circuit_changed, on_failover=counters.failed_over
+    )
+    async with opened as c:
         missing = await pending_migrations(c.pool)
         if missing:
             raise PermanentError(f"the database misses {', '.join(missing)}: {_MIGRATE_HINT}")
         client = await connect_temporal(settings)
         await ensure_schedule(client, settings)
-        await serve(c.deps, c.breaker_store, client, stop)
+        await serve(c.deps, c.breaker_store, client, stop, counters)
 
 
 async def serve(
-    deps: Deps, breaker_store: BreakerStore, client: Client, stop: asyncio.Event
+    deps: Deps,
+    breaker_store: BreakerStore,
+    client: Client,
+    stop: asyncio.Event,
+    counters: Counters | None = None,
 ) -> None:
     """Run the workflows and activities, and the metrics endpoint, until ``stop`` is set. Then
     take no new work and let the running activities finish within ``GRACEFUL_STOP``."""
     settings = deps.settings
-    metrics = Metrics(deps.store, breaker_store, clock=deps.clock)
+    counters = counters or Counters()
+    metrics = Metrics(deps.store, breaker_store, counters, clock=deps.clock)
     worker = Worker(
         client,
         task_queue=settings.temporal_task_queue,
         workflows=[EmailWorkflow, PollInboxWorkflow],
         activities=[
             *Activities(deps).all(),
-            *PollerActivities(deps, on_poll=metrics.polled).all(),
+            *PollerActivities(deps, on_poll=counters.polled).all(),
         ],
-        interceptors=[_CountFailures(metrics)],
+        interceptors=[_CountFailures(counters)],
         max_concurrent_activities=concurrent_activities(settings),
         graceful_shutdown_timeout=GRACEFUL_STOP,
     )
     server = http_server(metrics_app(metrics, settings), settings.metrics_port)
-    with metrics.counting_failovers():
-        async with server as port, worker:
-            _log(
-                "worker_started",
-                task_queue=settings.temporal_task_queue,
-                poll_interval_seconds=settings.poll_interval_seconds,
-                model_provider=settings.llm_provider.value,
-                metrics_port=port,
-            )
-            await stop.wait()
-            _log("worker_stopping")
+    async with server as port, worker:
+        _log(
+            "worker_started",
+            task_queue=settings.temporal_task_queue,
+            poll_interval_seconds=settings.poll_interval_seconds,
+            model_provider=settings.llm_provider.value,
+            metrics_port=port,
+        )
+        await stop.wait()
+        _log("worker_stopping")
     _log("worker_stopped")
 
 

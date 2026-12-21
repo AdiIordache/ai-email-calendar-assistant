@@ -86,11 +86,12 @@ async def _growth(inbox: Inbox, machine: Machine) -> list[int]:
 async def test_a_senders_machine(
     temporal: WorkflowEnvironment, mark: str, new_thread: bool
 ) -> None:
+    """One automatic reply per thread; in new threads the daily limit per sender is the stop."""
     sender = "rep@one.example"
-    inbox = await started_inbox(temporal, llm=model())
+    inbox = await started_inbox(temporal, llm=model(), auto_reply_daily_limit=3)
     inbox.deliver(subject=f"[{mark}] x", from_address=sender, headers=dmarc_pass("one.example"))
     counts = await _growth(inbox, Machine(inbox, sender, new_thread=new_thread, body="Away."))
-    assert counts == [1] * ROUNDS
+    assert counts == ([1, 2, 3, 3, 3, 3] if new_thread else [1] * ROUNDS)
 
 
 @pytest.mark.parametrize("new_thread", [False, True])

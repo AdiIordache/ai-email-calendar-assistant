@@ -129,7 +129,8 @@ Prometheus text on `http://<worker>:9464/metrics` (`METRICS_PORT`; 0 takes any f
 | `assistant_database_up` | 0 when the database did not answer; the rows above are then missing |
 | `assistant_polls_total{outcome}` | this process |
 | `assistant_activity_failures_total{activity}` | this process; attempts, most of which are retried |
-| `assistant_model_failovers_total` | this process; not counted when `LOG_LEVEL` is above WARNING |
+| `assistant_model_failovers_total` | this process |
+| `assistant_circuit_changes_total{dependency,state,reason}` | this process; `state` is the new one |
 
 **With several workers** no port is published on the host. Scrape inside the compose network and let
 Prometheus find every worker (`dns_sd_configs` with the name `worker`, type `A`, port 9464). Add
@@ -154,7 +155,8 @@ code of the request (keep the subject). An unanswered request expires after
 **A circuit is open.** The dashboard shows which and why. With the reason `threshold` the provider
 is down or slow: wait, it is tried again by itself. Mail that was not routed yet waits for the end
 of the outage. An email workflow that is already running retries its step for
-`RETRY_BUDGET_SECONDS` (one hour); after that the email gets the `NeedsReview` label.
+`RETRY_BUDGET_SECONDS` (one hour), and once more for as long; after that, about two hours, the email
+gets the `NeedsReview` label.
 With `endpoint_error` a person must act: a rejected key, a missing model, an exhausted quota. Repair
 it, restart the worker if a variable changed, and see `docs/resilience.md` for closing a circuit
 by hand.
