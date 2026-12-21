@@ -120,8 +120,8 @@ trial lease 120 s.
 | 15 | Unknown breaker name | no row | call | admitted as closed; the row is created, closed with 0 failures |
 | 16 | Shared state between workers | two pools (two workers), closed | threshold failures through worker 1 | worker 2's next call is refused without calling the service |
 | 17 | Survives a restart | open since T | pool closed, new pool and breaker, call at T + 20 s | still open, refused with 40 s left: the period counts from the original opening |
-| 18 | Exactly one trial under concurrency | half-open with no lease, or open past its period | 50 concurrent admits on separate connections, 30 rounds | exactly one admitted, as the trial, in every round |
-| 19 | Concurrent failures at the threshold | closed, 0 failures | 20 concurrent failures from separate connections | opened exactly once; count = threshold; later failures ignored |
+| 18 | Exactly one trial under concurrency | open past its period, or half-open with an expired or a returned lease | 50 concurrent admits on separate connections, 30 rounds | exactly one admitted, as the trial, in every round |
+| 19 | Concurrent failures at the threshold | closed, 0 failures | 50 concurrent failures on separate connections, 30 rounds | opened exactly once; count = threshold; later failures ignored |
 | 20 | Memory store and PostgreSQL store agree | fresh breaker | random sequences of admits, results of every kind, releases, forced modes and clock steps (Hypothesis) | same admissions, same transitions, same snapshot |
 | 21 | Migration | empty schema, then migrated | apply `0003_circuit_breakers.sql` with the others, then again | no error; the table exists once |
 | 22 | `TimeoutError` or `ConnectionError` from the service | closed, 2 failures | call raises one | counted as a failure: open; the error propagates unchanged |
@@ -142,7 +142,7 @@ trial lease 120 s.
 | 37 | Forced open | `mode = forced_open`, closed | calls | every call refused; the service is never called; the state is not changed |
 | 38 | Forced closed | `mode = forced_closed`, open | calls that fail past the threshold | every call admitted; nothing recorded; back in `auto` the stored state is unchanged |
 | 39 | Store unavailable never counts | closed, store fails | many failing calls | every call reaches the service; nothing counted; one warning in the first minute, one more after a minute |
-| 40 | Breaker query slower than the timeout | another connection holds the breaker's row lock | call | fails open after the statement timeout: the service is called |
+| 40 | Breaker query slower than the timeout | another connection holds the breaker's row lock | call | fails open after the timeout: the service is called; the same when the server never answers at all |
 
 Failover (the `llm` and `llm_fallback` breakers around the two model clients):
 
@@ -161,7 +161,8 @@ Also tested: a Hypothesis state machine (`test_breaker_state_machine.py`) runs r
 interleavings of calls from two workers, outcomes of every kind and clock steps, and checks
 that no call is admitted while the circuit is open before its period ends, that two trials
 never hold a lease at once, that no lease leaks and that the stored row stays consistent;
-the guarded ports (`test_guarded_ports.py`); the retry policy (`test_retry_policy.py`).
+the guarded ports (`test_guarded_ports.py`); building the clients and breakers from the
+settings (`test_build.py`, `test_breaker_policy.py`); the retry policy (`test_retry_policy.py`).
 
 ## Seeing and changing the breaker state
 
@@ -201,8 +202,7 @@ steps look again at that pace. While forced closed nothing is counted.
 
 ## Background
 
-The choices follow the research notes in `.claude/research/failover-and-breakers.md`
-(2026-12-21): priority-ordered failover inside one attempt with one breaker per endpoint
+The choices follow a review of published practice (2026-12-21): priority-ordered failover inside one attempt with one breaker per endpoint
 (what the major gateways do for primary plus backup); a consecutive count bounded by a time
 window rather than a failure rate (rate-based breakers need more calls than this service
 makes); growing open periods against flapping; honouring a server-stated wait instead of

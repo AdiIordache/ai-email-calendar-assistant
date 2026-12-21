@@ -80,7 +80,8 @@ def test_a_wrapper_defines_every_method_of_its_protocol(protocol: type, guard: t
 @pytest.mark.parametrize(("protocol", "guard", "method"), EVERY_METHOD)
 async def test_arguments_and_result_pass_unchanged(protocol: type, guard: Any, method: str) -> None:
     guarding, store = breaker()
-    answer = object()
+    returns_nothing = inspect.signature(getattr(protocol, method)).return_annotation == "None"
+    answer = None if returns_nothing else object()
     inner = Inner(answer)
     names = parameters(protocol, method)
     arguments = [object() for _ in names]

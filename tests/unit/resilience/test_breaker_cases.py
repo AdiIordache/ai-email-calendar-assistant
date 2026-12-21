@@ -906,7 +906,7 @@ async def test_40_a_database_that_never_answers_fails_open_after_the_timeout() -
 
     class SilentPool:
         @contextlib.asynccontextmanager
-        async def connection(self, timeout: float) -> AsyncIterator[None]:
+        async def connection(self, **options: float) -> AsyncIterator[None]:
             await asyncio.Event().wait()
             yield
 
