@@ -23,6 +23,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from prometheus_client import CONTENT_TYPE_LATEST
+from starlette.convertors import Convertor, register_url_convertor
 from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
 
@@ -72,6 +73,22 @@ _ERROR_MESSAGES = {
     500: "Something went wrong while building this page.",
     503: "The database is unavailable. Try again in a moment.",
 }
+
+
+class _AnyText(Convertor[str]):
+    """A path parameter of any text. Starlette's own ``path`` stops at a line break, and a
+    message id is untrusted text, so its link must still lead to its page."""
+
+    regex = "(?s:.*)"
+
+    def convert(self, value: str) -> str:
+        return value
+
+    def to_string(self, value: str) -> str:
+        return value
+
+
+register_url_convertor("any_text", _AnyText())
 
 type Clock = Callable[[], datetime]
 type Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
@@ -147,7 +164,7 @@ def _build_app(*, lifespan: Lifespan | None) -> FastAPI:
 
     app.add_api_route("/", _overview, methods=_READ)
     app.add_api_route("/emails", _emails, methods=_READ)
-    app.add_api_route("/emails/{message_id:path}", _email, methods=_READ)
+    app.add_api_route("/emails/{message_id:any_text}", _email, methods=_READ)
     app.add_api_route("/approvals", _approvals, methods=_READ)
     app.add_api_route("/healthz", _health, methods=_READ)
     app.add_api_route("/readyz", _health, methods=_READ)
