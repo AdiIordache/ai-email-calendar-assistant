@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from assistant.domain.models import Email, Link
+from assistant.domain.models import SYS_SENT, Email, Link
 from assistant.llm.prompts import build_classify_request
 from assistant.mail.signals import compute_signals
-from assistant.pipeline import BODY_CUT_MARKER, SIGNAL_HEADERS, trim_email
+from assistant.pipeline import BODY_CUT_MARKER, KEPT_HEADERS, trim_email
 from evals.loader import CASES_DIR, load_cases
 
 from .support import FIXTURES_DIR, make_email, parse_raw
@@ -31,7 +31,7 @@ def _signals(email: Email) -> object:
 def _hostile_email() -> Email:
     """Well over 5 MB, spread over every field a sender controls."""
     junk_headers = {f"x-junk-{n}": "j" * 5_000 for n in range(200)}
-    kept = {name: "\n".join(["k" * 3_000] * 20) for name in SIGNAL_HEADERS}
+    kept = {name: "\n".join(["k" * 3_000] * 20) for name in KEPT_HEADERS}
     return make_email(
         subject="S" * 100_000,
         from_name="N" * 100_000,
@@ -76,7 +76,7 @@ def test_the_trimmed_copy_gives_the_same_classification_prompt(path: Path) -> No
     assert request(trim_email(email)) == request(email)
 
 
-def test_every_kept_header_is_one_the_signals_read() -> None:
+def test_every_kept_header_is_one_the_signals_or_the_router_read() -> None:
     triggers = {
         "authentication-results": "mx.google.com; dmarc=fail",
         "auto-submitted": "auto-replied",
@@ -87,7 +87,8 @@ def test_every_kept_header_is_one_the_signals_read() -> None:
         "x-autoreply": "yes",
         "x-autorespond": "yes",
     }
-    assert set(triggers) == set(SIGNAL_HEADERS)
+    # The router recognises mail the assistant sent by the SENT label and this header.
+    assert set(triggers) | {"x-assistant-key"} == set(KEPT_HEADERS)
     plain = _signals(make_email())
     for name, value in triggers.items():
         email = make_email(headers={name: value})
@@ -110,6 +111,16 @@ def test_headers_are_reduced_to_the_ones_the_signals_read() -> None:
         "authentication-results": GMAIL_RESULTS,
         "list-id": "<news.fernhill.example>",
     }
+
+
+def test_mail_the_assistant_sent_keeps_its_key() -> None:
+    key = "<a1b2c3d4e5f6.template_reply@northwind.example>"
+    email = make_email(
+        label_ids=[SYS_SENT],
+        headers={"x-assistant-key": key, "received": "from mail-sor-f41.google.com"},
+    )
+
+    assert trim_email(email).headers == {"x-assistant-key": key}
 
 
 def test_the_first_authentication_results_survive_a_flood_of_forged_ones() -> None:
