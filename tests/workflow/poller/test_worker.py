@@ -8,6 +8,7 @@ import logging
 import os
 import signal
 import socket
+import sys
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import suppress
@@ -110,6 +111,21 @@ async def test_the_process_ends_with_an_error_code_when_it_cannot_start(
     monkeypatch.setenv("METRICS_PORT", "none")
     assert worker.main([]) == 1
     assert "METRICS_PORT" in capsys.readouterr().err
+
+
+async def test_the_command_logs_why_it_cannot_start() -> None:
+    """Run as a module the code has another name, which must not hide its log lines."""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        *("-m", "assistant.worker"),
+        env=os.environ | {"GMAIL_ADDRESS": ""},
+        stdout=asyncio.subprocess.PIPE,
+    )
+    output, _ = await asyncio.wait_for(process.communicate(), 60)
+    line = json.loads(output)
+    assert process.returncode == 1
+    assert (line["level"], line["event"]) == ("CRITICAL", "worker_failed")
+    assert "GMAIL_ADDRESS" in line["error"]
 
 
 # --------------------------------------------------------------------------- schedule
