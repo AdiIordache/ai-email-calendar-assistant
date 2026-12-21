@@ -239,54 +239,59 @@ async def _snapshot(store: Store) -> list[Any]:
     ]
 
 
-@pytest.mark.parametrize("text", INJECTIONS + ODD_TEXT)
 @pytest.mark.parametrize("call", [pytest.param(c, id=n) for n, c in TEXT_CALLS.items()])
 async def test_qa_hostile_text_in_any_argument_is_only_ever_data(
-    store: Store, call: TextCall, text: str
+    store: Store, call: TextCall
 ) -> None:
     await store.set_cursor("100")
     await store.ledger_begin("k-1", "send")
     await store.save_approval(approval("req-1"))
     await store.upsert_audit(audit_entry("msg-seed"))
     await store.record_auto_reply("dana@example.com", NOW)
-    before = await _snapshot(store)
 
-    with contextlib.suppress(PermanentError):  # an unknown id; never anything else
-        await call(store, text)
+    for text in INJECTIONS + ODD_TEXT:
+        before = await _snapshot(store)
 
-    after = await _snapshot(store)
-    # Only the call's own row may have appeared or changed.
-    assert after[0] in (before[0], text)
-    assert after[1] is not None
-    assert after[1].kind == "send"
-    assert after[2] is not None
-    assert after[2].request_id == "req-1"
-    assert "req-1" in after[3]
-    assert "msg-seed" in after[4]
-    assert after[5] == NOW
+        with contextlib.suppress(PermanentError):  # an unknown id; never anything else
+            await call(store, text)
+
+        after = await _snapshot(store)
+        # Only the call's own row may have appeared or changed.
+        assert after[0] in (before[0], text), text
+        assert after[1] is not None
+        assert after[1].kind == "send"
+        assert after[2] is not None
+        assert after[2].request_id == "req-1"
+        assert "req-1" in after[3]
+        assert "msg-seed" in after[4]
+        assert after[5] == NOW
 
 
-@pytest.mark.parametrize("text", INJECTIONS + ODD_TEXT)
-async def test_qa_hostile_text_round_trips_exactly(store: Store, text: str) -> None:
-    await store.save_approval(
-        approval(text, token=text, approval_thread_id=text, summary=text, draft_body=text)
-    )
-    await store.upsert_audit(audit_entry(text, subject=text, error=text, from_address=text))
-    await store.ledger_begin(text, text)
-    await store.ledger_complete(text, {text: [text]})
-    await store.record_auto_reply(text, NOW)
+async def test_qa_hostile_text_round_trips_exactly(store: Store) -> None:
+    for text in INJECTIONS + ODD_TEXT:
+        await store.save_approval(
+            approval(text, token=text, approval_thread_id=text, summary=text, draft_body=text)
+        )
+        await store.upsert_audit(audit_entry(text, subject=text, error=text, from_address=text))
+        await store.ledger_begin(text, text)
+        await store.ledger_complete(text, {text: [text]})
+        await store.record_auto_reply(text, NOW)
 
-    assert await store.get_approval_by_token(text) == approval(
-        text, token=text, approval_thread_id=text, summary=text, draft_body=text
-    )
-    assert await store.get_approval_by_thread(text) is not None
-    entry = await store.get_audit(text)
-    assert entry is not None
-    assert (entry.subject, entry.error, entry.from_address) == (text, text, text)
-    ledger = await store.ledger_get(text)
-    assert ledger is not None
-    assert (ledger.kind, ledger.state, ledger.result) == (text, LedgerState.DONE, {text: [text]})
-    assert await store.last_auto_reply_at(text) == NOW
+        assert await store.get_approval_by_token(text) == approval(
+            text, token=text, approval_thread_id=text, summary=text, draft_body=text
+        ), text
+        assert await store.get_approval_by_thread(text) is not None
+        entry = await store.get_audit(text)
+        assert entry is not None
+        assert (entry.subject, entry.error, entry.from_address) == (text, text, text)
+        ledger = await store.ledger_get(text)
+        assert ledger is not None
+        assert (ledger.kind, ledger.state, ledger.result) == (
+            text,
+            LedgerState.DONE,
+            {text: [text]},
+        )
+        assert await store.last_auto_reply_at(text) == NOW
 
 
 async def test_qa_a_large_audit_entry_and_ledger_result_round_trip(store: Store) -> None:
