@@ -275,6 +275,54 @@ async def test_a_reply_joins_the_thread_it_names(gmail: FakeGmail) -> None:
     )
 
 
+async def test_a_reply_joins_through_references_and_any_reply_prefix(gmail: FakeGmail) -> None:
+    gmail.deliver(_inbound(thread_id="t1", subject="Meeting next week"))
+
+    sent = await gmail.send(
+        _mail(
+            thread_id="t1",
+            subject="AW: re:  Meeting   next week",
+            references=["<older@client.example.com>", "<inbound-1@client.example.com>"],
+        )
+    )
+
+    assert sent.thread_id == "t1"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({}, id="no In-Reply-To or References"),
+        pytest.param(
+            {"in_reply_to": "<elsewhere@client.example.com>"}, id="headers point elsewhere"
+        ),
+        pytest.param(
+            {"in_reply_to": "<inbound-1@client.example.com>", "subject": "Your invoice"},
+            id="different subject",
+        ),
+        pytest.param(
+            {"in_reply_to": "<inbound-1@client.example.com>", "subject": "Meeting next week 2"},
+            id="subject only starts the same",
+        ),
+    ],
+)
+async def test_a_reply_gmail_would_not_thread_starts_a_new_thread(
+    overrides: dict[str, Any], gmail: FakeGmail
+) -> None:
+    # Gmail adds a sent mail to threadId only when In-Reply-To or References name a
+    # message of that thread and the subjects match; otherwise it starts a new thread.
+    gmail.deliver(_inbound(thread_id="t1"))
+    other = gmail.deliver(
+        _inbound(thread_id="t2", rfc822_message_id="<elsewhere@client.example.com>")
+    )
+
+    sent = await gmail.send(_mail(thread_id="t1", **overrides))
+
+    assert sent.thread_id not in {"t1", gmail.messages[other].thread_id}
+    assert [email.message_id for email in gmail.threads[sent.thread_id]] == [sent.message_id]
+    assert [email.message_id for email in gmail.threads["t1"]] != [sent.message_id]
+
+
 async def test_a_mail_without_a_thread_starts_a_new_one(gmail: FakeGmail) -> None:
     gmail.deliver(_inbound(thread_id="t1"))
 
@@ -337,6 +385,15 @@ async def test_find_sent_finds_a_sent_mail_by_message_id(lookup: str, gmail: Fak
 async def test_find_sent_still_finds_a_trashed_mail(gmail: FakeGmail) -> None:
     sent = await gmail.send(_mail())
     await gmail.modify_labels(sent.message_id, ["TRASH"], ["SENT"])
+
+    assert await gmail.find_sent("<reply-1@assistant.example.com>") == sent
+
+
+async def test_find_sent_returns_the_newest_match(gmail: FakeGmail) -> None:
+    # Gmail search lists newest first and the adapter takes the first result. Two copies
+    # only exist when a mail with this Message-ID also came in, e.g. a send to the inbox.
+    gmail.deliver(_inbound(rfc822_message_id="<reply-1@assistant.example.com>"))
+    sent = await gmail.send(_mail())
 
     assert await gmail.find_sent("<reply-1@assistant.example.com>") == sent
 
@@ -465,6 +522,23 @@ async def test_a_reply_written_from_the_inbox_itself_can_carry_only_the_sent_lab
     reply_id = gmail.reply_from(OWN, "t1", "REJECT", labels=["SENT"])
 
     assert gmail.labels_of(reply_id) == {"SENT"}
+
+
+async def test_a_reply_can_carry_extra_headers(gmail: FakeGmail) -> None:
+    # An external manager's reply as the approval check sees it.
+    gmail.deliver(_inbound(thread_id="t1"))
+    verdict = "mx.google.com; dkim=pass header.i=@example.com; spf=pass; dmarc=pass"
+
+    reply_id = gmail.reply_from(
+        "manager@example.com",
+        "t1",
+        "APPROVE",
+        headers={"Authentication-Results": verdict, "In-Reply-To": "<other@example.com>"},
+    )
+
+    headers = gmail.messages[reply_id].headers
+    assert headers["authentication-results"] == verdict
+    assert headers["in-reply-to"] == "<other@example.com>"  # a given header wins
 
 
 async def test_replying_to_an_unknown_thread_is_refused(gmail: FakeGmail) -> None:
