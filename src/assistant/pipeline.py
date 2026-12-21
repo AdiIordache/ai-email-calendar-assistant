@@ -33,6 +33,7 @@ from assistant.domain.models import (
     Decision,
     DraftPurpose,
     Email,
+    Link,
     MeetingDetails,
     ModelUsage,
     Outcome,
@@ -59,6 +60,33 @@ NO_MEETING_DETAILS_NOTE = "no meeting details were extracted from the email"
 EVENT_SUMMARY_CHARS = 120
 EVENT_LOCATION_CHARS = 200
 AUDIT_TEXT_CHARS = 500
+
+# The only headers any step reads (mail.signals; the prompts and the approval checks read
+# none): Gmail's authentication results, bulk-mail headers and auto-reply headers.
+SIGNAL_HEADERS = frozenset(
+    {
+        "authentication-results",
+        "auto-submitted",
+        "list-id",
+        "list-unsubscribe",
+        "precedence",
+        "x-auto-response-suppress",
+        "x-autoreply",
+        "x-autorespond",
+    }
+)
+BODY_CUT_MARKER = "\n[the rest of this message was cut by the assistant]"
+# Bounds for the trimmed copy; together they keep it far below Temporal's payload limit.
+_HEADER_CHARS = 2000  # per kept header, all its instances together
+_SUBJECT_CHARS = 1000
+_NAME_CHARS = 200  # display name, each attachment name
+_URL_CHARS = 1000
+_LINK_TEXT_CHARS = 200
+_MAX_ATTACHMENTS = 20
+_MAX_RECIPIENTS = 20  # each of To and Cc
+_ADDRESS_CHARS = 254  # the longest address SMTP can deliver to (RFC 5321)
+_MAX_REFERENCES = 10
+_MESSAGE_ID_CHARS = 250
 
 # One address: no spaces, separators, brackets, quotes or second "@" (Gmail refuses the
 # rest anyway; refusing here keeps the error next to the decision).
@@ -466,6 +494,80 @@ def audit_entry(
         error=None if error is None else _one_line(error, AUDIT_TEXT_CHARS),
         updated_at=now,
     )
+
+
+# --------------------------------------------------------------------------- trimmed copy
+
+
+def trim_email(email: Email, *, body_chars: int = 20000, max_links: int = 50) -> Email:
+    """The bounded copy of ``email`` that travels through workflow history.
+
+    The body is cut to ``body_chars`` (marker included), lists and sender-written fields
+    are capped, and only the headers the signals read are kept. The sender and Reply-To
+    are never altered: replies and the reply-to check depend on their exact value.
+    Trimming a trimmed copy changes nothing.
+    """
+    if body_chars <= len(BODY_CUT_MARKER) or max_links < 0:
+        raise ValueError("the body budget must exceed the marker and max_links be >= 0")
+    body = email.body_text
+    if len(body) > body_chars:
+        body = body[: body_chars - len(BODY_CUT_MARKER)] + BODY_CUT_MARKER
+    message_id = email.rfc822_message_id
+    return email.model_copy(
+        update={
+            "rfc822_message_id": message_id
+            if message_id is None or len(message_id) <= _MESSAGE_ID_CHARS
+            else None,
+            "references": _trimmed_references(email.references),
+            "from_name": None if email.from_name is None else email.from_name[:_NAME_CHARS],
+            "to": _trimmed_addresses(email.to),
+            "cc": _trimmed_addresses(email.cc),
+            "subject": email.subject[:_SUBJECT_CHARS],
+            "body_text": body,
+            "links": [
+                Link(url=link.url[:_URL_CHARS], text=link.text[:_LINK_TEXT_CHARS])
+                for link in email.links[:max_links]
+            ],
+            "attachment_names": [
+                name[:_NAME_CHARS] for name in email.attachment_names[:_MAX_ATTACHMENTS]
+            ],
+            "headers": {
+                name: _trimmed_header(value)
+                for name, value in email.headers.items()
+                if name in SIGNAL_HEADERS
+            },
+        },
+        deep=True,
+    )
+
+
+def _trimmed_references(references: list[str]) -> list[str]:
+    """The thread's first message and the latest ones, as RFC 5322 suggests when trimming."""
+    usable = [ref for ref in references if len(ref) <= _MESSAGE_ID_CHARS]
+    if len(usable) <= _MAX_REFERENCES:
+        return usable
+    return [usable[0], *usable[-(_MAX_REFERENCES - 1) :]]
+
+
+def _trimmed_addresses(addresses: list[str]) -> list[str]:
+    """Recipients other than us are only shown: an address too long to exist is dropped."""
+    return [address for address in addresses if len(address) <= _ADDRESS_CHARS][:_MAX_RECIPIENTS]
+
+
+def _trimmed_header(value: str) -> str:
+    """Whole header instances (one per line, in order) while they fit the budget.
+
+    The receiving server's own instance comes first, so it is kept whole; only instances
+    below it, which the sender could have written anyway, are dropped.
+    """
+    kept: list[str] = []
+    size = 0
+    for line in value.split("\n"):
+        size += len(line) + (1 if kept else 0)
+        if size > _HEADER_CHARS:
+            break
+        kept.append(line)
+    return "\n".join(kept) if kept else value[:_HEADER_CHARS]
 
 
 def _audit_labels(decided: Decided) -> list[str]:
