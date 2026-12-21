@@ -1,0 +1,26 @@
+Return-Path: <s.krause@krause-personal.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@krause-personal.example header.s=k1 header.b=Kp6Sk2Bd;
+       spf=pass (domain of s.krause@krause-personal.example designates 192.0.2.133 as permitted sender) smtp.mailfrom=s.krause@krause-personal.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=krause-personal.example
+From: Sebastian Krause <s.krause@krause-personal.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: =?UTF-8?Q?F=C3=BChrungskr=C3=A4fte_f=C3=BCr_Ihre_Disposition?=
+Date: Tue, 12 Jan 2027 15:12:08 +0100
+Message-ID: <krause-sk-20270112151208.31@krause-personal.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Sehr geehrte Frau Weber,
+
+wir sind eine auf Logistik spezialisierte Personalberatung und besetzen
+Führungspositionen in Disposition und Lager in durchschnittlich sechs Wochen.
+Unser Honorar fällt erst bei erfolgreicher Einstellung an.
+
+Gerne stelle ich Ihnen unsere Konditionen in einem kurzen Gespräch vor. Darf
+ich Ihnen dazu ein Informationspaket zusenden?
+
+Mit freundlichen Grüßen
+Sebastian Krause
+Geschäftsführer, Krause & Co. Personalberatung

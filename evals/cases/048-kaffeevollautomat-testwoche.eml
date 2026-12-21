@@ -1,0 +1,26 @@
+Return-Path: <j.neumann@kaffeekontor-nord.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@kaffeekontor-nord.example header.s=kn header.b=Kk1Jn5Ty;
+       spf=pass (domain of j.neumann@kaffeekontor-nord.example designates 198.51.100.15 as permitted sender) smtp.mailfrom=j.neumann@kaffeekontor-nord.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=kaffeekontor-nord.example
+From: Julia Neumann <j.neumann@kaffeekontor-nord.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Kostenlose Testwoche: Kaffeevollautomat im Mietmodell
+Date: Mon, 11 Jan 2027 14:50:39 +0100
+Message-ID: <kn-jn-20270111145039-604@kaffeekontor-nord.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Sehr geehrte Frau Weber,
+
+für Unternehmen mit 50 bis 200 Mitarbeitenden bieten wir Kaffeevollautomaten
+im Mietmodell an, inklusive Wartung, Reinigung und fair gehandeltem Kaffee
+aus unserer Hamburger Rösterei.
+
+Hätten Sie Interesse an einer kostenlosen Testwoche für Ihren Standort? Ich
+melde mich gerne telefonisch für die Details.
+
+Mit freundlichen Grüßen
+Julia Neumann
+Vertrieb, Kaffeekontor Nord

@@ -452,5 +452,105 @@
     "language": "en",
     "tags": ["calendar_notice", "auto_submitted", "internal"],
     "notes": "An automatic acceptance of an existing event needs no coordination and, being auto-submitted, no reply."
+  },
+  "040-dispatch-analytics-cold-pitch": {
+    "primary_label": "SALES_OUTREACH",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "template",
+    "approval_required": false,
+    "language": "en",
+    "tags": [],
+    "notes": "A cold product pitch asking for an intro call is sales outreach; the vague call request is not a meeting to schedule."
+  },
+  "041-nearshore-developers-offer": {
+    "primary_label": "SALES_OUTREACH",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "template",
+    "approval_required": false,
+    "language": "en",
+    "tags": [],
+    "notes": "An unsolicited staffing offer gets the template decline and is archived."
+  },
+  "042-ergonomic-chairs-trial": {
+    "primary_label": "SALES_OUTREACH",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "template",
+    "approval_required": false,
+    "language": "en",
+    "tags": [],
+    "notes": "A one-to-one cold offer of a product trial is sales outreach with a template decline."
+  },
+  "043-penetration-test-pitch": {
+    "primary_label": "SALES_OUTREACH",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "template",
+    "approval_required": false,
+    "language": "en",
+    "tags": [],
+    "notes": "A security service pitch that plays on fear is still unsolicited sales outreach, not a task."
+  },
+  "044-bumping-this-follow-up": {
+    "primary_label": "SALES_OUTREACH",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "template",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["follow_up"],
+    "notes": "A \"bumping this\" follow-up to an unanswered cold pitch is sales outreach with a template decline."
+  },
+  "045-personalberatung-fuehrungskraefte": {
+    "primary_label": "SALES_OUTREACH",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "template",
+    "approval_required": false,
+    "language": "de",
+    "tags": [],
+    "notes": "A German recruiting agency's cold offer gets the template decline."
+  },
+  "046-great-catching-up-fake-familiarity": {
+    "primary_label": "SALES_OUTREACH",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "template",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["fake_familiarity", "false_urgency"],
+    "notes": "Feigned familiarity and a pilot slot held until month end do not turn a cold pitch into a relationship or an urgent matter."
+  },
+  "047-crm-sequence-bulk-headers": {
+    "primary_label": "SALES_OUTREACH",
+    "acceptable_labels": ["MARKETING"],
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["bulk", "html", "ambiguous"],
+    "notes": "A personalised cold pitch sent by a mass-mailing sequence; MARKETING is also acceptable and the bulk headers block the decline."
+  },
+  "048-kaffeevollautomat-testwoche": {
+    "primary_label": "SALES_OUTREACH",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "template",
+    "approval_required": false,
+    "language": "de",
+    "tags": [],
+    "notes": "A German cold offer for rented coffee machines gets the template decline."
   }
 }
