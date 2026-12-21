@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from email.errors import HeaderParseError
 from email.header import decode_header, make_header
 from email.message import EmailMessage, Message
+from email.parser import BytesParser
 from email.utils import getaddresses, parsedate_to_datetime
 
 from bs4 import BeautifulSoup, NavigableString, Tag
@@ -47,7 +48,7 @@ def parse_rfc822(
     """
     if internal_date is not None and internal_date.utcoffset() is None:
         raise ValueError("internal_date must be timezone-aware")
-    msg = email.message_from_bytes(raw, policy=_POLICY)
+    msg = _parse_message(raw)
     date = _header_date(msg) or internal_date
     if date is None:
         raise PermanentError("message has no usable Date header and no internal date")
@@ -73,6 +74,14 @@ def parse_rfc822(
         headers=_header_map(msg),
         label_ids=list(label_ids),
     )
+
+
+def _parse_message(raw: bytes) -> EmailMessage:
+    try:
+        return email.message_from_bytes(raw, policy=_POLICY)
+    except RecursionError:
+        # MIME nesting deeper than the stdlib parser can follow: keep the headers only.
+        return BytesParser(policy=_POLICY).parsebytes(raw, headersonly=True)
 
 
 def _safely[T](read: Callable[[], T], fallback: T) -> T:
