@@ -59,9 +59,7 @@ class FakeCalendar(CalendarPort):
     async def list_events(self, start: datetime, end: datetime) -> list[BusyEvent]:
         """Copies of the events overlapping the window, sorted by start."""
         self._raise_injected("list_events")
-        for value in (start, end):
-            if value.utcoffset() is None:
-                raise PermanentError("window bounds must be timezone-aware")
+        _require_aware(start, end)
         # Compared in UTC: datetimes sharing a ZoneInfo compare by wall clock, ignoring fold.
         window_start, window_end = _utc(start), _utc(end)
         overlapping = [
@@ -73,6 +71,7 @@ class FakeCalendar(CalendarPort):
     async def create_event(self, event: CalendarEvent) -> str:
         """Create the event once per id; it becomes busy time."""
         validate_event_id(event.event_id)
+        _require_aware(event.start, event.end)
         self._raise_injected("create_event")
         if all(existing.event_id != event.event_id for existing in self.created):
             self.created.append(event.model_copy(deep=True))
@@ -90,3 +89,9 @@ class FakeCalendar(CalendarPort):
 
 def _utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
+
+
+def _require_aware(*values: datetime) -> None:
+    """Refuse naive times with the error the real adapter raises."""
+    if any(value.utcoffset() is None for value in values):
+        raise PermanentError("calendar times must be timezone-aware")
