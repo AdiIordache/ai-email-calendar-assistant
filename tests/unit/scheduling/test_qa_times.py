@@ -409,3 +409,58 @@ def test_real_weekday_forms_are_still_checked(phrase: str, start_local: str) -> 
 
     assert (len(kept), kept_notes) == (1, [])
     assert (dropped, len(dropped_notes)) == ([], 1)
+
+
+# --------------------------------------------------------------------------------- horizon
+
+
+@pytest.mark.parametrize(
+    ("start_local", "kept"),
+    [
+        ("2027-01-05T09:00", True),  # exactly 365 days after the email
+        ("2027-01-05T09:01", False),
+        ("2062-03-01T10:00", False),
+        ("9999-12-25T10:00", False),
+    ],
+)
+def test_a_start_more_than_365_days_after_the_email_is_dropped_with_a_note(
+    start_local: str, kept: bool
+) -> None:
+    slots, notes = resolve(proposal(start_local, phrase="some day"))
+
+    assert len(slots) == (1 if kept else 0)
+    if not kept:
+        assert len(notes) == 1
+        assert "'some day'" in notes[0]
+        assert "more than 365 days after the email" in notes[0]
+
+
+# --------------------------------------------------------------------------------- stated ends
+
+
+@pytest.mark.parametrize(
+    ("end_local", "kept_end"),
+    [
+        ("2026-03-10T10:05", "2026-03-10T10:05"),  # 5 minutes
+        ("2026-03-10T18:00", "2026-03-10T18:00"),  # 480 minutes
+        ("2026-03-10T10:01", None),  # 1 minute
+        ("2026-03-10T10:04", None),
+        ("2026-03-10T18:01", None),  # 481 minutes
+        ("2027-03-10T10:00", None),  # a year
+    ],
+)
+def test_a_stated_end_must_give_5_to_480_minutes(end_local: str, kept_end: str | None) -> None:
+    slots, notes = resolve(
+        proposal("2026-03-10T10:00", end_local=end_local, phrase="10 until whenever"), duration=45
+    )
+
+    (slot,) = slots
+    if kept_end is not None:
+        assert slot.end == datetime.fromisoformat(kept_end).replace(tzinfo=BERLIN)
+        assert notes == []
+    else:
+        assert slot.end == datetime(2026, 3, 10, 10, 45, tzinfo=BERLIN)
+        assert len(notes) == 1
+        assert "'10 until whenever'" in notes[0]
+        assert "5 to 480 minutes" in notes[0]
+        assert "used 45 minutes" in notes[0]
