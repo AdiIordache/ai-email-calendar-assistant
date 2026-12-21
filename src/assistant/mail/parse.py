@@ -23,6 +23,7 @@ from typing import Any, cast
 from bs4 import BeautifulSoup, NavigableString, PageElement, Tag
 
 from assistant.domain.models import Email, Link
+from assistant.mail.signals import domain_of, registrable_domain, resolve_link
 from assistant.ports import PermanentError
 
 
@@ -76,7 +77,7 @@ def parse_rfc822(
         references=_references(msg),
         from_name=from_name or None,
         from_address=from_address,
-        reply_to=_reply_to(msg),
+        reply_to=_reply_to(msg, from_address),
         to=[address for _, address in _addresses(msg, "To")],
         cc=[address for _, address in _addresses(msg, "Cc")],
         subject=_decoded("Subject", _first(msg, "Subject")).strip(),
@@ -171,22 +172,36 @@ def _clean(text: str) -> str:
 def _addresses(msg: Message, name: str) -> list[tuple[str, str]]:
     """(display name, lower-cased address) for each address in every ``name`` header.
     Addresses the parser rejects are left out; it spells them "<>"."""
+    return [pair for pair in _all_addresses(msg, name) if pair[1] != _UNREADABLE]
+
+
+_UNREADABLE = "<>"
+
+
+def _all_addresses(msg: Message, name: str) -> list[tuple[str, str]]:
+    """As _addresses, with "<>" for each address the parser rejects."""
     pairs: list[tuple[str, str]] = []
     for raw in _raw_values(msg, name):
         for display_name, address in _header_addresses(name, raw):
-            cleaned = _one_line(address).strip().lower()
-            if cleaned and cleaned != "<>":
+            if cleaned := _one_line(address).strip().lower():
                 pairs.append((_one_line(display_name).strip(), cleaned))
     return pairs
 
 
-def _reply_to(msg: Message) -> str | None:
-    """The first Reply-To address; "<>" when the header is there but holds none that can be
-    read, so that it does not pass for a message without a Reply-To."""
-    addresses = _addresses(msg, "Reply-To")
-    if addresses:
-        return addresses[0][1]
-    return "<>" if any(value.strip() for value in _raw_values(msg, "Reply-To")) else None
+def _reply_to(msg: Message, sender: str) -> str | None:
+    """The first Reply-To address outside the sender's organisation, because a reply goes to
+    all of them, else the first one. "<>" when nothing is outside but something cannot be
+    read, so that it does not pass for a harmless or missing Reply-To."""
+    addresses = [address for _, address in _all_addresses(msg, "Reply-To")]
+    if not addresses:
+        present = any(value.strip() for value in _raw_values(msg, "Reply-To"))
+        return _UNREADABLE if present else None
+    home = registrable_domain(domain_of(sender))
+    readable = [address for address in addresses if address != _UNREADABLE]
+    outside = [a for a in readable if registrable_domain(domain_of(a)) != home]
+    if outside:
+        return outside[0]
+    return addresses[0] if len(readable) == len(addresses) else _UNREADABLE
 
 
 def _header_addresses(name: str, raw: str) -> list[tuple[str, str]]:
@@ -238,17 +253,23 @@ class _Body:
 
 def _read_body(msg: EmailMessage) -> _Body:
     """Text, links and attachment names. The text is the text/plain body, or the readable
-    text of the HTML body when there is no plain text. Links are the HTML anchors plus the
+    text of the HTML body when there is no plain text. Links are the HTML targets plus the
     bare URLs in that text. Attachments contribute their filenames only."""
     leaves = _leaf_parts(msg)
     plain = _text_part(leaves, "text/plain")
     html = _text_part(leaves, "text/html")
     text = _normalise_plain(_part_text(plain)) if plain is not None else ""
     anchors: list[Link] = []
+    base = ""
     bare_urls = _bare_urls(text)
     if html is not None:
-        rendering = _render(_visible_soup(_part_text(html).replace("\x00", "")))
+        soup = _soup(_part_text(html).replace("\x00", ""))
+        base = _base_href(soup)
+        _drop_invisible(soup)
+        rendering = _render(soup)
         anchors = rendering.anchors
+        if len(base) > _MAX_BASE:
+            anchors, base = [Link(url=base), *anchors], ""
         if not text:
             text, bare_urls = rendering.text, rendering.unlinked_urls
     names = [
@@ -256,8 +277,10 @@ def _read_body(msg: EmailMessage) -> _Body:
         for part in leaves
         if part is not plain and part is not html and (name := _filename(part))
     ]
-    links = _unique([*anchors, *(Link(url=url) for url in bare_urls)])
-    return _Body(text=text, links=links[:_MAX_LINKS], attachment_names=names)
+    links = _unique([*anchors, *(Link(url=url) for url in bare_urls)])[:_MAX_LINKS]
+    if base:
+        links = [Link(url=resolve_link(link.url, base), text=link.text) for link in links]
+    return _Body(text=text, links=links, attachment_names=names)
 
 
 def _leaf_parts(msg: EmailMessage) -> list[EmailMessage]:
@@ -328,7 +351,10 @@ def _filename(part: EmailMessage) -> str:
 
 # --------------------------------------------------------------------------- links
 
-_MAX_LINKS = 50
+# trim_email makes the short list for the model; the signals should see every link.
+_MAX_LINKS = 1000
+# A longer <base href> is reported as a link of its own instead of being copied into each.
+_MAX_BASE = 2000
 _BARE_URL = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 _SENTENCE_PUNCTUATION = ".,;:!?"
 _OPENERS = {")": "(", "]": "["}
@@ -392,18 +418,26 @@ _IMPORTANT = re.compile(r"\s*!\s*important$")
 _WHITESPACE = re.compile(r"\s+")
 
 
-def _visible_soup(html: str) -> BeautifulSoup:
-    """Parsed HTML without what a reader never sees: scripts, styles, the head and hidden
-    elements. Hidden text is a common way to smuggle instructions to a model.
+def _soup(html: str) -> BeautifulSoup:
+    """Parsed HTML. A repeated attribute keeps its first value, as in browsers: otherwise a
+    second href or style would decide what the model sees while the first decides what the
+    reader sees."""
+    return BeautifulSoup(html, "html.parser", on_duplicate_attribute="ignore")
 
-    A repeated attribute keeps its first value, as in browsers: otherwise a second href or
-    style would decide what the model sees while the first decides what the reader sees.
-    """
-    soup = BeautifulSoup(html, "html.parser", on_duplicate_attribute="ignore")
+
+def _base_href(soup: BeautifulSoup) -> str:
+    """The address relative links start from: the first <base> that has an href."""
+    base = soup.find("base", href=True)
+    href = base.get("href") if isinstance(base, Tag) else None
+    return href.strip() if isinstance(href, str) else ""
+
+
+def _drop_invisible(soup: BeautifulSoup) -> None:
+    """Remove what a reader never sees: scripts, styles, the head and hidden elements.
+    Hidden text is a common way to smuggle instructions to a model."""
     for tag in [*soup.find_all(_DROPPED_TAGS), *soup.find_all(_is_hidden)]:
         if not tag.decomposed:
             tag.decompose()
-    return soup
 
 
 def _is_hidden(tag: Tag) -> bool:
@@ -470,6 +504,7 @@ def _render(soup: BeautifulSoup) -> _Rendering:
                 target = node.get("href") if node.name == "a" else None
                 if isinstance(target, str):
                     open_anchor = (node, target, len(chunks))
+                anchors.extend(_other_target(node))
                 stack.append((node, True))
                 stack.extend((child, False) for child in reversed(node.contents))
         elif type(node) is NavigableString:  # not comments, doctypes or CDATA
@@ -482,8 +517,26 @@ def _render(soup: BeautifulSoup) -> _Rendering:
     )
 
 
+# Clickable targets besides <a href>: the element, its attribute and the text it shows.
+_OTHER_TARGETS = {
+    "area": ("href", "alt"),
+    "form": ("action", None),
+    "button": ("formaction", None),
+    "input": ("formaction", None),
+}
+
+
+def _other_target(tag: Tag) -> list[Link]:
+    attribute, label = _OTHER_TARGETS.get(tag.name, (None, None))
+    target = tag.get(attribute) if attribute else None
+    text = tag.get(label) if label else None
+    if not isinstance(target, str):
+        return []
+    return _anchor_link(target, [text] if isinstance(text, str) else [])
+
+
 def _anchor_link(href: str, chunks: list[str]) -> list[Link]:
-    """The anchor as a link, or nothing for an empty or mailto: target."""
+    """The target as a link, or nothing for an empty or mailto: target."""
     url = href.strip()
     if not url or url.lower().startswith("mailto:"):
         return []
