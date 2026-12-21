@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 
 import pytest
 from temporalio.testing import WorkflowEnvironment
 
+from assistant.config import Settings
 from assistant.domain import ids
 from assistant.domain.models import (
     ActionStatus,
     ApprovalStatus,
     ApprovalVerdict,
     LedgerState,
+    LLMRequest,
     Outcome,
 )
-from assistant.ports import TransientError
+from assistant.ports import EndpointUnavailableError, TransientError
 from assistant.resilience import (
     BreakerPolicy,
     CircuitBreaker,
@@ -25,11 +28,12 @@ from assistant.resilience import (
     PostgresBreakerStore,
 )
 from assistant.store.postgres import Pool, PostgresStore
+from assistant.workflows import deps as deps_module
 from assistant.workflows.activities import Activities
 from assistant.workflows.deps import build_deps
-from tests.unit.pipeline.support import make_settings
+from tests.unit.pipeline.support import make_classification, make_settings
 from tests.workflow.harness import Run, statuses
-from tests.workflow.support import SENDER, ObservedPostgresStore
+from tests.workflow.support import SENDER, ObservedPostgresStore, RoleLLM
 from tests.workflow.test_deps import COMPLETE
 from tests.workflow.test_workflow_approval import meeting_run
 
@@ -111,3 +115,43 @@ async def test_the_production_dependencies_are_guarded_and_close_their_pool(dsn:
 
     with pytest.raises(TransientError):
         await deps.store.get_audit("nothing-yet")
+
+
+async def test_circuit_changes_and_failovers_reach_the_callbacks_at_any_log_level(
+    pool: Pool, dsn: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The primary rejects the key; LOG_LEVEL=ERROR hides both log lines."""
+
+    def model(settings: Settings, **_: object) -> RoleLLM:
+        if settings.llm_model == "primary":
+            return RoleLLM(EndpointUnavailableError("key rejected"))
+        return RoleLLM(make_classification())
+
+    monkeypatch.setattr(deps_module, "build_llm_client", model)
+    changes: list[tuple[str, ...]] = []
+    failovers: list[str] = []
+    settings = make_settings(
+        **COMPLETE | {"database_url": dsn, "llm_model": "primary"},
+        llm_fallback_provider="openai",
+        llm_fallback_model="fallback",
+    )
+    request = LLMRequest(
+        purpose="classify",
+        system="",
+        user="",
+        schema_name="x",
+        json_schema={},
+        prompt_version="v",
+    )
+
+    with caplog.at_level(logging.ERROR):
+        async with build_deps(
+            settings,
+            on_circuit_change=lambda *change: changes.append(change),
+            on_failover=failovers.append,
+        ) as deps:
+            await deps.llm.complete(request)
+
+    assert changes == [("llm", "closed", "open", "endpoint_unavailable")]
+    assert len(failovers) == 1
+    assert caplog.records == []
