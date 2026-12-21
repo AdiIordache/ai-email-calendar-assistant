@@ -23,19 +23,69 @@ def compute_signals(
     ``auth_serv_id`` names the receiving server whose Authentication-Results header is
     trusted; every other instance may have been written by the sender.
     """
-    spf, dkim, dmarc = _authentication(
-        email.headers.get("authentication-results", ""), auth_serv_id
-    )
+    headers = email.headers
+    spf, dkim, dmarc = _authentication(headers.get("authentication-results", ""), auth_serv_id)
+    sender_domain = _domain_of(email.from_address)
+    own = own_address.strip().lower()
     return Signals(
-        sender_domain=_domain_of(email.from_address),
+        sender_domain=sender_domain,
+        # A spoofed internal From must not earn internal trust.
+        sender_is_internal=dmarc is not AuthResult.FAIL
+        and _is_internal(sender_domain, internal_domains),
+        sender_is_noreply=_NO_REPLY.search(email.from_address.rpartition("@")[0]) is not None,
+        is_from_self=bool(own) and email.from_address == own,
+        is_bulk=_is_bulk(headers),
+        is_auto_submitted=_is_auto_submitted(headers),
         spf=spf,
         dkim=dkim,
         dmarc=dmarc,
     )
 
 
+# --------------------------------------------------------------------------- sender
+
+# A no-reply style name as the whole local part or one of its separated words.
+_NO_REPLY = re.compile(
+    r"(?:^|[-_.+])"
+    r"(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|mailer[-_.]?daemon|postmaster|bounces?|notifications?)"
+    r"(?:$|[-_.+])",
+    re.IGNORECASE,
+)
+_BULK_PRECEDENCE = frozenset({"bulk", "list", "junk"})
+_AUTO_REPLY_HEADERS = ("x-auto-response-suppress", "x-autoreply", "x-autorespond")
+
+
 def _domain_of(address: str) -> str:
     return address.rpartition("@")[2] if "@" in address else ""
+
+
+def _is_internal(domain: str, internal_domains: list[str]) -> bool:
+    domain = domain.lower().rstrip(".")
+    for internal in internal_domains:
+        parent = internal.strip().lower().strip(".")
+        if parent and (domain == parent or domain.endswith(f".{parent}")):
+            return True
+    return False
+
+
+def _is_bulk(headers: dict[str, str]) -> bool:
+    if "list-unsubscribe" in headers or "list-id" in headers:
+        return True
+    values = headers.get("precedence", "").split("\n")
+    return any(value.strip().lower() in _BULK_PRECEDENCE for value in values)
+
+
+def _is_auto_submitted(headers: dict[str, str]) -> bool:
+    if any(name in headers for name in _AUTO_REPLY_HEADERS):
+        return True
+    if "auto-submitted" not in headers:
+        return False
+    # The keyword is the first token; parameters and comments may follow.
+    keywords = (
+        re.split(r"[\s;(]", value.strip(), maxsplit=1)[0]
+        for value in headers["auto-submitted"].split("\n")
+    )
+    return any(keyword.lower() != "no" for keyword in keywords)
 
 
 # --------------------------------------------------------------------------- authentication
