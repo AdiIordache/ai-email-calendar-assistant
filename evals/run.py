@@ -31,8 +31,8 @@ from assistant.llm.prompts import PROMPT_VERSION
 from assistant.ports import LLMClient, PermanentError
 from evals.loader import EVALS_DIR, EvalCase, EvalContext, load_cases, load_context
 from evals.runner import (
-    ANSWER_SUFFIX,
     FILES_PROVIDER,
+    INDEX_SUFFIX,
     AnswerFile,
     Budget,
     BudgetExceededError,
@@ -43,11 +43,13 @@ from evals.runner import (
     ResultsFile,
     RunnerError,
     RunResults,
+    answer_path,
     check_request_files,
     check_same_run,
     drafts_to_do,
     estimate_input_tokens,
     eval_settings,
+    index_path,
     meets_bar,
     prepare,
     prepare_draft,
@@ -177,6 +179,7 @@ class _App:
         requests = {case.case_id: (await self._prepare(case)).request for case in self._cases}
         write_requests(out, requests)
         print(f"{len(requests)} requests (prompt version {PROMPT_VERSION}) written to {out}")
+        print(f"which request is which case: {index_path(out)} (keep it away from who answers)")
         return OK
 
     async def import_answers(
@@ -190,7 +193,7 @@ class _App:
         runs = [
             await run_case(
                 case,
-                AnswerFile(answers / f"{case.case_id}{ANSWER_SUFFIX}", model=model),
+                AnswerFile(answer_path(answers, requests[case.case_id]), model=model),
                 self._settings,
                 self._context,
             )
@@ -213,7 +216,7 @@ class _App:
         self._check_answers(answers, requests)
         for run in file.results.cases:
             if run.case_id in requests:
-                llm = AnswerFile(answers / f"{run.case_id}{ANSWER_SUFFIX}", model=model)
+                llm = AnswerFile(answer_path(answers, requests[run.case_id]), model=model)
                 case = self._by_id[run.case_id]
                 file.add(await run_draft(case, run, llm, self._settings, self._context))
         return self.report(file.results, report)
@@ -378,6 +381,8 @@ def _run_name(value: str) -> str:
     """The name becomes a file name, so nothing that could leave the results folder."""
     if _RUN_NAME.fullmatch(value) is None:
         raise argparse.ArgumentTypeError("use letters, digits, dots, dashes and underscores")
+    if f"{value}.json".endswith(INDEX_SUFFIX):
+        raise argparse.ArgumentTypeError(f"{value}.json is the name of an export's index")
     return value
 
 
