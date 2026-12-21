@@ -116,6 +116,7 @@ _FILE_EXTENSIONS = frozenset({
 _SPECIAL_SCHEMES = frozenset({"http", "https", "ftp", "ws", "wss"})
 _SCHEME = re.compile(r"([a-z][a-z0-9+.-]*):", re.IGNORECASE)
 _HTTP_SCHEME = re.compile(r"https?://", re.IGNORECASE)
+_PROTOCOL_RELATIVE = re.compile(r"[/\\]{2}")
 _AUTHORITY_END = re.compile(r"[/\\?#]")
 _URL_NOISE = re.compile(r"[\t\n\r]")
 _C0_AND_SPACE = "".join(chr(code) for code in range(0x21))
@@ -172,8 +173,8 @@ def _target(url: str) -> _Target | None:
             rest = rest[2:]
         else:
             return None
-    elif url.startswith("//"):
-        rest = url[2:]
+    elif _PROTOCOL_RELATIVE.match(url):  # against a web mail page "\" is read as "/"
+        rest = url.lstrip("/\\")
     else:
         return None
     authority = _AUTHORITY_END.split(rest, maxsplit=1)[0]
