@@ -2,19 +2,23 @@
 
 The googleapiclient resource is synchronous and not thread-safe, so each operation runs
 whole in one worker thread while holding one lock: two calls never use it at once, even
-when the caller of one of them is cancelled. Google errors are mapped to
-``TransientError`` (worth retrying) or ``PermanentError``; messages carry the status and
-reason only, never the calendar id or the request URL.
+when the caller of one of them is cancelled.
+
+Google errors are mapped to the port's classes: ``TransientError`` (rate limits, 5xx,
+network trouble), ``EndpointUnavailableError`` (an exhausted quota or a refused sign-in, which
+a person must fix) or ``PermanentError``. Messages carry the status and reason only, never
+the calendar id or the request URL, and the Google error is not chained, because it holds
+that URL.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import http.client
 import json
 import logging
 import re
-import ssl
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, tzinfo
 from typing import Any
@@ -25,20 +29,30 @@ from google.auth import exceptions as auth_exceptions
 from googleapiclient.errors import HttpError
 
 from assistant.domain.models import BusyEvent, CalendarEvent
-from assistant.ports import CalendarPort, PermanentError, TransientError
+from assistant.llm.errors import retry_after_seconds
+from assistant.ports import (
+    CalendarPort,
+    EndpointUnavailableError,
+    PermanentError,
+    TransientError,
+)
 
 logger = logging.getLogger(__name__)
 
 SEND_UPDATES_VALUES = ("all", "externalOnly", "none")
 _EVENT_ID = re.compile(r"[a-v0-9]{5,1024}")
-_RETRYABLE_STATUSES = frozenset({408, 429})
+MAX_PAGES = 100
 _RATE_LIMIT_REASONS = frozenset(
     {"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"}
 )
-_TRANSIENT_ERRORS: tuple[type[BaseException], ...] = (
-    TimeoutError,
-    ConnectionError,
-    ssl.SSLError,
+_QUOTA_REASONS = frozenset({"quotaExceeded", "dailyLimitExceeded"})
+_SIGN_IN_AGAIN = (
+    "the Google sign-in must be repeated: run `make auth` and update GOOGLE_REFRESH_TOKEN"
+)
+# OSError covers timeouts, refused and reset connections, unreachable networks and TLS errors.
+_NETWORK_ERRORS: tuple[type[BaseException], ...] = (
+    OSError,
+    http.client.HTTPException,
     httplib2.error.ServerNotFoundError,
     auth_exceptions.TransportError,
 )
@@ -51,6 +65,11 @@ def validate_event_id(event_id: str) -> None:
             f"invalid calendar event id {event_id[:40]!r}: "
             "use 5 to 1024 characters from a-v and 0-9"
         )
+
+
+def deleted_event_error(event_id: str) -> PermanentError:
+    """Google keeps a deleted event's id taken; creating it again would undo the deletion."""
+    return PermanentError(f"calendar event {event_id} was deleted and will not be re-created")
 
 
 class CalendarAdapter(CalendarPort):
@@ -73,11 +92,27 @@ class CalendarAdapter(CalendarPort):
         return await self._run("list events", lambda: self._list_events(start, end))
 
     async def create_event(self, event: CalendarEvent) -> str:
-        """Insert the event under its own id; an event that already has the id is success."""
+        """Insert the event under its own id; an event that already has the id is success.
+
+        A deleted event with the id is a ``PermanentError``: it is not created again.
+        """
         validate_event_id(event.event_id)
         _require_aware(event.start, "event start")
         _require_aware(event.end, "event end")
         return await self._run("create event", lambda: self._create_event(event))
+
+    async def event_exists(self, event_id: str) -> bool:
+        """True when an event with this id exists and is not cancelled (deleted)."""
+        validate_event_id(event_id)
+        return await self._run("read event", lambda: self._event_exists(event_id))
+
+    async def calendar_timezone(self) -> str | None:
+        """The calendar's own time zone name, None when Google gives none. Not in the port.
+
+        Read from an events listing: ``calendars.get`` needs a scope the assistant does not
+        ask for.
+        """
+        return await self._run("read time zone", self._calendar_timezone)
 
     async def _run[T](self, operation: str, work: Callable[[], T]) -> T:
         async with self._lock:
@@ -91,7 +126,8 @@ class CalendarAdapter(CalendarPort):
                 mapped = _map_error(operation, exc)
                 if mapped is None:
                     raise
-                raise mapped from exc
+            # Raised outside the handler, so the Google error is neither cause nor context.
+            raise mapped
 
     # ----------------------------------------------------------------- in the worker thread
 
@@ -104,7 +140,8 @@ class CalendarAdapter(CalendarPort):
             "orderBy": "startTime",
         }
         events: list[BusyEvent] = []
-        while True:
+        seen: set[str] = set()
+        for _ in range(MAX_PAGES):
             response = self._service.events().list(**query).execute()
             zone = _calendar_zone(response.get("timeZone"))
             for item in response.get("items", []):
@@ -114,7 +151,12 @@ class CalendarAdapter(CalendarPort):
             token = response.get("nextPageToken")
             if not token:
                 return events
+            if token in seen:
+                raise TransientError("Google Calendar list events failed: repeated page token")
+            seen.add(token)
             query["pageToken"] = token
+        # A partial list would show busy time as free, so it is an error, not a result.
+        raise PermanentError(f"Google Calendar list events failed: more than {MAX_PAGES} pages")
 
     def _create_event(self, event: CalendarEvent) -> str:
         body: dict[str, Any] = {
@@ -137,13 +179,39 @@ class CalendarAdapter(CalendarPort):
         request = self._service.events().insert(
             calendarId=self._calendar_id, body=body, sendUpdates=self._send_updates
         )
+        id_taken = False
         try:
             request.execute()
         except HttpError as exc:
             if _status(exc) != 409:
                 raise
+            id_taken = True
+        if id_taken:
+            if not self._event_exists(event.event_id):
+                raise deleted_event_error(event.event_id)
             logger.info("calendar event %s already exists", event.event_id)
         return event.event_id
+
+    def _event_exists(self, event_id: str) -> bool:
+        request = self._service.events().get(
+            calendarId=self._calendar_id, eventId=event_id, fields="id,status"
+        )
+        try:
+            item = request.execute()
+        except HttpError as exc:
+            if _status(exc) in (404, 410):
+                return False
+            raise
+        return bool(item.get("status") != "cancelled")
+
+    def _calendar_timezone(self) -> str | None:
+        response = (
+            self._service.events()
+            .list(calendarId=self._calendar_id, maxResults=1, fields="timeZone")
+            .execute()
+        )
+        name = response.get("timeZone")
+        return name if isinstance(name, str) and name else None
 
 
 async def _wait_for_thread(call: asyncio.Future[Any]) -> None:
@@ -164,25 +232,31 @@ def _busy_event(item: Any, zone: tzinfo) -> BusyEvent | None:
         if item.get("status") == "cancelled" or _declined_by_owner(item):
             return None
         start, end, all_day = _event_times(item["start"], item["end"], zone)
-        if end.astimezone(UTC) < start.astimezone(UTC):
+        if end < start:
             raise ValueError("end before start")
+        summary = item.get("summary")
         return BusyEvent(
             start=start,
             end=end,
-            summary=item.get("summary"),
+            summary=summary if isinstance(summary, str) else None,
             transparent=item.get("transparency") == "transparent",
             all_day=all_day,
         )
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         event_id = item.get("id") if isinstance(item, dict) else None
-        logger.warning("skipping malformed calendar event %s: %s", event_id, exc)
+        # The type only: the text can quote the event's title or guests.
+        logger.warning("skipping malformed calendar event %s: %s", event_id, type(exc).__name__)
         return None
 
 
 def _declined_by_owner(item: dict[str, Any]) -> bool:
-    return any(
-        attendee.get("self") is True and attendee.get("responseStatus") == "declined"
-        for attendee in item.get("attendees", [])
+    """Unreadable attendees count as not declined: the event stays busy."""
+    attendees = item.get("attendees")
+    return isinstance(attendees, list) and any(
+        isinstance(attendee, dict)
+        and attendee.get("self") is True
+        and attendee.get("responseStatus") == "declined"
+        for attendee in attendees
     )
 
 
@@ -224,21 +298,43 @@ def _map_error(operation: str, exc: Exception) -> Exception | None:
     """The port error for ``exc``, or None when it is not a known API or transport error."""
     prefix = f"Google Calendar {operation} failed"
     if isinstance(exc, HttpError):
-        status = _status(exc)
-        reasons = _error_reasons(exc)
-        message = f"{prefix}: HTTP {status}"
-        if reasons:
-            message += f" ({', '.join(sorted(reasons))})"
-        rate_limited = status == 403 and bool(reasons & _RATE_LIMIT_REASONS)
-        if status in _RETRYABLE_STATUSES or status >= 500 or rate_limited:
-            return TransientError(message)
-        return PermanentError(message)
+        return _map_http_error(prefix, exc)
     if isinstance(exc, auth_exceptions.RefreshError):
-        error_type = TransientError if exc.retryable else PermanentError
-        return error_type(f"{prefix}: could not refresh the access token")
-    if isinstance(exc, _TRANSIENT_ERRORS):
+        if exc.retryable:
+            return TransientError(f"{prefix}: could not refresh the access token")
+        code = _oauth_error_code(exc)
+        hint = (
+            "" if code == "invalid_grant" else "check GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET; "
+        )
+        return EndpointUnavailableError(
+            f"{prefix}: Google refused the refresh token ({code}); {hint}{_SIGN_IN_AGAIN}"
+        )
+    if isinstance(exc, _NETWORK_ERRORS):
         return TransientError(f"{prefix}: {type(exc).__name__}")
     return None
+
+
+def _map_http_error(prefix: str, exc: Any) -> Exception:
+    status = _status(exc)
+    reasons = _error_reasons(exc)
+    message = f"{prefix}: HTTP {status}"
+    if reasons:
+        message += f" ({', '.join(sorted(reasons))})"
+    if status == 401:  # google-auth has already refreshed the token and tried again
+        return EndpointUnavailableError(f"{message}; {_SIGN_IN_AGAIN}")
+    if status == 403 and reasons & _QUOTA_REASONS:
+        return EndpointUnavailableError(message)
+    if status in (429, 503) or (status == 403 and reasons & _RATE_LIMIT_REASONS):
+        return TransientError(message, retry_after_seconds=retry_after_seconds(exc.resp))
+    if status == 408 or status >= 500:
+        return TransientError(message)
+    return PermanentError(message)
+
+
+def _oauth_error_code(exc: auth_exceptions.RefreshError) -> str:
+    """The OAuth code ("invalid_grant") from google-auth's "code: description" text only."""
+    match = re.match(r"([a-z_]{1,40})(?::|$)", str(exc.args[0]) if exc.args else "")
+    return match.group(1) if match else "no error code"
 
 
 def _status(exc: Any) -> int:

@@ -57,17 +57,18 @@ class Handler(BaseHTTPRequestHandler):
             if urlsplit(self.path).path != EVENTS_PATH:
                 self._reply(404, {"error": {"code": 404, "message": "Not Found"}})
                 return
-            if body["id"] in calendar.events:
-                self._reply(409, duplicate_error())
-                return
-            calendar.events[body["id"]] = body | {"status": "confirmed"}
+            duplicate = body["id"] in calendar.events
+            if not duplicate:
+                calendar.events[body["id"]] = body | {"status": "confirmed"}
             drop = calendar.responses_to_drop > 0
             calendar.responses_to_drop -= 1 if drop else 0
         if drop:
-            # The event is stored, then the connection closes before any status line.
+            # The request took effect, then the connection closes before any status line.
             self.close_connection = True
-            return
-        self._reply(200, calendar.events[body["id"]])
+        elif duplicate:
+            self._reply(409, duplicate_error())
+        else:
+            self._reply(200, calendar.events[body["id"]])
 
     def do_GET(self) -> None:
         calendar = self.server.calendar

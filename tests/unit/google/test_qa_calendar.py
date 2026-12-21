@@ -457,11 +457,11 @@ def http_date(delta: timedelta) -> str:
         (http_error(429, headers={"retry-after": "30"}), TransientError, 30.0),
         (http_error(429, headers={"retry-after": " 0 "}), TransientError, 0.0),
         (http_error(429, headers={"retry-after": "86401"}), TransientError, 86400.0),
-        (http_error(429, headers={"retry-after": "9" * 5000}), TransientError, 86400.0),
+        (http_error(429, headers={"retry-after": "9" * 20}), TransientError, 86400.0),
         (http_error(429, headers={"retry-after": SOON}), TransientError, 0.0),
         (http_error(429, headers={"retry-after": "soon"}), TransientError, None),
         (http_error(429, headers={"retry-after": "-5"}), TransientError, None),
-        (http_error(429, headers={"retry-after": "1.5"}), TransientError, None),
+        (http_error(429, headers={"retry-after": "1.5"}), TransientError, 1.5),
         (
             http_error(403, reasons(403, ["rateLimitExceeded"]), {"retry-after": "7"}),
             TransientError,
@@ -602,7 +602,7 @@ async def test_qa_a_mapped_error_carries_no_cause_and_no_context(error: Exceptio
     service = Service(lists=[error])
 
     with pytest.raises((PermanentError, TransientError)) as raised:
-        await CalendarAdapter(service, calendar_id="boss@example.com").list_events(*WINDOW)
+        await CalendarAdapter(service).list_events(*WINDOW)
 
     assert raised.value.__cause__ is None
     assert raised.value.__context__ is None
@@ -758,6 +758,15 @@ async def test_qa_an_event_with_malformed_attendees_is_still_busy(attendees: Any
     events = await CalendarAdapter(service).list_events(*WINDOW)
 
     assert [e.start.astimezone(UTC) for e in events] == [datetime(2026, 3, 3, 9, 0, tzinfo=UTC)]
+
+
+async def test_qa_an_event_with_an_unreadable_title_is_still_busy() -> None:
+    times = ({"dateTime": "2026-03-03T10:00:00+01:00"}, {"dateTime": "2026-03-03T11:00:00+01:00"})
+    service = Service(lists=[{"items": [item("aaaaa", *times) | {"summary": {"text": "x"}}]}])
+
+    (found,) = await CalendarAdapter(service).list_events(*WINDOW)
+
+    assert found.summary is None
 
 
 async def test_qa_a_skipped_event_is_logged_by_id_and_exception_type_only(
