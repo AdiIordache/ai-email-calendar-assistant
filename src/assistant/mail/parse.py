@@ -156,12 +156,13 @@ def _clean(text: str) -> str:
 
 
 def _addresses(msg: Message, name: str) -> list[tuple[str, str]]:
-    """(display name, lower-cased address) for each address in every ``name`` header."""
+    """(display name, lower-cased address) for each address in every ``name`` header.
+    Addresses the parser rejects are left out; it spells them "<>"."""
     pairs: list[tuple[str, str]] = []
     for raw in _raw_values(msg, name):
         for display_name, address in _header_addresses(name, raw):
             cleaned = _one_line(address).strip().lower()
-            if cleaned:
+            if cleaned and cleaned != "<>":
                 pairs.append((_one_line(display_name).strip(), cleaned))
     return pairs
 
