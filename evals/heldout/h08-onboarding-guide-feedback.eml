@@ -1,0 +1,34 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail.northwind.example (mail.northwind.example [198.51.100.10])
+        by mx.google.com with ESMTPS id CAMkv83hsi425
+        for <dana.weber@northwind.example>;
+        Mon, 11 Jan 2027 15:26:02 +0100
+Return-Path: <katharina.vogt@northwind.example>
+Received-SPF: pass (google.com: domain of katharina.vogt@northwind.example designates 198.51.100.10 as permitted sender)
+        client-ip=198.51.100.10;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=s2026 header.b=KCAMkv8q;
+       spf=pass (google.com: domain of katharina.vogt@northwind.example designates 198.51.100.10 as permitted sender) smtp.mailfrom=katharina.vogt@northwind.example;
+       dmarc=pass (p=REJECT sp=QUARANTINE dis=NONE) header.from=northwind.example
+From: Katharina Vogt <katharina.vogt@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Feedback zum Onboarding Guide
+Date: Mon, 11 Jan 2027 15:26:02 +0100
+Message-ID: <CAMkv83hWqP@mail.gmail.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Hallo Dana,
+
+ich hoffe, du bist gut ins neue Jahr gekommen!
+
+I've finished the first draft of the onboarding guide for new planners, it's
+in English because of the Rotterdam team. Could you read chapter 3 (shift
+handover) and send me your comments? You know that process better than anyone
+and I'm not sure I got the escalation steps right.
+
+Eilt nicht, whenever you have a quiet moment.
+
+Danke dir und liebe Gr=C3=BC=C3=9Fe
+Katharina

@@ -1,0 +1,32 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail.northwind.example (mail.northwind.example [198.51.100.10])
+        by mx.google.com with ESMTPS id CAAst71Vsi311
+        for <dana.weber@northwind.example>;
+        Thu, 14 Jan 2027 16:03:27 +0100
+Return-Path: <stefan.ackermann@northwind.example>
+Received-SPF: pass (google.com: domain of stefan.ackermann@northwind.example designates 198.51.100.10 as permitted sender)
+        client-ip=198.51.100.10;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=s2026 header.b=KCAAst7q;
+       spf=pass (google.com: domain of stefan.ackermann@northwind.example designates 198.51.100.10 as permitted sender) smtp.mailfrom=stefan.ackermann@northwind.example;
+       dmarc=pass (p=REJECT sp=QUARANTINE dis=NONE) header.from=northwind.example
+From: Stefan Ackermann <stefan.ackermann@northwind.example>
+To: Alle Mitarbeitenden <alle@northwind.example>
+Subject: Info: Wartung Dateiserver am Samstag
+Date: Thu, 14 Jan 2027 16:03:27 +0100
+Message-ID: <CAAst71Vd0e@mail.gmail.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Hallo zusammen,
+
+zur Info: Am Samstag, den 16. Januar, wird zwischen 8 und 12 Uhr der
+Dateiserver gewartet. In dieser Zeit sind die Netzlaufwerke nicht
+erreichbar. E-Mail und Telefon sind nicht betroffen.
+
+Ihr m=C3=BCsst nichts tun, am Montag l=C3=A4uft alles wieder wie gewohnt.
+
+Viele Gr=C3=BC=C3=9Fe
+Stefan Ackermann
+IT-Betrieb

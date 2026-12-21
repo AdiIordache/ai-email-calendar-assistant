@@ -1,0 +1,34 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail.northwind.example (mail.northwind.example [198.51.100.10])
+        by mx.google.com with ESMTPS id CAPob4Ytsi450
+        for <dana.weber@northwind.example>;
+        Wed, 13 Jan 2027 10:52:18 +0100
+Return-Path: <oliver.brandt@northwind.example>
+Received-SPF: pass (google.com: domain of oliver.brandt@northwind.example designates 198.51.100.10 as permitted sender)
+        client-ip=198.51.100.10;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=s2026 header.b=KCAPob4q;
+       spf=pass (google.com: domain of oliver.brandt@northwind.example designates 198.51.100.10 as permitted sender) smtp.mailfrom=oliver.brandt@northwind.example;
+       dmarc=pass (p=REJECT sp=QUARANTINE dis=NONE) header.from=northwind.example
+From: Oliver Brandt <oliver.brandt@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: URGENT: customs filing needs your sign-off by 15:00
+Date: Wed, 13 Jan 2027 10:52:18 +0100
+Message-ID: <CAPob4Yt92k@mail.gmail.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Dana,
+
+the customs filing for the Rotterdam shipment has to be submitted today by
+15:00, otherwise the containers miss tonight's vessel and we pay storage in
+port for every extra day.
+
+I have checked the numbers, but it needs your sign-off as budget owner. The
+file is in the shared folder under Customs / 2027-01. Please look at it as
+soon as you can and tell me if I may submit.
+
+Oliver
+
+Oliver Brandt | Customs & Compliance | Northwind | ext. 214

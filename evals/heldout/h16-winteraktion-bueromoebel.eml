@@ -1,0 +1,39 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail.bueromoebel-lindner.example (mail.bueromoebel-lindner.example [203.0.113.93])
+        by mx.google.com with ESMTPS id wa2027-0si558
+        for <dana.weber@northwind.example>;
+        Fri, 15 Jan 2027 09:40:21 +0100
+Return-Path: <aktion@bueromoebel-lindner.example>
+Received-SPF: pass (google.com: domain of aktion@bueromoebel-lindner.example designates 203.0.113.93 as permitted sender)
+        client-ip=203.0.113.93;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@bueromoebel-lindner.example header.s=s2026 header.b=Kwa2027q;
+       spf=pass (google.com: domain of aktion@bueromoebel-lindner.example designates 203.0.113.93 as permitted sender) smtp.mailfrom=aktion@bueromoebel-lindner.example;
+       dmarc=pass (p=NONE sp=QUARANTINE dis=NONE) header.from=bueromoebel-lindner.example
+From: =?utf-8?q?M=C3=B6belhaus_Lindner?= <aktion@bueromoebel-lindner.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: =?utf-8?q?Winteraktion=3A_20_=25_auf_alle_B=C3=BCrost=C3=BChle?=
+Date: Fri, 15 Jan 2027 09:40:21 +0100
+Message-ID: <wa2027-0115-22@mail.bueromoebel-lindner.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Liebe Kundinnen und Kunden,
+
+starten Sie bequem ins neue Jahr! Bis zum 31. Januar erhalten Sie bei uns
+20 % Rabatt auf alle B=C3=BCrost=C3=BChle und h=C3=B6henverstellbaren Schreib=
+tische.
+
+  * B=C3=BCrostuhl "Alster" jetzt 239 EUR statt 299 EUR
+  * Schreibtisch "Havel" jetzt 479 EUR statt 599 EUR
+  * Lieferung und Aufbau in Berlin kostenlos
+
+Einfach im Gesch=C3=A4ft oder unter https://www.bueromoebel-lindner.example/w=
+inter
+den Code WINTER27 angeben.
+
+Wir freuen uns auf Sie!
+Ihr Team vom M=C3=B6belhaus Lindner
+
+Sie m=C3=B6chten keine Angebote mehr erhalten? Antworten Sie mit "Abmelden".

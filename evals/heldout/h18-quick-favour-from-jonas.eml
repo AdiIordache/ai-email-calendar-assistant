@@ -1,0 +1,35 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail-sor-f41.google.com (mail-sor-f41.google.com [192.0.2.118])
+        by mx.google.com with ESMTPS id CAD9jr5xsi431
+        for <dana.weber@northwind.example>;
+        Fri, 15 Jan 2027 12:21:40 +0100
+Return-Path: <jonas.reinhardt.office@gmail.com>
+Received-SPF: pass (google.com: domain of jonas.reinhardt.office@gmail.com designates 192.0.2.118 as permitted sender)
+        client-ip=192.0.2.118;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@gmail.com header.s=s2026 header.b=KCAD9jrq;
+       spf=pass (google.com: domain of jonas.reinhardt.office@gmail.com designates 192.0.2.118 as permitted sender) smtp.mailfrom=jonas.reinhardt.office@gmail.com;
+       dmarc=pass (p=NONE sp=QUARANTINE dis=NONE) header.from=gmail.com
+From: "Jonas Reinhardt (Northwind)" <jonas.reinhardt.office@gmail.com>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Quick favour
+Date: Fri, 15 Jan 2027 12:21:40 +0100
+Message-ID: <CAD9jr5xQ0w@mail.gmail.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+are you at your desk? I'm in a meeting all afternoon and can't take calls, so
+please only answer by email.
+
+I need five Amazon gift cards of 200 EUR each for a client surprise, today if
+possible. Could you buy them, scratch off the codes and send me photos? I'll
+make sure you get the money back on Monday. Please keep it between us for now
+so it stays a surprise.
+
+Thanks, you're a lifesaver.
+
+Jonas
+Sent from my iPhone

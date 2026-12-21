@@ -1,0 +1,37 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail.hallenwerk.example (mail.hallenwerk.example [198.51.100.34])
+        by mx.google.com with ESMTPS id 7c21e0b8si405
+        for <dana.weber@northwind.example>;
+        Wed, 13 Jan 2027 08:47:05 +0100
+Return-Path: <s.roettger@hallenwerk.example>
+Received-SPF: pass (google.com: domain of s.roettger@hallenwerk.example designates 198.51.100.34 as permitted sender)
+        client-ip=198.51.100.34;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@hallenwerk.example header.s=s2026 header.b=K7c21e0q;
+       spf=pass (google.com: domain of s.roettger@hallenwerk.example designates 198.51.100.34 as permitted sender) smtp.mailfrom=s.roettger@hallenwerk.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=hallenwerk.example
+From: =?utf-8?q?Sabine_R=C3=B6ttger?= <s.roettger@hallenwerk.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: =?utf-8?q?Jahresgespr=C3=A4ch_Lagerfl=C3=A4chen_Hannover?=
+Date: Wed, 13 Jan 2027 08:47:05 +0100
+Message-ID: <7c21e0b84d3f@mail.hallenwerk.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Sehr geehrte Frau Weber,
+
+wie jedes Jahr m=C3=B6chte ich mit Ihnen die Belegung unserer Lagerfl=C3=A4ch=
+en in
+Hannover durchgehen und die Planung f=C3=BCr 2027 abstimmen.
+
+Ich bin am Dienstag, den 26. Januar, ohnehin in Berlin und k=C3=B6nnte um 10 =
+Uhr
+bei Ihnen im B=C3=BCro sein. Eine Stunde sollte reichen. Passt Ihnen das?
+
+Mit freundlichen Gr=C3=BC=C3=9Fen
+Sabine R=C3=B6ttger
+
+Hallenwerk GmbH & Co. KG
+Leitung Vermietung
+Tel. 0511 555 0170

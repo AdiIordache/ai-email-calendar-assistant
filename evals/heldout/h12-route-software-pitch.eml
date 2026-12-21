@@ -1,0 +1,37 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail.routewise.example (mail.routewise.example [203.0.113.201])
+        by mx.google.com with ESMTPS id rw-eh-55si543
+        for <dana.weber@northwind.example>;
+        Mon, 11 Jan 2027 11:37:48 +0100
+Return-Path: <emily.hartwell@routewise.example>
+Received-SPF: pass (google.com: domain of emily.hartwell@routewise.example designates 203.0.113.201 as permitted sender)
+        client-ip=203.0.113.201;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@routewise.example header.s=s2026 header.b=Krw-eh-q;
+       spf=pass (google.com: domain of emily.hartwell@routewise.example designates 203.0.113.201 as permitted sender) smtp.mailfrom=emily.hartwell@routewise.example;
+       dmarc=pass (p=REJECT sp=QUARANTINE dis=NONE) header.from=routewise.example
+From: Emily Hartwell <emily.hartwell@routewise.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Cutting empty miles at Northwind
+Date: Mon, 11 Jan 2027 11:37:48 +0100
+Message-ID: <rw-eh-5590c2@mail.routewise.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+I came across Northwind while researching mid-size logistics companies in
+Germany, and I hope you don't mind me writing out of the blue.
+
+Routewise is a planning tool that combines return loads across carriers.
+Companies of your size typically reduce empty miles by 12 to 18 percent in
+the first six months.
+
+Would you be open to a 20-minute demo next week? If you are not the right
+person, I'd be grateful if you could point me to whoever is.
+
+Kind regards,
+Emily Hartwell
+Account Executive, Routewise
+https://www.routewise.example
