@@ -379,3 +379,16 @@ async def test_an_approval_that_cannot_be_recorded_executes_nothing(
     assert "send the reply: skipped" in run.world.gmail.sent[-1].body_text
     assert statuses(entry)[ActionType.CREATE_CALENDAR_EVENT] is ActionStatus.SKIPPED
     assert entry.outcome is Outcome.NEEDS_REVIEW
+
+
+async def test_an_over_long_sender_address_is_labelled_without_a_reply(
+    temporal: WorkflowEnvironment,
+) -> None:
+    address = f"{'a' * 1100}@fernhill.example"
+    run = await new_run(temporal, llm=RoleLLM(SALES), email={"from_address": address})
+
+    entry = await run.handled()
+
+    assert entry.outcome is Outcome.COMPLETED
+    assert entry.labels == ["SALES_OUTREACH"]
+    assert run.world.gmail.sent == []

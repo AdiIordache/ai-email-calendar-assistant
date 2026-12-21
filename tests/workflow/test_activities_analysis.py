@@ -10,7 +10,7 @@ from datetime import timedelta
 import pytest
 from temporalio.exceptions import ApplicationError
 
-from assistant.domain.models import DraftPurpose, Link, PrimaryLabel
+from assistant.domain.models import ActionType, DraftPurpose, Link, PrimaryLabel
 from assistant.pipeline import BODY_CUT_MARKER
 from assistant.ports import (
     ContentRefusedError,
@@ -118,6 +118,17 @@ async def test_the_decision_respects_the_auto_reply_window() -> None:
     await world.store.record_auto_reply(SENDER, world.clock())
     world.clock.advance(days=7, seconds=1)  # type: ignore[attr-defined]
     assert not await blocked()
+
+
+async def test_a_sender_the_store_cannot_look_up_gets_no_automatic_reply() -> None:
+    world = World()
+    email = make_email(from_address=f"{'a' * 1100}@fernhill.example")
+    sales = make_classification(primary_label="SALES_OUTREACH")
+
+    decided = await world.env.run(world.activities.decide, email, make_signals(), sales)
+
+    types = [action.type for action in decided.plan.actions]
+    assert types == [ActionType.APPLY_LABELS, ActionType.ARCHIVE]
 
 
 @pytest.mark.parametrize("body", ["", " \n\t", "\u200b\u2060"])
