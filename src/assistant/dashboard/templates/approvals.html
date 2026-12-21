@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_macros.html" import when, badge, subject with context %}
+
+{% macro approval_table(requests, table_id) %}
+<div class="table-wrap">
+<table id="{{ table_id }}">
+<thead><tr><th scope="col">Email</th><th scope="col">Status</th><th scope="col">Created ({{ zone.key }})</th><th scope="col">Expires</th><th scope="col">Decided</th></tr></thead>
+<tbody>
+{% for request in requests %}
+<tr>
+<td class="subject"><a href="{{ email_href(request.message_id) }}">{% if request.message_id in subjects %}{{ subject(subjects[request.message_id], 90) }}{% else %}<code><bdi>{{ display(request.message_id, 40) }}</bdi></code>{% endif %}</a></td>
+<td>{{ badge(request.status) }}</td>
+<td class="nowrap">{{ when(request.created_at) }}</td>
+<td class="nowrap">{{ when(request.expires_at) }}</td>
+<td class="nowrap">{% if request.decided_at %}{{ when(request.decided_at) }}{% else %}<span class="muted">not yet</span>{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endmacro %}
+
+{% block content %}
+<h1>Approvals</h1>
+<p class="lead">The manager approves or rejects by replying to the approval email; nothing can be approved here. Times in {{ zone.key }}.</p>
+
+<section>
+<h2>Pending ({{ pending|length }})</h2>
+{% if pending %}
+{{ approval_table(pending, "pending") }}
+{% else %}
+<p class="empty">No approval requests are waiting.</p>
+{% endif %}
+</section>
+
+<section>
+<h2>Decided ({{ decided|length }})</h2>
+{% if decided %}
+{{ approval_table(decided, "decided") }}
+{% else %}
+<p class="empty">No approval requests have been decided yet.</p>
+{% endif %}
+</section>
+{% endblock %}
