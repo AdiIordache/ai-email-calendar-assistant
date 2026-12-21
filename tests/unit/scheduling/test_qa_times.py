@@ -312,14 +312,13 @@ def test_many_proposals_give_sorted_distinct_slots_and_one_note_per_dropped_prop
 
 # ----------------------------------------------------------------------------------- weekday words
 #
-# The brief's weekday rule, applied literally, reads ordinary words as weekdays. These are
-# everyday sentences where it drops a correct date or keeps a wrong one. They are expected to
-# pass once the rule is narrowed (see the QA report); strict, so a fix makes them fail loudly.
+# Everyday sentences where a literal reading of weekday words would drop a correct date or
+# keep a wrong one: ordinary words ("So,", "Fr. Schmidt", "Montage", "C'mon", "I sat") are
+# not weekdays.
 
 THURSDAY_15_JANUARY = "2026-01-15T10:00"
 
 
-@pytest.mark.xfail(strict=True, reason="weekday rule reads ordinary words as weekdays")
 @pytest.mark.parametrize(
     "phrase",
     [
@@ -340,7 +339,6 @@ def test_qa_a_correct_date_is_not_dropped_because_of_an_ordinary_word(phrase: st
     assert notes == []
 
 
-@pytest.mark.xfail(strict=True, reason="weekday rule reads ordinary words as weekdays")
 @pytest.mark.parametrize(
     ("phrase", "wrong_date"),
     [
@@ -360,3 +358,54 @@ def test_qa_a_wrong_date_is_not_kept_because_of_an_ordinary_word(
 
     assert slots == []
     assert len(notes) == 1
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Mon-Fri, e.g. the 15th at 10",
+        "Montag bis Freitag, z. B. am 15.1. um 10 Uhr",
+        "Monday or Tuesday at 10",
+        "Wednesday or Thursday, the 15th at 10",
+    ],
+)
+def test_a_phrase_naming_several_weekdays_keeps_the_date_with_a_note(phrase: str) -> None:
+    slots, notes = resolve(proposal(THURSDAY_15_JANUARY, phrase=phrase))
+
+    assert len(slots) == 1
+    assert len(notes) == 1
+    assert "several weekdays" in notes[0]
+    assert "not checked" in notes[0]
+
+
+def test_the_same_weekday_named_twice_is_one_weekday() -> None:
+    slots, notes = resolve(proposal("2026-01-16T10:00", phrase="Thursday, i.e. Thu at 10"))
+
+    assert slots == []
+    assert len(notes) == 1
+    assert "Thursday" in notes[0]
+    assert "Friday" in notes[0]
+
+
+@pytest.mark.parametrize(
+    ("phrase", "start_local"),
+    [
+        ("Fr., 16.1., 10 Uhr", "2026-01-16T10:00"),
+        ("Fr 16.1. 10 Uhr", "2026-01-16T10:00"),
+        ("So. 18.1.", "2026-01-18T10:00"),
+        ("Do, 15.1.", THURSDAY_15_JANUARY),
+        ("Donnerstagnachmittag", THURSDAY_15_JANUARY),
+        ("donnerstags", THURSDAY_15_JANUARY),
+        ("Thursdays", THURSDAY_15_JANUARY),
+        ("Thu 15 Jan", THURSDAY_15_JANUARY),
+        ("THU 15 JAN", THURSDAY_15_JANUARY),
+    ],
+)
+def test_real_weekday_forms_are_still_checked(phrase: str, start_local: str) -> None:
+    wrong_day = (datetime.fromisoformat(start_local) + timedelta(days=1)).isoformat()[:16]
+
+    kept, kept_notes = resolve(proposal(start_local, phrase=phrase))
+    dropped, dropped_notes = resolve(proposal(wrong_day, phrase=phrase))
+
+    assert (len(kept), kept_notes) == (1, [])
+    assert (dropped, len(dropped_notes)) == ([], 1)
