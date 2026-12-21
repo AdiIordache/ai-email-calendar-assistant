@@ -32,7 +32,12 @@ from httplib2.error import ServerNotFoundError
 
 from assistant.domain.models import Email, NewMessages, OutgoingEmail, SentMessage
 from assistant.google.gmail import FULL_SYNC_QUERY, GmailAdapter
-from assistant.ports import NotFoundError, PermanentError, TransientError
+from assistant.ports import (
+    EndpointUnavailableError,
+    NotFoundError,
+    PermanentError,
+    TransientError,
+)
 
 # --------------------------------------------------------------------------- fake resource
 
@@ -501,7 +506,7 @@ async def test_other_history_errors_do_not_trigger_a_full_sync(
     ("error", "expected"),
     [
         (http_error(400), PermanentError),
-        (http_error(401), PermanentError),
+        (http_error(401), EndpointUnavailableError),
         (http_error(403, reason="insufficientPermissions"), PermanentError),
         (http_error(403, content=b"Forbidden"), PermanentError),
         (http_error(403, reason="rateLimitExceeded"), TransientError),
@@ -520,7 +525,10 @@ async def test_other_history_errors_do_not_trigger_a_full_sync(
         (ServerNotFoundError("Unable to find the server"), TransientError),
         (TransportError("connection aborted"), TransientError),
         (RefreshError("temporarily unavailable", retryable=True), TransientError),
-        (RefreshError("invalid_grant: Token has been expired or revoked."), PermanentError),
+        (
+            RefreshError("invalid_grant: Token has been expired or revoked."),
+            EndpointUnavailableError,
+        ),
     ],
     ids=lambda value: repr(value)[:60] if isinstance(value, BaseException) else value.__name__,
 )
@@ -546,7 +554,7 @@ async def test_a_refused_refresh_token_tells_the_operator_to_run_the_auth_step_a
 ) -> None:
     service.respond("getProfile", RefreshError("invalid_grant"))
 
-    with pytest.raises(PermanentError, match="make auth"):
+    with pytest.raises(EndpointUnavailableError, match="make auth"):
         await adapter.get_profile_address()
 
 

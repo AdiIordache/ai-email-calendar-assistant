@@ -24,7 +24,7 @@ from hypothesis import strategies as st
 
 from assistant.domain.models import OutgoingEmail
 from assistant.google.gmail import GmailAdapter
-from assistant.ports import PermanentError, TransientError
+from assistant.ports import EndpointUnavailableError, PermanentError, TransientError
 from tests.unit.google.test_gmail import (
     FakeGmailService,
     RecordingParser,
@@ -348,7 +348,7 @@ async def test_network_failures_googleapiclient_lets_through_are_transient(
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        (http_error(403, reason="dailyLimitExceeded"), PermanentError),
+        (http_error(403, reason="dailyLimitExceeded"), EndpointUnavailableError),
         (http_error(403, reason="domainPolicy"), PermanentError),
         (http_error(403, content=b"<html>Forbidden</html>"), PermanentError),
         (http_error(429, content=b""), TransientError),
@@ -369,7 +369,7 @@ async def test_more_status_and_body_shapes_are_mapped(
         await adapter.send(_mail())
 
 
-async def test_a_revoked_refresh_token_through_the_real_client_is_permanent_and_secret_free() -> (
+async def test_a_revoked_refresh_token_through_the_real_client_is_unavailable_and_secret_free() -> (
     None
 ):
     credentials = Credentials(  # type: ignore[no-untyped-call]
@@ -385,7 +385,7 @@ async def test_a_revoked_refresh_token_through_the_real_client_is_permanent_and_
     service = build("gmail", "v1", http=authorized, cache_discovery=False, static_discovery=True)
     adapter = GmailAdapter(service, parser=RecordingParser())
 
-    with pytest.raises(PermanentError) as caught:
+    with pytest.raises(EndpointUnavailableError) as caught:
         await adapter.get_profile_address()
 
     assert "make auth" in str(caught.value)
