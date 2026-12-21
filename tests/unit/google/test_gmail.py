@@ -8,6 +8,7 @@ so a typo in a parameter name fails here instead of at the first live run.
 from __future__ import annotations
 
 import asyncio
+import base64
 import copy
 import json
 import ssl
@@ -15,7 +16,7 @@ import threading
 from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import httplib2
@@ -544,3 +545,273 @@ async def test_a_cancelled_call_still_blocks_the_next_one_until_its_thread_finis
     await second
 
     assert gate.peak == 1
+
+
+# --------------------------------------------------------------------------- get_message
+
+
+async def test_the_raw_message_is_decoded_and_handed_to_the_parser_with_its_metadata(
+    service: FakeGmailService, parser: RecordingParser, adapter: GmailAdapter
+) -> None:
+    raw = "Subject: Grüße ?>\r\n\r\nHallo ?>".encode()
+    encoded = base64.urlsafe_b64encode(raw).decode()
+    assert encoded.endswith("=")  # Gmail may drop this padding
+    assert "_" in encoded  # and uses the URL-safe alphabet
+    service.respond(
+        "messages.get",
+        {
+            "id": "m1",
+            "threadId": "t1",
+            "labelIds": ["INBOX", "UNREAD"],
+            "internalDate": "1734567890123",
+            "raw": encoded.rstrip("="),
+        },
+    )
+
+    email = await adapter.get_message("m1")
+
+    assert service.kwargs_of("messages.get") == [{"userId": "me", "id": "m1", "format": "raw"}]
+    [(parsed_raw, meta)] = parser.calls
+    assert parsed_raw == raw
+    assert meta == {
+        "message_id": "m1",
+        "thread_id": "t1",
+        "label_ids": ["INBOX", "UNREAD"],
+        "internal_date": datetime(2024, 12, 19, 0, 24, 50, 123000, tzinfo=UTC),
+    }
+    assert email.message_id == "m1"
+
+
+async def test_a_message_without_labels_is_parsed_with_no_label_ids(
+    service: FakeGmailService, parser: RecordingParser, adapter: GmailAdapter
+) -> None:
+    raw = base64.urlsafe_b64encode(b"Subject: x\r\n\r\n").decode()
+    service.respond("messages.get", {"id": "m1", "threadId": "t1", "internalDate": "0", "raw": raw})
+
+    await adapter.get_message("m1")
+
+    [(_, meta)] = parser.calls
+    assert meta["label_ids"] == []
+    assert meta["internal_date"] == datetime(1970, 1, 1, tzinfo=UTC)
+
+
+async def test_an_undecodable_raw_message_is_a_permanent_error(
+    service: FakeGmailService, parser: RecordingParser, adapter: GmailAdapter
+) -> None:
+    service.respond(
+        "messages.get", {"id": "m1", "threadId": "t1", "internalDate": "0", "raw": "abcde"}
+    )
+
+    with pytest.raises(PermanentError):
+        await adapter.get_message("m1")
+    assert parser.calls == []
+
+
+async def test_a_missing_message_is_a_permanent_error(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.get", http_error(404))
+
+    with pytest.raises(PermanentError):
+        await adapter.get_message("gone")
+
+
+# --------------------------------------------------------------------------- modify_labels
+
+LABELS = {
+    "labels": [
+        {"id": "INBOX", "name": "INBOX", "type": "system"},
+        {"id": "Label_1", "name": "Finance", "type": "user"},
+        {"id": "Label_2", "name": "URGENT", "type": "user"},
+    ]
+}
+
+
+def _modify_bodies(service: FakeGmailService) -> list[dict[str, Any]]:
+    return [kwargs["body"] for kwargs in service.kwargs_of("messages.modify")]
+
+
+async def test_nothing_is_sent_when_there_is_nothing_to_change(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    await adapter.modify_labels("m1", [], [])
+
+    assert service.calls == []
+
+
+async def test_system_labels_pass_through_as_ids_without_a_label_lookup(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.modify", {"id": "m1"})
+
+    await adapter.modify_labels("m1", ["STARRED", "SPAM", "IMPORTANT"], ["INBOX", "UNREAD"])
+
+    assert service.methods == ["messages.modify"]
+    assert service.kwargs_of("messages.modify") == [
+        {
+            "userId": "me",
+            "id": "m1",
+            "body": {
+                "addLabelIds": ["STARRED", "SPAM", "IMPORTANT"],
+                "removeLabelIds": ["INBOX", "UNREAD"],
+            },
+        }
+    ]
+
+
+async def test_user_labels_resolve_case_insensitively_from_one_cached_listing(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("labels.list", LABELS)
+    service.respond("messages.modify", {"id": "m1"}, {"id": "m2"})
+
+    await adapter.modify_labels("m1", ["finance"], [])
+    await adapter.modify_labels("m2", ["Urgent", "FINANCE"], [])
+
+    assert service.methods == ["labels.list", "messages.modify", "messages.modify"]
+    assert _modify_bodies(service) == [
+        {"addLabelIds": ["Label_1"], "removeLabelIds": []},
+        {"addLabelIds": ["Label_2", "Label_1"], "removeLabelIds": []},
+    ]
+
+
+async def test_a_label_named_twice_is_sent_once(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("labels.list", LABELS)
+    service.respond("messages.modify", {"id": "m1"})
+
+    await adapter.modify_labels("m1", ["Finance", "finance", "STARRED", "STARRED"], [])
+
+    assert _modify_bodies(service) == [
+        {"addLabelIds": ["Label_1", "STARRED"], "removeLabelIds": []}
+    ]
+
+
+async def test_a_missing_label_is_created_once_and_then_reused(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("labels.list", LABELS)
+    service.respond("labels.create", {"id": "Label_9", "name": "NeedsReview", "type": "user"})
+    service.respond("messages.modify", {"id": "m1"}, {"id": "m2"})
+
+    await adapter.modify_labels("m1", ["NeedsReview"], [])
+    await adapter.modify_labels("m2", ["needsreview"], [])
+
+    assert service.kwargs_of("labels.create") == [
+        {
+            "userId": "me",
+            "body": {
+                "name": "NeedsReview",
+                "labelListVisibility": "labelShow",
+                "messageListVisibility": "show",
+            },
+        }
+    ]
+    assert [body["addLabelIds"] for body in _modify_bodies(service)] == [["Label_9"], ["Label_9"]]
+
+
+async def test_a_nested_label_gets_its_missing_parents_created_first(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("labels.list", {"labels": []})
+    service.respond(
+        "labels.create",
+        {"id": "Label_A", "name": "Assistant"},
+        {"id": "Label_B", "name": "Assistant/Review"},
+        {"id": "Label_C", "name": "Assistant/Review/Late"},
+    )
+    service.respond("messages.modify", {"id": "m1"})
+
+    await adapter.modify_labels("m1", ["Assistant/Review/Late"], [])
+
+    created = [kwargs["body"]["name"] for kwargs in service.kwargs_of("labels.create")]
+    assert created == ["Assistant", "Assistant/Review", "Assistant/Review/Late"]
+    assert _modify_bodies(service) == [{"addLabelIds": ["Label_C"], "removeLabelIds": []}]
+
+
+async def test_an_existing_parent_label_is_not_created_again(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("labels.list", {"labels": [{"id": "Label_A", "name": "assistant"}]})
+    service.respond("labels.create", {"id": "Label_B", "name": "Assistant/Review"})
+    service.respond("messages.modify", {"id": "m1"})
+
+    await adapter.modify_labels("m1", ["Assistant/Review"], [])
+
+    created = [kwargs["body"]["name"] for kwargs in service.kwargs_of("labels.create")]
+    assert created == ["Assistant/Review"]
+
+
+async def test_a_label_created_elsewhere_since_the_listing_is_found_after_a_conflict(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    created_elsewhere = {"id": "Label_7", "name": "Marketing", "type": "user"}
+    service.respond("labels.list", LABELS, {"labels": [*LABELS["labels"], created_elsewhere]})
+    service.respond("labels.create", http_error(409))
+    service.respond("messages.modify", {"id": "m1"})
+
+    await adapter.modify_labels("m1", ["MARKETING"], [])
+
+    assert service.methods == ["labels.list", "labels.create", "labels.list", "messages.modify"]
+    assert _modify_bodies(service) == [{"addLabelIds": ["Label_7"], "removeLabelIds": []}]
+
+
+async def test_a_conflict_without_a_matching_label_is_permanent(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("labels.list", LABELS, LABELS)
+    service.respond("labels.create", http_error(409))
+
+    with pytest.raises(PermanentError, match="Marketing"):
+        await adapter.modify_labels("m1", ["Marketing"], [])
+    assert "messages.modify" not in service.methods
+
+
+async def test_an_unknown_label_is_never_created_just_to_be_removed(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("labels.list", LABELS)
+    service.respond("messages.modify", {"id": "m1"})
+
+    await adapter.modify_labels("m1", ["STARRED"], ["NeverSeen", "Finance"])
+
+    assert "labels.create" not in service.methods
+    assert _modify_bodies(service) == [{"addLabelIds": ["STARRED"], "removeLabelIds": ["Label_1"]}]
+
+
+async def test_removing_only_unknown_labels_sends_nothing(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("labels.list", LABELS)
+
+    await adapter.modify_labels("m1", [], ["NeverSeen"])
+
+    assert service.methods == ["labels.list"]
+
+
+async def test_applying_the_same_change_twice_is_safe(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("labels.list", LABELS)
+    service.respond("messages.modify", {"id": "m1"}, {"id": "m1"})
+
+    await adapter.modify_labels("m1", ["Finance", "STARRED"], ["INBOX"])
+    await adapter.modify_labels("m1", ["Finance", "STARRED"], ["INBOX"])
+
+    assert service.methods == ["labels.list", "messages.modify", "messages.modify"]
+    first, second = service.kwargs_of("messages.modify")
+    assert first == second
+
+
+async def test_a_failed_label_listing_is_not_cached(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("labels.list", http_error(503), LABELS)
+    service.respond("messages.modify", {"id": "m1"})
+
+    with pytest.raises(TransientError):
+        await adapter.modify_labels("m1", ["Finance"], [])
+    await adapter.modify_labels("m1", ["Finance"], [])
+
+    assert _modify_bodies(service) == [{"addLabelIds": ["Label_1"], "removeLabelIds": []}]
