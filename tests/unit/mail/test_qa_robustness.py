@@ -98,3 +98,11 @@ def test_an_address_the_parser_rejects_is_no_address_on_any_python_patch_release
         f"From: {invalid}\nTo: b@example.com, {invalid}\nReply-To: {invalid}\n\nx".encode()
     )
     assert (email.from_address, email.to, email.reply_to) == ("", ["b@example.com"], None)
+
+
+def test_nul_characters_are_removed_from_html_text_and_links_too() -> None:
+    # Found by the fixture fuzzer. PostgreSQL text and jsonb reject NUL.
+    markup = b'<p>a\x00b</p><a href="https://a.example/\x00x">li\x00nk</a>'
+    email = parse(b"From: a@example.com\nContent-Type: text/html\n\n" + markup)
+    assert email.body_text == "ab\nlink"
+    assert email.links == [Link(url="https://a.example/x", text="link")]
