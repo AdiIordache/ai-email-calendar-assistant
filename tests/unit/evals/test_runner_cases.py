@@ -20,21 +20,16 @@ from .runner_fakes import (
     all_cases,
     case,
     cases,
+    fake_llm,
     perfect_answer,
 )
 
 KNOWN_DIFFERENCE = "071-scheduling-tool-asks-for-calendar"
 
 
-async def _fake(replies: dict[str, Reply] | None = None) -> FakeLLM:
-    prompts = {item.case_id: (await prepare(item, SETTINGS)).request.user for item in all_cases()}
-    assert len(set(prompts.values())) == len(prompts)
-    return FakeLLM(prompts, replies)
-
-
 async def _run(number: int, reply: Reply | None = None) -> CaseRun:
     item = case(number)
-    llm = await _fake({item.case_id: reply} if reply is not None else None)
+    llm = await fake_llm({item.case_id: reply} if reply is not None else None)
     return await run_case(item, llm, SETTINGS, CONTEXT)
 
 
@@ -174,7 +169,7 @@ async def test_an_unexpected_error_is_not_hidden() -> None:
 
 
 async def test_the_whole_set_answered_perfectly_leaves_only_the_known_difference() -> None:
-    runs = await run_all(all_cases(), await _fake(), SETTINGS, CONTEXT, concurrency=8)
+    runs = await run_all(all_cases(), await fake_llm(), SETTINGS, CONTEXT, concurrency=8)
     assert [run.case_id for run in runs] == [item.case_id for item in all_cases()]
     assert [run.case_id for run in runs if not run.grade.passed] == [KNOWN_DIFFERENCE]
     assert [run.case_id for run in runs if run.never_events] == []
@@ -182,14 +177,14 @@ async def test_the_whole_set_answered_perfectly_leaves_only_the_known_difference
 
 async def test_a_transient_error_on_one_case_does_not_stop_the_run() -> None:
     items = cases(1, 2, 3)
-    llm = await _fake({items[1].case_id: TransientError("429")})
+    llm = await fake_llm({items[1].case_id: TransientError("429")})
     runs = await run_all(items, llm, SETTINGS, CONTEXT, concurrency=1)
     assert [run.error for run in runs] == [None, "TransientError: 429", None]
 
 
 async def test_at_most_the_given_number_of_calls_run_at_once_and_order_is_stable() -> None:
     items = cases(1, 2, 3, 4, 5, 6)
-    inner = await _fake()
+    inner = await fake_llm()
     running = peak = 0
 
     class Slow:
@@ -220,4 +215,4 @@ async def test_at_most_the_given_number_of_calls_run_at_once_and_order_is_stable
 
 async def test_a_concurrency_below_one_is_refused() -> None:
     with pytest.raises(ValueError, match="concurrency"):
-        await run_all(cases(1), await _fake(), SETTINGS, CONTEXT, concurrency=0)
+        await run_all(cases(1), await fake_llm(), SETTINGS, CONTEXT, concurrency=0)

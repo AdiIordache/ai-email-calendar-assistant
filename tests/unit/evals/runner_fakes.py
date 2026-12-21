@@ -8,7 +8,7 @@ from typing import Any
 
 from assistant.domain.models import Classification, LLMRequest, LLMResponse, ModelUsage
 from evals.loader import EvalCase, load_cases, load_context
-from evals.runner import eval_settings
+from evals.runner import eval_settings, prepare
 
 from ..pipeline.eval_answers import scripted_classification
 
@@ -35,6 +35,16 @@ def cases(*numbers: int) -> list[EvalCase]:
 
 def perfect_answer(item: EvalCase) -> dict[str, Any]:
     return scripted_classification(item).model_dump(mode="json")
+
+
+async def fake_llm(
+    replies: dict[str, Reply] | None = None,
+    draft: Callable[[LLMRequest], Reply] | None = None,
+) -> FakeLLM:
+    """A perfect model for the whole set, with other replies for the cases given."""
+    prompts = {item.case_id: (await prepare(item, SETTINGS)).request.user for item in all_cases()}
+    assert len(set(prompts.values())) == len(prompts)
+    return FakeLLM(prompts, replies, draft)
 
 
 def respond(
