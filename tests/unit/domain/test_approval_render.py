@@ -269,6 +269,55 @@ def test_offsets_are_signed_with_hours_and_minutes(zone: str, when: str) -> None
     assert f"  When: {when}" in body.splitlines()
 
 
+COUNTER_REPLY = CONFIRM.model_copy(update={"draft_purpose": DraftPurpose.MEETING_COUNTER})
+ALTERNATIVES = [
+    TimeSlot(
+        start=datetime(2027, 1, 12, 14, 0, tzinfo=UTC),
+        end=datetime(2027, 1, 12, 14, 30, tzinfo=UTC),
+    ),
+    TimeSlot(
+        start=datetime(2027, 1, 13, 8, 0, tzinfo=UTC),
+        end=datetime(2027, 1, 13, 8, 30, tzinfo=UTC),
+    ),
+]
+
+
+def test_a_counter_proposal_lists_each_free_alternative_the_code_found() -> None:
+    counter = SlotProposal(status=SlotStatus.COUNTER_PROPOSAL, alternatives=ALTERNATIVES)
+
+    lines = render(request(actions=[COUNTER_REPLY], event=None), proposal=counter).splitlines()
+
+    expected = [
+        "On approval the assistant will:",
+        "None of the proposed times is free. Free times found in your calendar:",
+        "Alternative 1: Tuesday, 12 January 2027, 15:00 to 15:30 (UTC+01:00), Europe/Berlin",
+        "Alternative 2: Wednesday, 13 January 2027, 09:00 to 09:30 (UTC+01:00), Europe/Berlin",
+        "Draft reply:",
+    ]
+    positions = [lines.index(line) for line in expected]
+    assert positions == sorted(positions)
+    assert lines[positions[2] + 1] == expected[3]
+
+
+@pytest.mark.parametrize(
+    "proposal",
+    [
+        SlotProposal(
+            status=SlotStatus.PROPOSED_FREE, slot=ALTERNATIVES[0], alternatives=ALTERNATIVES
+        ),
+        SlotProposal(status=SlotStatus.NO_VALID_TIME, alternatives=ALTERNATIVES),
+        SlotProposal(status=SlotStatus.COUNTER_PROPOSAL),
+    ],
+)
+def test_alternatives_are_listed_only_for_a_counter_proposal_that_has_some(
+    proposal: SlotProposal,
+) -> None:
+    body = render(request(actions=[COUNTER_REPLY], event=None), proposal=proposal)
+
+    assert "Alternative" not in body
+    assert "Free times found" not in body
+
+
 def test_times_follow_daylight_saving_in_the_given_zone() -> None:
     summer = event(
         start=datetime(2027, 7, 6, 12, 0, tzinfo=UTC),
