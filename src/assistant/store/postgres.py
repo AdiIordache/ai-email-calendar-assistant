@@ -187,6 +187,13 @@ def encode_json(value: object, *, what: str) -> str:
     return text
 
 
+def require_text(**texts: str) -> None:
+    """Refuse text PostgreSQL cannot store, as it would: NUL and unpaired surrogates."""
+    for name, text in texts.items():
+        if _UNSTORABLE.search(text) is not None:
+            raise PermanentError(f"{name} contains a NUL character or an unpaired surrogate")
+
+
 def require_aware(**moments: datetime | None) -> None:
     """Refuse naive datetimes: PostgreSQL would silently read them in the session's zone."""
     for name, moment in moments.items():
@@ -426,6 +433,10 @@ class PostgresStore(Store):
                 yield conn
         except psycopg.Error as exc:
             raise database_error(exc, operation) from None
+        except UnicodeEncodeError:  # psycopg cannot send an unpaired surrogate as UTF-8
+            raise PermanentError(
+                f"{operation} failed: text contains an unpaired surrogate"
+            ) from None
 
     @asynccontextmanager
     async def _read_committed(self, operation: str) -> AsyncIterator[AsyncCursor[dict[str, Any]]]:

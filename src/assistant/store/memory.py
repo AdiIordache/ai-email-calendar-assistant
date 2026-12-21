@@ -1,8 +1,12 @@
 """The application store in memory, for workflow and unit tests in other slices.
 
 Same protocol and semantics as ``PostgresStore``: one behavioural test suite runs against
-both. No method awaits, so each runs to completion without interleaving; that makes the
-store safe for concurrent tasks on one event loop (it is not meant for threads).
+both, and the same rules refuse what PostgreSQL would refuse (``require_text``,
+``require_aware``, ``encode_json``). Values are kept as JSON text and models rebuilt on
+every read, so callers never share mutable objects with the store.
+
+No method awaits, so each runs to completion without interleaving; that makes the store
+safe for concurrent tasks on one event loop (it is not meant for threads).
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from assistant.domain.models import (
     LedgerState,
 )
 from assistant.ports import PermanentError, Store
-from assistant.store.postgres import encode_json, require_aware
+from assistant.store.postgres import encode_json, require_aware, require_text
 
 _DIGITS = re.compile(r"[0-9]+")
 
@@ -56,6 +60,7 @@ class MemoryStore(Store):
         return self._cursor
 
     async def set_cursor(self, cursor: str) -> None:
+        require_text(cursor=cursor)
         current = self._cursor
         if (
             current is not None
@@ -69,6 +74,7 @@ class MemoryStore(Store):
     # ------------------------------------------------------------------ processed messages
 
     async def mark_processed(self, message_id: str) -> bool:
+        require_text(message_id=message_id)
         if message_id in self._processed:
             return False
         self._processed.add(message_id)
@@ -77,6 +83,7 @@ class MemoryStore(Store):
     # ------------------------------------------------------------------ side-effect ledger
 
     async def ledger_begin(self, key: str, kind: str) -> LedgerEntry:
+        require_text(key=key, kind=kind)
         intent = self._ledger.get(key)
         if intent is None:
             self._ledger[key] = _Intent(kind=kind)
@@ -84,6 +91,7 @@ class MemoryStore(Store):
         return intent.entry(key)
 
     async def ledger_complete(self, key: str, result: dict[str, Any]) -> None:
+        require_text(key=key)
         text = encode_json(result, what="ledger result")
         intent = self._ledger.get(key)
         if intent is None:
@@ -92,6 +100,7 @@ class MemoryStore(Store):
             self._ledger[key] = _Intent(kind=intent.kind, result=text)
 
     async def ledger_get(self, key: str) -> LedgerEntry | None:
+        require_text(key=key)
         intent = self._ledger.get(key)
         return None if intent is None else intent.entry(key)
 
@@ -115,9 +124,11 @@ class MemoryStore(Store):
         return self._approval(request_id)
 
     async def get_approval_by_token(self, token: str) -> ApprovalRequest | None:
+        require_text(token=token)
         return next((r for r in self._all_approvals() if r.token == token), None)
 
     async def get_approval_by_thread(self, thread_id: str) -> ApprovalRequest | None:
+        require_text(thread_id=thread_id)
         in_thread = [r for r in self._all_approvals() if r.approval_thread_id == thread_id]
         return max(in_thread, key=_newest_order, default=None)
 
@@ -146,6 +157,7 @@ class MemoryStore(Store):
         return sorted(matching, key=_newest_order, reverse=True)
 
     def _approval(self, request_id: str) -> ApprovalRequest | None:
+        require_text(request_id=request_id)
         text = self._approvals.get(request_id)
         return None if text is None else ApprovalRequest.model_validate_json(text)
 
@@ -160,6 +172,7 @@ class MemoryStore(Store):
         self._audit[entry.message_id] = text
 
     async def get_audit(self, message_id: str) -> AuditEntry | None:
+        require_text(message_id=message_id)
         text = self._audit.get(message_id)
         return None if text is None else AuditEntry.model_validate_json(text)
 
@@ -174,9 +187,11 @@ class MemoryStore(Store):
     # ------------------------------------------------------------------ auto-reply rate limit
 
     async def last_auto_reply_at(self, address: str) -> datetime | None:
+        require_text(address=address)
         return self._auto_replies.get(address.lower())
 
     async def record_auto_reply(self, address: str, at: datetime) -> None:
+        require_text(address=address)
         require_aware(at=at)
         key = address.lower()
         current = self._auto_replies.get(key)
