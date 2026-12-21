@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from evals.combine import combine, render_combined
 
 from assistant.llm.prompts import PROMPT_VERSION
+from evals.combine import combine, render_combined
 from evals.grader import Rate
 from evals.runner import RunnerError, RunResults, run_all
 
@@ -21,11 +21,11 @@ ITEMS = cases(1, 2, 3, 4)
 WRONG: Reply = perfect_answer(case(1)) | {"primary_label": "TASK", "meeting": None}
 
 
-async def _run(name: str, *wrong: int, **overrides: Any) -> RunResults:
+async def _run(run_name: str, *wrong: int, **overrides: Any) -> RunResults:
     """A run over four cases in which the cases with these positions get a wrong label."""
     llm = await fake_llm({ITEMS[index].case_id: WRONG for index in wrong})
     values: dict[str, Any] = {
-        "name": name,
+        "name": run_name,
         "provider": "fake",
         "model": MODEL,
         "prompt_version": PROMPT_VERSION,

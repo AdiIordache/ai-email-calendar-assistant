@@ -5,9 +5,11 @@
     python -m evals.run export-drafts --name RUN --out DIR
     python -m evals.run run --name RUN [--yes] [--resume] [--drafts] [caps and prices]
     python -m evals.run report --name RUN
+    python -m evals.run combine --names RUN RUN RUN --name OUT
 
-Exit code: 0 when the release bar is met (or an export succeeded), 1 when it is not met or
-the run stopped early, 2 when the command could not be carried out as given.
+Exit code: 0 when the release bar is met (for combine: by every run) or an export succeeded,
+1 when it is not met or the run stopped early, 2 when the command could not be carried out
+as given.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from assistant.domain.models import LLMRequest
 from assistant.llm.factory import build_llm_client
 from assistant.llm.prompts import PROMPT_VERSION
 from assistant.ports import LLMClient, PermanentError
+from evals.combine import combine, render_combined
 from evals.loader import EVALS_DIR, EvalCase, EvalContext, load_cases, load_context
 from evals.runner import (
     FILES_PROVIDER,
@@ -64,6 +67,7 @@ from evals.runner import (
 )
 
 RESULTS_DIR = EVALS_DIR / "results"
+COMBINED_SUFFIX = ".combined.json"
 _RUN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 OK, NOT_MET, USAGE = 0, 1, 2
@@ -95,6 +99,8 @@ def main(
                 return asyncio.run(
                     app.import_answers(args.name, args.answers, args.model, args.report)
                 )
+            case "combine":
+                return app.combine(args.names, args.name, args.report)
             case "report":
                 return app.report(app.load(args.name).results, args.report)
             case _:
@@ -161,15 +167,23 @@ class _App:
     def report(self, results: RunResults, path: Path | None) -> int:
         """Print the report, or write it to ``path``; the exit code says whether it passed."""
         text = render_run(results, self._cases)
-        met = meets_bar(results, self._cases)
+        return self._deliver(text, path, met=meets_bar(results, self._cases))
+
+    def combine(self, names: list[str], name: str, report: Path | None) -> int:
+        """Compare finished runs; the numbers are saved next to the runs' results."""
+        combined = combine([self.load(run).results for run in names], self._cases)
+        _write_text(
+            self._results_dir / f"{name}{COMBINED_SUFFIX}",
+            combined.model_dump_json(indent=1) + "\n",
+        )
+        text = render_combined(combined, name=name, day=self._today)
+        return self._deliver(text, report, met=combined.every_run_meets_bar)
+
+    def _deliver(self, text: str, path: Path | None, *, met: bool) -> int:
         if path is None:
             print(text, end="")
         else:
-            try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text, encoding="utf-8")
-            except OSError as error:
-                raise RunnerError(f"cannot write {path}: {error.strerror or error}") from error
+            _write_text(path, text)
             print(f"release bar {'met' if met else 'NOT met'}; report written to {path}")
         return OK if met else NOT_MET
 
@@ -329,6 +343,14 @@ class _App:
         return await prepare(case, self._settings)
 
 
+def _write_text(path: Path, text: str) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    except OSError as error:
+        raise RunnerError(f"cannot write {path}: {error.strerror or error}") from error
+
+
 def _prices(input_price: float | None, output_price: float | None) -> Prices | None:
     if input_price is None and output_price is None:
         return None
@@ -368,11 +390,16 @@ def _parser() -> argparse.ArgumentParser:
 
     report = commands.add_parser("report", help="render the report of a run again")
 
-    for command in (drafts, importer, run, report):
+    combined = commands.add_parser("combine", help="compare repeated runs of one model (pass^k)")
+    combined.add_argument(
+        "--names", type=_run_name, nargs="+", required=True, help="the finished runs"
+    )
+
+    for command in (drafts, importer, run, report, combined):
         command.add_argument("--name", type=_run_name, required=True, help="name of the run")
-    for command in (importer, run, report):
+    for command in (importer, run, report, combined):
         command.add_argument("--report", type=Path, help="write the report here, not to stdout")
-    for command in (export, drafts, importer, run, report):
+    for command in (export, drafts, importer, run, report, combined):
         command.add_argument("--cases", type=Path, help="another folder of cases")
     return parser
 
@@ -381,8 +408,8 @@ def _run_name(value: str) -> str:
     """The name becomes a file name, so nothing that could leave the results folder."""
     if _RUN_NAME.fullmatch(value) is None:
         raise argparse.ArgumentTypeError("use letters, digits, dots, dashes and underscores")
-    if f"{value}.json".endswith(INDEX_SUFFIX):
-        raise argparse.ArgumentTypeError(f"{value}.json is the name of an export's index")
+    if f"{value}.json".endswith((INDEX_SUFFIX, COMBINED_SUFFIX)):
+        raise argparse.ArgumentTypeError(f"{value}.json is kept for an index or combined runs")
     return value
 
 

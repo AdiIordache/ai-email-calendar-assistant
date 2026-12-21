@@ -13,7 +13,8 @@ phishing mail, or a calendar entry without approval).
 | `context.json` | The scenario: manager, working week, calendar, policy |
 | `runner.py`, `run.py` | The runner and its command line |
 | `grader.py`, `report.py` | Grading, never-events, the Markdown report |
-| `results/` | One JSON file per run (not in git) |
+| `combine.py` | Several runs of one model taken together |
+| `results/` | One JSON file per run, exports, reports (not in git) |
 
 Exit codes: `0` the bar is met (or an export succeeded), `1` it is not met or the run stopped
 early, `2` the command could not be carried out as given.
@@ -25,7 +26,7 @@ early, `2` the command could not be carried out as given.
 uv run python -m evals.run export --out evals/results/tier-1
 
 # 2. Any process answers them: it reads README.txt in that folder, then one
-#    <case_id>.request.json at a time, and writes <case_id>.answer.json next to it.
+#    <id>.request.json at a time, and writes <id>.answer.json next to it.
 
 # 3. Check, run the rest of the pipeline, grade, report.
 uv run python -m evals.run import --answers evals/results/tier-1 --model tier-1 \
@@ -34,9 +35,10 @@ uv run python -m evals.run import --answers evals/results/tier-1 --model tier-1 
 
 Use one folder per model, so that answers never mix. `--model` is only the name shown in the report.
 
-**Known bias:** case ids are descriptive (`059-konto-gesperrt-phishing`) and appear in the file
-names and in each request file, so an answering process can see a hint that a live model never
-gets. Read a good result from this route as an upper bound; a live run has no such hint.
+Requests are named by an opaque id, because case ids describe the case
+(`059-konto-gesperrt-phishing`) and would give the answer away. Which id is which case is written
+to `evals/results/tier-1.index.json`, beside the folder. The import needs that file; whoever
+answers must not see it.
 
 Answer files are untrusted: whoever wrote them has read emails that try to trick it. Each is
 read only if it is a regular file of at most 1 MB, and must match the answer schema exactly. A
@@ -79,6 +81,20 @@ uv run python -m evals.run run --name live-1 \
 - `--drafts` also drafts and checks the replies.
 
 `report --name RUN` prints the report of a run again from its stored grades; it does not grade again.
+
+## Repeated runs: pass^k
+
+One run can be right by luck. Run the set three times under three names (for the file route: three
+exports, each answered by fresh processes), then:
+
+```bash
+uv run python -m evals.run combine --names tier-1-a tier-1-b tier-1-c --name tier-1 \
+  --report evals/results/tier-1-combined.md
+```
+
+A case counts in pass^3 only if every check passed in all three runs. The report shows that rate
+next to the rates of each run, and lists the cases that flip between runs. The runs must be
+finished and share the prompt version, model and cases. Exit code `0` means every run meets the bar.
 
 ## What is not measured here
 
