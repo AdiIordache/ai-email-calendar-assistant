@@ -1,0 +1,510 @@
+"""The application store on PostgreSQL (psycopg 3, async).
+
+It backs the exactly-once guarantees of DESIGN.md section 5.3, so every write that can
+race is a single atomic statement or a short READ COMMITTED transaction. Driver errors
+become ``TransientError`` (``OperationalError``: connection loss, pool timeout, deadlock,
+server shutdown) or ``PermanentError`` (any other ``psycopg.Error``).
+
+Models are stored as JSON (``model_dump(mode="json")``) and rebuilt with
+``model_validate``. Each value has one home: indexed columns hold their fields and the
+``payload`` column holds the rest.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any
+
+import psycopg
+from psycopg import AsyncConnection, AsyncCursor
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool
+from pydantic import BaseModel, ValidationError
+
+from assistant.domain.models import (
+    ApprovalRequest,
+    ApprovalStatus,
+    AuditEntry,
+    LedgerEntry,
+    LedgerState,
+)
+from assistant.ports import PermanentError, Store, TransientError
+
+type Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+_CURSOR_KEY = "gmail_history_cursor"
+
+# Characters PostgreSQL cannot hold in text or jsonb.
+_UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
+
+# ---------------------------------------------------------------------------- SQL
+
+# One statement, so concurrent writers serialise on the row. The CASE guards the casts:
+# PostgreSQL does not promise to evaluate AND left to right. numeric fits 64-bit ids.
+_SET_CURSOR = """
+INSERT INTO kv (key, value) VALUES (%(key)s, %(value)s)
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+WHERE CASE
+    WHEN kv.value ~ '^[0-9]+$' AND EXCLUDED.value ~ '^[0-9]+$'
+        THEN EXCLUDED.value::numeric > kv.value::numeric
+    ELSE true
+END
+"""
+
+_SELECT_LEDGER = """
+SELECT kind, result, completed_at IS NOT NULL AS done FROM ledger WHERE key = %(key)s
+"""
+
+# Only the first completion writes. The existence check reads the snapshot taken before
+# the update, which holds the row: ledger_begin committed it before this call.
+_COMPLETE_LEDGER = """
+WITH completed AS (
+    UPDATE ledger SET result = %(result)s::jsonb, completed_at = now()
+    WHERE key = %(key)s AND completed_at IS NULL
+)
+SELECT EXISTS (SELECT 1 FROM ledger WHERE key = %(key)s) AS known
+"""
+
+_APPROVAL_COLUMNS = (
+    "request_id",
+    "token",
+    "message_id",
+    "workflow_id",
+    "approval_thread_id",
+    "status",
+    "created_at",
+    "expires_at",
+    "decided_at",
+)
+
+# Saving is an insert, then an update when the insert met a conflict. Not one upsert:
+# ON CONFLICT (request_id) DO UPDATE arbitrates on request_id only, so two saves of one
+# new request that start together can fail on the token's unique index. DO NOTHING with
+# no target waits on, then absorbs, a conflict on any unique index.
+_INSERT_APPROVAL = """
+INSERT INTO approvals (
+    request_id, token, message_id, workflow_id, approval_thread_id,
+    status, payload, created_at, expires_at, decided_at
+) VALUES (
+    %(request_id)s, %(token)s, %(message_id)s, %(workflow_id)s, %(approval_thread_id)s,
+    %(status)s, %(payload)s::jsonb, %(created_at)s, %(expires_at)s, %(decided_at)s
+)
+ON CONFLICT DO NOTHING
+RETURNING request_id
+"""
+
+# A decided request is never changed, and a save without a thread keeps the known one,
+# so replies to the approval email still reach the request. When no row has this id,
+# the insert's conflict was on the token alone: it belongs to another request.
+_UPDATE_APPROVAL = """
+WITH updated AS (
+    UPDATE approvals SET
+        token = %(token)s,
+        message_id = %(message_id)s,
+        workflow_id = %(workflow_id)s,
+        approval_thread_id = COALESCE(%(approval_thread_id)s, approval_thread_id),
+        status = %(status)s,
+        payload = %(payload)s::jsonb,
+        created_at = %(created_at)s,
+        expires_at = %(expires_at)s,
+        decided_at = %(decided_at)s
+    WHERE request_id = %(request_id)s AND status = 'pending'
+)
+SELECT EXISTS (SELECT 1 FROM approvals WHERE request_id = %(request_id)s) AS known
+"""
+
+_SELECT_APPROVALS = """
+SELECT request_id, token, message_id, workflow_id, approval_thread_id,
+       status, payload, created_at, expires_at, decided_at
+FROM approvals
+"""
+
+_NEWEST_APPROVALS_FIRST = " ORDER BY created_at DESC, request_id DESC"
+
+# Only a pending request takes a decision; concurrent deciders re-check the status on
+# the row they wait for, so exactly one of them wins.
+_DECIDE_APPROVAL = """
+WITH decided AS (
+    UPDATE approvals SET status = %(status)s, decided_at = %(decided_at)s
+    WHERE request_id = %(request_id)s AND status = 'pending'
+)
+SELECT EXISTS (SELECT 1 FROM approvals WHERE request_id = %(request_id)s) AS known
+"""
+
+_AUDIT_COLUMNS = ("message_id", "outcome", "received_at", "updated_at")
+
+_UPSERT_AUDIT = """
+INSERT INTO audit (message_id, payload, outcome, received_at, updated_at)
+VALUES (%(message_id)s, %(payload)s::jsonb, %(outcome)s, %(received_at)s, %(updated_at)s)
+ON CONFLICT (message_id) DO UPDATE SET
+    payload = EXCLUDED.payload,
+    outcome = EXCLUDED.outcome,
+    received_at = EXCLUDED.received_at,
+    updated_at = EXCLUDED.updated_at
+"""
+
+_SELECT_AUDIT = "SELECT message_id, payload, outcome, received_at, updated_at FROM audit"
+
+_RECORD_AUTO_REPLY = """
+INSERT INTO auto_replies (address, last_at) VALUES (%(address)s, %(at)s)
+ON CONFLICT (address) DO UPDATE SET last_at = EXCLUDED.last_at
+WHERE EXCLUDED.last_at > auto_replies.last_at
+"""
+
+# ---------------------------------------------------------------- rules shared with MemoryStore
+
+
+def database_error(exc: psycopg.Error, operation: str) -> TransientError | PermanentError:
+    """Classify a driver error: OperationalError is transient, anything else permanent.
+
+    The message keeps the primary text only. The DETAIL part can quote row values, such
+    as an approval token, so raise the result ``from None`` to keep it out of logs too.
+    """
+    primary = exc.diag.message_primary or str(exc).partition("\n")[0]
+    message = f"{operation} failed: {type(exc).__name__}: {primary}"
+    if isinstance(exc, psycopg.OperationalError):
+        return TransientError(message)
+    return PermanentError(message)
+
+
+def encode_json(value: object, *, what: str) -> str:
+    """``value`` as JSON text a jsonb column accepts; ``PermanentError`` otherwise.
+
+    Refuses what is not JSON (datetimes, sets, NaN, infinities, non-string keys other than
+    numbers and booleans) and strings PostgreSQL cannot store (NUL, unpaired surrogates).
+    ``MemoryStore`` uses the same rule, so both stores accept and refuse the same values.
+    """
+    try:
+        text = json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise PermanentError(f"{what} is not valid JSON: {exc}") from None
+    if _has_unstorable_text(value):
+        raise PermanentError(f"{what} contains a NUL character or an unpaired surrogate")
+    return text
+
+
+def require_text(**texts: str) -> None:
+    """Refuse text PostgreSQL cannot store, as it would: NUL and unpaired surrogates."""
+    for name, text in texts.items():
+        if _UNSTORABLE.search(text) is not None:
+            raise PermanentError(f"{name} contains a NUL character or an unpaired surrogate")
+
+
+def require_aware(**moments: datetime | None) -> None:
+    """Refuse naive datetimes: PostgreSQL would silently read them in the session's zone."""
+    for name, moment in moments.items():
+        if moment is not None and moment.utcoffset() is None:
+            raise PermanentError(f"{name} must be timezone-aware")
+
+
+def _has_unstorable_text(value: object) -> bool:
+    if isinstance(value, str):
+        return _UNSTORABLE.search(value) is not None
+    if isinstance(value, dict):
+        return any(_has_unstorable_text(k) or _has_unstorable_text(v) for k, v in value.items())
+    if isinstance(value, list | tuple):
+        return any(_has_unstorable_text(item) for item in value)
+    return False
+
+
+# ---------------------------------------------------------------------------- store
+
+
+async def create_pool(
+    dsn: str,
+    *,
+    min_size: int = 1,
+    max_size: int = 5,
+    timeout: float = 30.0,  # noqa: ASYNC109 (a pool setting: how long a caller waits for a connection)
+) -> Pool:
+    """Open a connection pool for the store, waiting until ``min_size`` connections exist.
+
+    ``timeout`` bounds both that wait and, later, each wait for a free connection. Every
+    connection is checked before it is handed out, so one the server dropped is replaced
+    instead of failing the next query.
+    """
+    pool: Pool = AsyncConnectionPool(
+        dsn,
+        min_size=min_size,
+        max_size=max_size,
+        timeout=timeout,
+        open=False,
+        check=AsyncConnectionPool.check_connection,
+    )
+    try:
+        await pool.open(wait=True, timeout=timeout)
+    except psycopg.Error as exc:
+        raise database_error(exc, "create_pool") from None
+    return pool
+
+
+class PostgresStore(Store):
+    """``Store`` on a psycopg connection pool (see ``create_pool``)."""
+
+    def __init__(self, pool: Pool) -> None:
+        self._pool = pool
+
+    # ------------------------------------------------------------------ cursor
+
+    async def get_cursor(self) -> str | None:
+        row = await self._fetch_one(
+            "get_cursor", "SELECT value FROM kv WHERE key = %(key)s", {"key": _CURSOR_KEY}
+        )
+        return None if row is None else str(row["value"])
+
+    async def set_cursor(self, cursor: str) -> None:
+        await self._execute("set_cursor", _SET_CURSOR, {"key": _CURSOR_KEY, "value": cursor})
+
+    # ------------------------------------------------------------------ processed messages
+
+    async def mark_processed(self, message_id: str) -> bool:
+        row = await self._fetch_one(
+            "mark_processed",
+            "INSERT INTO processed_messages (message_id) VALUES (%(id)s)"
+            " ON CONFLICT (message_id) DO NOTHING RETURNING message_id",
+            {"id": message_id},
+        )
+        return row is not None
+
+    # ------------------------------------------------------------------ side-effect ledger
+
+    async def ledger_begin(self, key: str, kind: str) -> LedgerEntry:
+        # Insert, then select, as two statements: when the insert waits on another
+        # caller's uncommitted row and that row commits, only a statement started
+        # afterwards can see it. One CTE statement would not.
+        async with self._read_committed("ledger_begin") as cursor:
+            await cursor.execute(
+                "INSERT INTO ledger (key, kind) VALUES (%(key)s, %(kind)s)"
+                " ON CONFLICT (key) DO NOTHING RETURNING key",
+                {"key": key, "kind": kind},
+            )
+            if await cursor.fetchone() is not None:
+                return LedgerEntry(key=key, kind=kind, state=LedgerState.NEW)
+            await cursor.execute(_SELECT_LEDGER, {"key": key})
+            row = await cursor.fetchone()
+        if row is None:  # only if the row were deleted in between: nothing deletes them
+            raise TransientError(f"ledger_begin: intent for {key!r} vanished; retry")
+        return _ledger_entry(key, row)
+
+    async def ledger_complete(self, key: str, result: dict[str, Any]) -> None:
+        text = encode_json(result, what="ledger result")
+        row = await self._fetch_one(
+            "ledger_complete", _COMPLETE_LEDGER, {"key": key, "result": text}
+        )
+        if row is None or not row["known"]:
+            raise PermanentError(f"ledger_complete: no intent recorded for {key!r}")
+
+    async def ledger_get(self, key: str) -> LedgerEntry | None:
+        row = await self._fetch_one("ledger_get", _SELECT_LEDGER, {"key": key})
+        return None if row is None else _ledger_entry(key, row)
+
+    # ------------------------------------------------------------------ approvals
+
+    async def save_approval(self, request: ApprovalRequest) -> None:
+        require_aware(
+            created_at=request.created_at,
+            expires_at=request.expires_at,
+            decided_at=request.decided_at,
+        )
+        payload = request.model_dump(mode="json", exclude=set(_APPROVAL_COLUMNS))
+        params = {name: getattr(request, name) for name in _APPROVAL_COLUMNS}
+        params["status"] = request.status.value
+        params["payload"] = encode_json(payload, what="approval request")
+        async with self._read_committed("save_approval") as cursor:
+            await cursor.execute(_INSERT_APPROVAL, params)
+            if await cursor.fetchone() is not None:
+                return
+            await cursor.execute(_UPDATE_APPROVAL, params)
+            row = await cursor.fetchone()
+        if row is None or not row["known"]:
+            raise PermanentError("save_approval: the token belongs to another request")
+
+    async def get_approval(self, request_id: str) -> ApprovalRequest | None:
+        return await self._approval("get_approval", " WHERE request_id = %(value)s", request_id)
+
+    async def get_approval_by_token(self, token: str) -> ApprovalRequest | None:
+        return await self._approval("get_approval_by_token", " WHERE token = %(value)s", token)
+
+    async def get_approval_by_thread(self, thread_id: str) -> ApprovalRequest | None:
+        return await self._approval(
+            "get_approval_by_thread",
+            " WHERE approval_thread_id = %(value)s" + _NEWEST_APPROVALS_FIRST + " LIMIT 1",
+            thread_id,
+        )
+
+    async def set_approval_thread(self, request_id: str, thread_id: str) -> None:
+        row = await self._fetch_one(
+            "set_approval_thread",
+            "UPDATE approvals SET approval_thread_id = %(thread_id)s"
+            " WHERE request_id = %(request_id)s RETURNING request_id",
+            {"request_id": request_id, "thread_id": thread_id},
+        )
+        if row is None:
+            raise PermanentError(f"set_approval_thread: unknown request {request_id!r}")
+
+    async def set_approval_status(
+        self, request_id: str, status: ApprovalStatus, decided_at: datetime | None
+    ) -> None:
+        if status is ApprovalStatus.PENDING:
+            raise PermanentError("set_approval_status: pending is not a decision")
+        require_aware(decided_at=decided_at)
+        row = await self._fetch_one(
+            "set_approval_status",
+            _DECIDE_APPROVAL,
+            {"request_id": request_id, "status": status.value, "decided_at": decided_at},
+        )
+        if row is None or not row["known"]:
+            raise PermanentError(f"set_approval_status: unknown request {request_id!r}")
+
+    async def list_approvals(self, status: ApprovalStatus | None = None) -> list[ApprovalRequest]:
+        if status is None:
+            rows = await self._fetch_all(
+                "list_approvals", _SELECT_APPROVALS + _NEWEST_APPROVALS_FIRST, {}
+            )
+        else:
+            rows = await self._fetch_all(
+                "list_approvals",
+                _SELECT_APPROVALS + " WHERE status = %(status)s" + _NEWEST_APPROVALS_FIRST,
+                {"status": status.value},
+            )
+        return [_approval_from_row(row) for row in rows]
+
+    async def _approval(self, operation: str, where: str, value: str) -> ApprovalRequest | None:
+        row = await self._fetch_one(operation, _SELECT_APPROVALS + where, {"value": value})
+        return None if row is None else _approval_from_row(row)
+
+    # ------------------------------------------------------------------ audit
+
+    async def upsert_audit(self, entry: AuditEntry) -> None:
+        require_aware(received_at=entry.received_at, updated_at=entry.updated_at)
+        payload = entry.model_dump(mode="json", exclude=set(_AUDIT_COLUMNS))
+        params = {name: getattr(entry, name) for name in _AUDIT_COLUMNS}
+        params["outcome"] = entry.outcome.value
+        params["payload"] = encode_json(payload, what="audit entry")
+        await self._execute("upsert_audit", _UPSERT_AUDIT, params)
+
+    async def get_audit(self, message_id: str) -> AuditEntry | None:
+        row = await self._fetch_one(
+            "get_audit", _SELECT_AUDIT + " WHERE message_id = %(id)s", {"id": message_id}
+        )
+        return None if row is None else _audit_from_row(row)
+
+    async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
+        if limit < 0 or offset < 0:
+            raise PermanentError("list_audit: limit and offset must not be negative")
+        rows = await self._fetch_all(
+            "list_audit",
+            _SELECT_AUDIT
+            + " ORDER BY updated_at DESC, message_id DESC LIMIT %(limit)s OFFSET %(offset)s",
+            {"limit": limit, "offset": offset},
+        )
+        return [_audit_from_row(row) for row in rows]
+
+    # ------------------------------------------------------------------ auto-reply rate limit
+
+    async def last_auto_reply_at(self, address: str) -> datetime | None:
+        row = await self._fetch_one(
+            "last_auto_reply_at",
+            "SELECT last_at FROM auto_replies WHERE address = %(address)s",
+            {"address": address.lower()},
+        )
+        if row is None:
+            return None
+        last_at: datetime = row["last_at"]  # timestamptz: always an aware datetime
+        return last_at
+
+    async def record_auto_reply(self, address: str, at: datetime) -> None:
+        require_aware(at=at)
+        await self._execute(
+            "record_auto_reply", _RECORD_AUTO_REPLY, {"address": address.lower(), "at": at}
+        )
+
+    # ------------------------------------------------------------------ plumbing
+
+    @asynccontextmanager
+    async def _connection(self, operation: str) -> AsyncIterator[AsyncConnection[Any]]:
+        """A pooled connection; the transaction commits when the block exits cleanly."""
+        try:
+            async with self._pool.connection() as conn:
+                yield conn
+        except psycopg.Error as exc:
+            raise database_error(exc, operation) from None
+        except UnicodeEncodeError:  # psycopg cannot send an unpaired surrogate as UTF-8
+            raise PermanentError(
+                f"{operation} failed: text contains an unpaired surrogate"
+            ) from None
+
+    @asynccontextmanager
+    async def _read_committed(self, operation: str) -> AsyncIterator[AsyncCursor[dict[str, Any]]]:
+        """A cursor in one READ COMMITTED transaction, whatever the server's default.
+
+        Each statement then sees every row committed before it started, also rows a
+        previous statement of the same transaction had to wait for.
+        """
+        async with (
+            self._connection(operation) as conn,
+            conn.transaction(),
+            conn.cursor(row_factory=dict_row) as cursor,
+        ):
+            await cursor.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            yield cursor
+
+    async def _execute(self, operation: str, query: str, params: dict[str, Any]) -> None:
+        async with self._connection(operation) as conn:
+            await conn.execute(query, params)
+
+    async def _fetch_one(
+        self, operation: str, query: str, params: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        async with (
+            self._connection(operation) as conn,
+            conn.cursor(row_factory=dict_row) as cursor,
+        ):
+            await cursor.execute(query, params)
+            return await cursor.fetchone()
+
+    async def _fetch_all(
+        self, operation: str, query: str, params: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        async with (
+            self._connection(operation) as conn,
+            conn.cursor(row_factory=dict_row) as cursor,
+        ):
+            await cursor.execute(query, params)
+            return await cursor.fetchall()
+
+
+# ---------------------------------------------------------------------------- rows to models
+
+
+def _rebuild[M: BaseModel](model: type[M], data: dict[str, Any]) -> M:
+    """Validate a stored row. One the model no longer accepts cannot be fixed by a retry.
+
+    The message names the failing fields only: pydantic's own message quotes values.
+    """
+    try:
+        return model.model_validate(data)
+    except ValidationError as exc:
+        fields = ", ".join(".".join(str(part) for part in error["loc"]) for error in exc.errors())
+        raise PermanentError(f"stored {model.__name__} is invalid: {fields}") from None
+
+
+def _ledger_entry(key: str, row: dict[str, Any]) -> LedgerEntry:
+    state = LedgerState.DONE if row["done"] else LedgerState.IN_FLIGHT
+    return _rebuild(
+        LedgerEntry, {"key": key, "kind": row["kind"], "state": state, "result": row["result"]}
+    )
+
+
+def _approval_from_row(row: dict[str, Any]) -> ApprovalRequest:
+    columns = {name: row[name] for name in _APPROVAL_COLUMNS}
+    return _rebuild(ApprovalRequest, {**row["payload"], **columns})
+
+
+def _audit_from_row(row: dict[str, Any]) -> AuditEntry:
+    columns = {name: row[name] for name in _AUDIT_COLUMNS}
+    return _rebuild(AuditEntry, {**row["payload"], **columns})
