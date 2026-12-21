@@ -12,12 +12,13 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from assistant.config import SchedulingConfig
 from assistant.domain.models import BusyEvent, SlotProposal, SlotStatus, TimeSlot
-from assistant.scheduling.slots import is_free, propose_slot
+from assistant.scheduling.slots import is_free, propose_slot, search_window
 
 BERLIN = ZoneInfo("Europe/Berlin")
 NEW_YORK = ZoneInfo("America/New_York")
@@ -34,14 +35,6 @@ def wall(instant: int, zone: ZoneInfo) -> datetime:
     return datetime.fromtimestamp(instant, zone)
 
 
-def dates_touched(start: int, end: int, zone: ZoneInfo) -> set[date]:
-    if end <= start:
-        return {wall(start, zone).date()}
-    touched = {wall(t, zone).date() for t in range(start, end, STEP)}
-    touched.add(wall(end - 1, zone).date())
-    return touched
-
-
 def oracle_working_time(start: int, end: int, config: SchedulingConfig) -> bool:
     zone = ZoneInfo(config.timezone)
     if end <= start:
@@ -55,19 +48,26 @@ def oracle_working_time(start: int, end: int, config: SchedulingConfig) -> bool:
     )
 
 
+def own_dates(event: BusyEvent) -> set[date]:
+    """The calendar dates of an all-day event as written: its start date up to, not
+    including, its end date (at least the start date)."""
+    first, end = event.start.date(), event.end.date()
+    return {first + timedelta(days=k) for k in range(max(1, (end - first).days))}
+
+
 def oracle_blocked(start: int, end: int, busy: list[BusyEvent], config: SchedulingConfig) -> bool:
-    """True when [start - pad, end + pad) meets an opaque event (all-day: its whole days)."""
+    """True when [start - pad, end + pad) meets an opaque event. An all-day event blocks
+    its own dates as whole days in the manager's zone, whatever zone it was written in."""
     zone = ZoneInfo(config.timezone)
     pad = config.buffer_minutes * 60
     for event in busy:
         if event.transparent:
             continue
-        a, b = seconds(event.start), seconds(event.end)
         if not event.all_day:
-            if a < end + pad and start - pad < b:
+            if seconds(event.start) < end + pad and start - pad < seconds(event.end):
                 return True
             continue
-        days = dates_touched(a, b, zone)
+        days = own_dates(event)
         if any(wall(t, zone).date() in days for t in range(start - pad, end + pad, STEP)):
             return True
     return False
@@ -419,3 +419,198 @@ def test_qa_notes_never_carry_event_titles() -> None:
 
     assert proposal.notes
     assert all("Example" not in note and "@" not in note for note in proposal.notes)
+
+
+# ------------------------------------------------------------- all-day events from other zones
+#
+# An all-day event is a set of calendar dates. Whatever zone the calendar that holds it is
+# in, it blocks those dates as whole days in the manager's zone (overseer decision 5).
+
+ALL_DAY_ZONES = [
+    "Europe/Berlin",
+    "UTC",
+    "America/Los_Angeles",
+    "Pacific/Kiritimati",  # +14
+    "Pacific/Pago_Pago",  # -11
+    "Asia/Tokyo",
+    "Asia/Kathmandu",
+]
+
+
+@pytest.mark.parametrize("calendar_zone", ALL_DAY_ZONES)
+def test_qa_an_all_day_event_blocks_its_own_dates_in_the_managers_zone(calendar_zone: str) -> None:
+    zone = ZoneInfo(calendar_zone)
+    event = BusyEvent(
+        start=datetime(2026, 3, 3, tzinfo=zone), end=datetime(2026, 3, 4, tzinfo=zone), all_day=True
+    )
+
+    assert not is_free(slot(at(3, 0)), [event], ROUND_THE_CLOCK)
+    assert not is_free(slot(at(3, 23, 29)), [event], ROUND_THE_CLOCK)
+    assert is_free(slot(at(2, 23, 29)), [event], ROUND_THE_CLOCK)
+    assert is_free(slot(at(4, 0)), [event], ROUND_THE_CLOCK)
+
+
+@pytest.mark.parametrize("calendar_zone", ALL_DAY_ZONES)
+def test_qa_an_all_day_event_over_three_dates_blocks_exactly_those_three_days(
+    calendar_zone: str,
+) -> None:
+    zone = ZoneInfo(calendar_zone)
+    event = BusyEvent(
+        start=datetime(2026, 3, 3, tzinfo=zone), end=datetime(2026, 3, 6, tzinfo=zone), all_day=True
+    )
+
+    free = [day for day in range(1, 9) if is_free(slot(at(day, 12)), [event], ROUND_THE_CLOCK)]
+
+    assert free == [1, 2, 6, 7, 8]
+
+
+def test_qa_a_los_angeles_holiday_on_monday_leaves_tuesday_afternoon_in_berlin_free() -> None:
+    # The reported case: the LA all-day Monday 2 March used to block Berlin until Tuesday 09:00.
+    la = ZoneInfo("America/Los_Angeles")
+    monday = BusyEvent(
+        start=datetime(2026, 3, 2, tzinfo=la), end=datetime(2026, 3, 3, tzinfo=la), all_day=True
+    )
+
+    proposal = propose_slot(
+        [slot(at(2, 10))], [monday], now=at(1, 8), config=SchedulingConfig(alternatives=1)
+    )
+
+    assert proposal.status is SlotStatus.COUNTER_PROPOSAL
+    assert [a.start for a in proposal.alternatives] == [at(3, 9)]
+
+
+def test_qa_the_buffer_pads_an_all_day_event_by_the_managers_midnights() -> None:
+    config = SchedulingConfig(
+        working_hours_start=time(0, 0),
+        working_hours_end=time(23, 59),
+        working_days=list(range(7)),
+        buffer_minutes=30,
+    )
+    kiritimati = ZoneInfo("Pacific/Kiritimati")
+    event = BusyEvent(
+        start=datetime(2026, 3, 3, tzinfo=kiritimati),
+        end=datetime(2026, 3, 4, tzinfo=kiritimati),
+        all_day=True,
+    )
+
+    assert is_free(slot(at(2, 23)), [event], config)  # ends 23:30, 30 minutes before midnight
+    assert not is_free(slot(at(2, 23, 5)), [event], config)
+    assert is_free(slot(at(4, 0, 30)), [event], config)
+    assert not is_free(slot(at(4, 0, 25)), [event], config)
+
+
+# ------------------------------------------------------------------- dates at the end of time
+
+
+EXTREME_ZONES: list[tzinfo] = [
+    UTC,
+    BERLIN,
+    NEW_YORK,
+    ZoneInfo("Pacific/Kiritimati"),
+    ZoneInfo("Pacific/Pago_Pago"),
+    timezone(timedelta(hours=-12)),
+    timezone(timedelta(hours=14)),
+]
+LAST_EVENING = datetime(9999, 12, 31, 23, 30)
+FIRST_MORNING = datetime(1, 1, 1, 0, 30)
+
+
+@pytest.mark.parametrize("zone", EXTREME_ZONES, ids=str)
+@pytest.mark.parametrize("naive", [LAST_EVENING, FIRST_MORNING, datetime(9999, 12, 28, 10)])
+def test_qa_the_slot_finder_never_overflows_at_the_ends_of_the_calendar(
+    zone: tzinfo, naive: datetime
+) -> None:
+    config = SchedulingConfig(search_days=60, alternatives=10, buffer_minutes=240)
+    start = naive.replace(tzinfo=zone)
+    candidate = TimeSlot(start=start, end=datetime.max.replace(tzinfo=zone))
+    events = [
+        BusyEvent(start=start, end=datetime.max.replace(tzinfo=zone)),
+        BusyEvent(start=datetime.min.replace(tzinfo=zone), end=start, all_day=True),
+    ]
+
+    for now in (start, datetime(2026, 3, 2, tzinfo=BERLIN)):
+        proposal = propose_slot([candidate], events, now=now, config=config)
+        window = search_window([candidate], now=now, config=config)
+
+        assert proposal.status is SlotStatus.COUNTER_PROPOSAL
+        assert proposal.notes
+        assert window[0] < window[1]
+        assert not is_free(candidate, events, config)
+
+
+def test_qa_an_event_spanning_all_of_time_blocks_every_alternative() -> None:
+    everything = BusyEvent(
+        start=datetime.min.replace(tzinfo=timezone(timedelta(hours=14))),
+        end=datetime.max.replace(tzinfo=timezone(timedelta(hours=-12))),
+    )
+
+    proposal = propose_slot([], [everything], now=at(2, 8), config=SchedulingConfig())
+
+    assert proposal.alternatives == []
+    assert not is_free(slot(at(3, 10)), [everything], SchedulingConfig())
+
+
+def test_qa_an_out_of_range_candidate_is_noted_without_its_instant_being_converted() -> None:
+    start = LAST_EVENING.replace(tzinfo=timezone(timedelta(hours=-5)))  # year 10000 in UTC
+    candidate = TimeSlot(start=start, end=datetime.max.replace(tzinfo=start.tzinfo))
+
+    proposal = propose_slot([candidate], [], now=at(2, 8), config=SchedulingConfig())
+
+    assert proposal.notes[0].endswith("is out of range")
+    assert len(proposal.alternatives) == SchedulingConfig().alternatives
+
+
+def any_time(zones: list[tzinfo]) -> st.SearchStrategy[datetime]:
+    return st.datetimes(
+        min_value=datetime(1, 1, 1),
+        max_value=datetime(9999, 12, 31, 23, 59),
+        timezones=st.sampled_from(zones),
+    )
+
+
+def cheap_blocked(slot: TimeSlot, busy: list[BusyEvent], config: SchedulingConfig) -> bool:
+    """The oracle's rule without sampling, for events that may span thousands of years."""
+    zone = ZoneInfo(config.timezone)
+    pad = config.buffer_minutes * 60
+    start, end = seconds(slot.start), seconds(slot.end)
+    for event in busy:
+        if event.transparent:
+            continue
+        if not event.all_day:
+            if seconds(event.start) < end + pad and start - pad < seconds(event.end):
+                return True
+            continue
+        first = event.start.date()
+        last = (
+            max(first, event.end.date() - timedelta(days=1)) if event.end.date() > first else first
+        )
+        if wall(start - pad, zone).date() <= last and first <= wall(end + pad - 1, zone).date():
+            return True
+    return False
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    times=st.lists(any_time(EXTREME_ZONES), min_size=2, max_size=8),
+    all_day=st.lists(st.booleans(), min_size=4, max_size=4),
+    now=any_time(EXTREME_ZONES),
+)
+def test_qa_any_datetime_reaching_the_slot_finder_gives_an_answer_and_only_free_slots(
+    times: list[datetime], all_day: list[bool], now: datetime
+) -> None:
+    config = SchedulingConfig(search_days=5, alternatives=4, buffer_minutes=15)
+    candidates = [TimeSlot(start=a, end=b) for a, b in zip(times[::2], times[1::2], strict=False)]
+    events = [
+        BusyEvent(start=a, end=b, all_day=flag)
+        for (a, b), flag in zip(zip(times[1::2], times[2::2], strict=False), all_day, strict=False)
+    ]
+
+    proposal = propose_slot(candidates, events, now=now, config=config)
+    search_window(candidates, now=now, config=config)
+    for candidate in candidates:
+        is_free(candidate, events, config)
+
+    for found in [proposal.slot, *proposal.alternatives]:
+        if found is not None:
+            assert oracle_working_time(seconds(found.start), seconds(found.end), config)
+            assert not cheap_blocked(found, events, config)

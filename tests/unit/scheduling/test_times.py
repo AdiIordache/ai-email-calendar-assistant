@@ -322,15 +322,14 @@ def test_the_past_check_compares_instants_not_wall_clocks() -> None:
         ("tue 10am", "2026-03-10T10:00"),
         ("Tues. 10 March", "2026-03-10T10:00"),
         ("Thurs 12 March", "2026-03-12T10:00"),
-        ("Monday or Tuesday at 10", "2026-03-10T10:00"),
         ("Dienstag um 10 Uhr", "2026-03-10T10:00"),
         ("am Dienstagvormittag", "2026-03-10T10:00"),
         ("Sonnabend um 10", "2026-03-14T10:00"),
         ("Samstag um 10", "2026-03-14T10:00"),
         ("Di., 10.3. um 10 Uhr", "2026-03-10T10:00"),
         ("Di, 10.3.", "2026-03-10T10:00"),
-        ("Di 10 Uhr", "2026-03-10T10:00"),
-        ("So 15 Uhr", "2026-03-15T15:00"),
+        ("Di 10.3. 10 Uhr", "2026-03-10T10:00"),
+        ("So, 15.3. 15 Uhr", "2026-03-15T15:00"),
     ],
 )
 def test_a_weekday_that_matches_the_date_keeps_the_time(phrase: str, start_local: str) -> None:
@@ -350,8 +349,8 @@ def test_a_weekday_that_matches_the_date_keeps_the_time(phrase: str, start_local
         ("Donnerstag um 10", "Thursday"),
         ("Sonnabend um 10", "Saturday"),
         ("montags um 10", "Monday"),
-        ("Fr. 10 Uhr", "Friday"),
-        ("So 10 Uhr", "Sunday"),
+        ("Fr. 13.3. 10 Uhr", "Friday"),
+        ("So 15.3. 10 Uhr", "Sunday"),
         ("Mo, 11.3.", "Monday"),
     ],
 )

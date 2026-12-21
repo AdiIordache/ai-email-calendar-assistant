@@ -8,6 +8,7 @@ the zone its sender wrote.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from functools import cache
@@ -18,36 +19,45 @@ from assistant.domain.models import MeetingDetails, ProposedTime, TimeSlot
 
 MIN_DURATION_MINUTES = 5
 MAX_DURATION_MINUTES = 480
+MAX_PROPOSALS = 10  # an email proposing more is noise or an attack; the rest get one note
+HORIZON = timedelta(days=365)  # later starts are more likely a misread year than a plan
 NOTE_PHRASE_LIMIT = 80
+# Control (escape sequences, NUL) and format characters (bidi overrides, zero-width spaces)
+# could hide or reorder text in a note the manager reads.
+_HIDDEN = frozenset({"Cc", "Cf"})
 
 _LOCAL_TIME = re.compile(r"\s*(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?\s*")
 _OFFSET = re.compile(r"(?:(?:UTC|GMT)\s*)?([+\-\u2212])\s*(\d{1,2})(?::?(\d{2}))?", re.IGNORECASE)
 _MAX_OFFSET = timedelta(hours=14)
 
 # Checked before IANA names: tzdata also has zones called CET, EET, EST and MST, and the
-# first two observe summer time, which the abbreviation as written does not.
-_ABBREVIATIONS: dict[str, int] = {
-    "CET": 1,
-    "CEST": 2,
-    "EET": 2,
-    "EEST": 3,
-    "GMT": 0,
-    "BST": 1,
-    "EST": -5,
-    "EDT": -4,
-    "CST": -6,
-    "CDT": -5,
-    "MST": -7,
-    "MDT": -6,
-    "PST": -8,
-    "PDT": -7,
+# first two observe summer time, which the abbreviation as written does not. An abbreviation
+# keeps its fixed offset; the home zone only decides whether a note says it is out of season.
+_ABBREVIATIONS: dict[str, tuple[int, str]] = {
+    "CET": (1, "Europe/Berlin"),
+    "MEZ": (1, "Europe/Berlin"),
+    "CEST": (2, "Europe/Berlin"),
+    "MESZ": (2, "Europe/Berlin"),
+    "EET": (2, "Europe/Athens"),
+    "EEST": (3, "Europe/Athens"),
+    "GMT": (0, "Europe/London"),
+    "BST": (1, "Europe/London"),
+    "EST": (-5, "America/New_York"),
+    "EDT": (-4, "America/New_York"),
+    "CST": (-6, "America/Chicago"),
+    "CDT": (-5, "America/Chicago"),
+    "MST": (-7, "America/Denver"),
+    "MDT": (-6, "America/Denver"),
+    "PST": (-8, "America/Los_Angeles"),
+    "PDT": (-7, "America/Los_Angeles"),
 }
 
 
 WEEKDAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
-# Full names match as a word prefix, so plurals and German compounds count too
-# ("Mondays", "montags", "Dienstagvormittag").
+# Full names count on word boundaries, with a plural or adverbial "s" and the German
+# time-of-day compounds ("Mondays", "montags", "Dienstagvormittag"), but not as the start of
+# another word ("Montage", "Montagetermin").
 _FULL_WEEKDAYS: dict[str, int] = {
     "monday": 0,
     "tuesday": 1,
@@ -65,20 +75,26 @@ _FULL_WEEKDAYS: dict[str, int] = {
     "sonnabend": 5,
     "sonntag": 6,
 }
+_FULL_NAME_ENDINGS = r"(?:s|vormittags?|nachmittags?|mittags?|abends?|morgens?|nachts?|früh)?"
+# English short forms count only capitalised or in capitals ("Sat", "SAT"), so that
+# "I sat", "C'mon" and "the sun" are not read as weekdays.
 _SHORT_WEEKDAYS: dict[str, int] = {
-    "mon": 0,
-    "tue": 1,
-    "tues": 1,
-    "wed": 2,
-    "thu": 3,
-    "thur": 3,
-    "thurs": 3,
-    "fri": 4,
-    "sat": 5,
-    "sun": 6,
+    "Mon": 0,
+    "Tue": 1,
+    "Tues": 1,
+    "Wed": 2,
+    "Thu": 3,
+    "Thur": 3,
+    "Thurs": 3,
+    "Fri": 4,
+    "Sat": 5,
+    "Sun": 6,
 }
-# German two-letter forms count only when capitalised and followed by ".", "," or a space
-# and a digit, so that "so gegen 15 Uhr" and "Do you" are not read as weekdays.
+_SHORT_WEEKDAY_FORMS: dict[str, int] = _SHORT_WEEKDAYS | {
+    name.upper(): day for name, day in _SHORT_WEEKDAYS.items()
+}
+# German two-letter forms count only capitalised and directly before a day-of-month date
+# ("Fr., 16.1.", "So 18.1."), so that "So, dann", "Fr. Schmidt" and "So 15 Uhr" are not.
 _GERMAN_TWO_LETTER: dict[str, int] = {"Mo": 0, "Di": 1, "Mi": 2, "Do": 3, "Fr": 4, "Sa": 5, "So": 6}
 
 
@@ -86,9 +102,11 @@ def _pattern(names: dict[str, int]) -> str:
     return "|".join(sorted(names, key=len, reverse=True))
 
 
-_FULL_WEEKDAY_RE = re.compile(rf"\b({_pattern(_FULL_WEEKDAYS)})", re.IGNORECASE)
-_SHORT_WEEKDAY_RE = re.compile(rf"\b({_pattern(_SHORT_WEEKDAYS)})\b", re.IGNORECASE)
-_GERMAN_TWO_LETTER_RE = re.compile(rf"\b({_pattern(_GERMAN_TWO_LETTER)})(?=[.,]|\s\d)")
+_FULL_WEEKDAY_RE = re.compile(
+    rf"\b({_pattern(_FULL_WEEKDAYS)}){_FULL_NAME_ENDINGS}\b", re.IGNORECASE
+)
+_SHORT_WEEKDAY_RE = re.compile(rf"\b({_pattern(_SHORT_WEEKDAY_FORMS)})\b")
+_GERMAN_TWO_LETTER_RE = re.compile(rf"\b({_pattern(_GERMAN_TWO_LETTER)})(?=\.?,?\s*\d{{1,2}}\.)")
 
 
 class _Dropped(Exception):
@@ -109,9 +127,11 @@ def resolve_proposed_times(
     """Validated slots for the proposed times, sorted by start, plus notes for the manager.
 
     Dropped: unreadable starts, local times skipped by a clock change, starts not after
-    ``email_date``, and times whose phrase names a weekday that disagrees with the date.
-    Noted but kept: an assumed time zone and an unusable end. Duplicates (same instants)
-    are kept once.
+    ``email_date`` or more than ``HORIZON`` after it, and times whose phrase names one
+    weekday that disagrees with the date. Noted but kept: an assumed time zone, several
+    weekdays named, and an unusable end (not after the start, or not 5 to 480 minutes).
+    Duplicates (same instants) are kept once, and so are identical notes. Only the first
+    ``MAX_PROPOSALS`` proposals are handled; one note counts the rest.
     """
     require_aware(email_date, "email_date")
     context = _Context(
@@ -122,7 +142,7 @@ def resolve_proposed_times(
     )
     unique: dict[tuple[datetime, datetime], TimeSlot] = {}
     notes: list[str] = []
-    for proposal in meeting.proposed:
+    for proposal in meeting.proposed[:MAX_PROPOSALS]:
         try:
             slot = _resolve_one(proposal, context, notes)
         except _Dropped as dropped:
@@ -135,7 +155,12 @@ def resolve_proposed_times(
             )
             continue
         unique.setdefault((slot.start.astimezone(UTC), slot.end.astimezone(UTC)), slot)
-    return [unique[key] for key in sorted(unique)], notes
+    ignored = len(meeting.proposed) - MAX_PROPOSALS
+    if ignored > 0:
+        notes.append(
+            f"{ignored} more proposed times were not checked; only the first {MAX_PROPOSALS} are"
+        )
+    return [unique[key] for key in sorted(unique)], list(dict.fromkeys(notes))
 
 
 def _resolve_one(proposal: ProposedTime, context: _Context, notes: list[str]) -> TimeSlot:
@@ -159,13 +184,25 @@ def _resolve_one(proposal: ProposedTime, context: _Context, notes: list[str]) ->
             f"{phrase} ({start:%Y-%m-%d %H:%M} {_zone_label(zone)}) is not after the email "
             "date, dropped"
         )
-    named = _named_weekdays(proposal.source_phrase)
-    if named and start.weekday() not in named:
-        days = " or ".join(WEEKDAY_NAMES[d] for d in sorted(named))
+    if start.astimezone(UTC) - context.email_date > HORIZON:
         raise _Dropped(
-            f"{phrase} names {days} but {start:%Y-%m-%d} is a {WEEKDAY_NAMES[start.weekday()]}"
-            ", dropped"
+            f"{phrase} ({start:%Y-%m-%d}) is more than {HORIZON.days} days after the email, dropped"
         )
+    named = _named_weekdays(proposal.source_phrase)
+    if len(named) > 1:  # a range or a choice ("Mon-Fri", "Monday or Tuesday")
+        days = ", ".join(WEEKDAY_NAMES[d] for d in sorted(named))
+        notes.append(f"{phrase} names several weekdays ({days}); the date was not checked")
+    elif named and start.weekday() not in named:
+        (day,) = named
+        raise _Dropped(
+            f"{phrase} names {WEEKDAY_NAMES[day]} but {start:%Y-%m-%d} is a "
+            f"{WEEKDAY_NAMES[start.weekday()]}, dropped"
+        )
+    season_note = _season_note(zone, naive_start, phrase)
+    if season_note:
+        notes.append(season_note)
+    if _happens_twice(naive_start, zone):
+        notes.append(f"{phrase}: {_repeated(naive_start, zone)}")
     return TimeSlot(start=start, end=_end(start, zone, proposal, context, phrase, notes))
 
 
@@ -190,7 +227,15 @@ def _end(
             )
         elif end.astimezone(UTC) <= start.astimezone(UTC):
             notes.append(f"the end of {phrase} is not after its start, used {minutes} minutes")
+        elif not _plausible(end.astimezone(UTC) - start.astimezone(UTC)):
+            stated = int((end.astimezone(UTC) - start.astimezone(UTC)).total_seconds() // 60)
+            notes.append(
+                f"the end of {phrase} gives {stated} minutes, not {MIN_DURATION_MINUTES} to "
+                f"{MAX_DURATION_MINUTES} minutes, used {minutes} minutes"
+            )
         else:
+            if naive_end is not None and _happens_twice(naive_end, zone):
+                notes.append(f"the end of {phrase}: {_repeated(naive_end, zone)}")
             return end
     return (start.astimezone(UTC) + timedelta(minutes=minutes)).astimezone(zone)
 
@@ -198,9 +243,15 @@ def _end(
 def _named_weekdays(phrase: str) -> set[int]:
     """Weekdays (Monday = 0) named in ``phrase``, in English or German."""
     named = {_FULL_WEEKDAYS[m.lower()] for m in _FULL_WEEKDAY_RE.findall(phrase)}
-    named |= {_SHORT_WEEKDAYS[m.lower()] for m in _SHORT_WEEKDAY_RE.findall(phrase)}
+    named |= {_SHORT_WEEKDAY_FORMS[m] for m in _SHORT_WEEKDAY_RE.findall(phrase)}
     named |= {_GERMAN_TWO_LETTER[m] for m in _GERMAN_TWO_LETTER_RE.findall(phrase)}
     return named
+
+
+def _plausible(length: timedelta) -> bool:
+    return (
+        timedelta(minutes=MIN_DURATION_MINUTES) <= length <= timedelta(minutes=MAX_DURATION_MINUTES)
+    )
 
 
 def _duration_minutes(meeting: MeetingDetails, config: SchedulingConfig) -> int:
@@ -233,6 +284,21 @@ def _localize(naive: datetime, zone: tzinfo) -> datetime | None:
     return aware
 
 
+def _happens_twice(naive: datetime, zone: tzinfo) -> bool:
+    """True for a local time that a clock change repeats (the hour turned back)."""
+    first = naive.replace(tzinfo=zone, fold=0)
+    second = naive.replace(tzinfo=zone, fold=1)
+    return first.utcoffset() != second.utcoffset() and _localize(naive, zone) is not None
+
+
+def _repeated(naive: datetime, zone: tzinfo) -> str:
+    first = naive.replace(tzinfo=zone, fold=0)
+    return (
+        f"{naive:%Y-%m-%d %H:%M} happens twice in {_zone_label(zone)} (clock change), "
+        f"used the first (UTC{_offset_label(first.utcoffset())})"
+    )
+
+
 # --------------------------------------------------------------------------- time zones
 
 
@@ -254,7 +320,7 @@ def _known_zone(text: str) -> tzinfo | None:
     if upper in ("UTC", "Z"):
         return UTC
     if upper in _ABBREVIATIONS:
-        return timezone(timedelta(hours=_ABBREVIATIONS[upper]), upper)
+        return timezone(timedelta(hours=_ABBREVIATIONS[upper][0]), upper)
     offset = _parse_offset(text)
     if offset is not None:
         return timezone(offset)
@@ -280,6 +346,28 @@ def _iana_names() -> dict[str, str]:
     return {name.lower(): name for name in available_timezones()}
 
 
+def _season_note(zone: tzinfo, naive: datetime, phrase: str) -> str | None:
+    """A note when an abbreviation names the other season of its home zone ("CET" in July)."""
+    name = zone.tzname(None) if isinstance(zone, timezone) else None
+    if name not in _ABBREVIATIONS:
+        return None
+    hours, home = _ABBREVIATIONS[name]
+    actual = ZoneInfo(home).utcoffset(naive)
+    if actual is None or actual == timedelta(hours=hours):
+        return None
+    return (
+        f"{phrase}: {name} is UTC{_offset_label(timedelta(hours=hours))}, but {home} is on "
+        f"UTC{_offset_label(actual)} on {naive:%Y-%m-%d}; used the time as written in {name}"
+    )
+
+
+def _offset_label(offset: timedelta | None) -> str:
+    seconds = int((offset or timedelta(0)).total_seconds())
+    sign = "-" if seconds < 0 else "+"
+    hours, rest = divmod(abs(seconds), 3600)
+    return f"{sign}{hours:02d}:{rest // 60:02d}"
+
+
 def _zone_label(zone: tzinfo) -> str:
     if isinstance(zone, ZoneInfo):
         return zone.key
@@ -290,8 +378,10 @@ def _zone_label(zone: tzinfo) -> str:
 
 
 def _quote(text: str) -> str:
-    """``text`` for a note: whitespace collapsed, capped in length, in single quotes."""
-    collapsed = " ".join(text.split())
+    """``text`` for a note: control and format characters removed, whitespace collapsed,
+    capped in length, in single quotes."""
+    visible = "".join(c for c in text if c.isspace() or unicodedata.category(c) not in _HIDDEN)
+    collapsed = " ".join(visible.split())
     if len(collapsed) > NOTE_PHRASE_LIMIT:
         collapsed = collapsed[: NOTE_PHRASE_LIMIT - 1] + "\u2026"
     return f"'{collapsed}'"

@@ -170,13 +170,14 @@ def test_an_all_day_event_over_several_days_blocks_each_of_them() -> None:
     assert is_free(slot(5, 10), events, CONFIG)
 
 
-def test_an_all_day_event_from_another_zone_blocks_every_local_day_it_touches() -> None:
-    # 3 March as a UTC day runs from 01:00 on 3 March to 01:00 on 4 March in Berlin.
+def test_an_all_day_event_from_another_zone_blocks_its_own_date_in_the_local_zone() -> None:
+    # 3 March as a UTC day runs to 01:00 on 4 March in Berlin, but an all-day event is a
+    # date: it blocks Berlin's 3 March and nothing of 4 March (overseer decision 5).
     event = busy(datetime(2026, 3, 3, tzinfo=UTC), datetime(2026, 3, 4, tzinfo=UTC), all_day=True)
 
     assert not is_free(slot(3, 10), [event], CONFIG)
-    assert not is_free(slot(4, 16), [event], CONFIG)
-    assert is_free(slot(5, 10), [event], CONFIG)
+    assert is_free(slot(4, 9), [event], CONFIG)
+    assert is_free(slot(4, 16), [event], CONFIG)
 
 
 # --------------------------------------------------------------------------- propose_slot
