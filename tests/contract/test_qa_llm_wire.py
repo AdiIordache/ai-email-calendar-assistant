@@ -27,7 +27,13 @@ from assistant.llm.anthropic_client import AnthropicLLMClient
 from assistant.llm.factory import build_llm_client
 from assistant.llm.openai_client import OpenAILLMClient
 from assistant.llm.prompts import build_classify_request, parse_classification
-from assistant.ports import LLMClient, PermanentError, TransientError
+from assistant.ports import (
+    ContentRefusedError,
+    EndpointUnavailableError,
+    LLMClient,
+    PermanentError,
+    TransientError,
+)
 from tests.unit.llm import sdk_fakes as f
 from tests.unit.llm.builders import make_email, make_signals
 
@@ -230,9 +236,8 @@ async def test_retryable_statuses_are_transient_after_exactly_one_attempt(
     ("status", "message"),
     [
         (400, "Invalid schema for response_format"),
-        (401, "Incorrect API key provided: qa-t****cdef"),
-        (403, "Permission denied"),
-        (404, "The API deployment for this resource does not exist."),
+        (413, "Request exceeds the maximum allowed number of bytes."),
+        (422, "Unprocessable entity"),
     ],
 )
 async def test_client_errors_are_permanent_after_exactly_one_attempt(
@@ -243,11 +248,296 @@ async def test_client_errors_are_permanent_after_exactly_one_attempt(
     with pytest.raises(PermanentError) as caught:
         await _client(name, wire).complete(_request())
 
+    assert type(caught.value) is PermanentError
     assert len(wire.requests) == 1
     text = str(caught.value)
     assert str(status) in text
     assert API_KEY not in text
     assert "QA-SECRET" not in text
+
+
+# --------------------------------------------------------------------------- failover classes
+
+FAR_FUTURE = "Fri, 31 Dec 2100 23:59:59 GMT"
+
+
+def _status(
+    status: int, body: dict[str, Any] | str, headers: dict[str, str] | None = None
+) -> httpx2.Response:
+    if isinstance(body, str):
+        return httpx2.Response(status, text=body, headers=headers)
+    return httpx2.Response(status, json=body, headers=headers)
+
+
+def _anthropic_body(kind: str, message: str, code: str | None = None) -> dict[str, Any]:
+    error: dict[str, Any] = {"type": kind, "message": message}
+    if code:
+        error["details"] = {"error_code": code}
+    return {"type": "error", "error": error, "request_id": "req_1"}
+
+
+def _openai_body(code: str | None, message: str, kind: str | None = None) -> dict[str, Any]:
+    return {"error": {"code": code, "message": message, "type": kind, "param": None}}
+
+
+def _body_for(name: str, status: int) -> dict[str, Any]:
+    if name == "anthropic":
+        kinds = {429: "rate_limit_error", 503: "overloaded_error", 529: "overloaded_error"}
+        return _anthropic_body(kinds.get(status, "api_error"), "Slow down")
+    return _openai_body("rate_limit_exceeded", "Rate limit reached for requests")
+
+
+async def _raised(name: str, response: httpx2.Response) -> Exception:
+    wire = Wire(lambda _: response)
+    with pytest.raises((PermanentError, TransientError)) as caught:
+        await _client(name, wire).complete(_request())
+    assert len(wire.requests) == 1
+    text = str(caught.value)
+    assert API_KEY not in text
+    assert "QA-SECRET" not in text
+    return caught.value
+
+
+@PROVIDERS
+@pytest.mark.parametrize("status", [429, 503, 529])
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        ({"retry-after": "7"}, 7.0),
+        ({"retry-after": "1.5"}, 1.5),
+        ({"retry-after-ms": "2500"}, 2.5),
+        ({"retry-after-ms": "250", "retry-after": "9"}, 0.25),
+        ({"retry-after-ms": "soon", "retry-after": "9"}, 9.0),
+        ({"retry-after": "Mon, 01 Jan 2001 00:00:00 GMT"}, 0.0),
+        ({"retry-after": FAR_FUTURE}, 86400.0),
+        ({"retry-after": "999999"}, 86400.0),
+        ({"retry-after": "soon"}, None),
+        ({"retry-after": "-5"}, None),
+        ({"retry-after": "nan"}, None),
+        ({"retry-after": "inf"}, None),
+        ({}, None),
+    ],
+    ids=lambda v: str(v),
+)
+async def test_rate_limit_and_overload_carry_the_servers_wait(
+    name: str, status: int, headers: dict[str, str], expected: float | None
+) -> None:
+    raised = await _raised(name, _status(status, _body_for(name, status), headers))
+
+    assert type(raised) is TransientError
+    assert isinstance(raised, TransientError)
+    assert raised.retry_after_seconds == expected
+
+
+@PROVIDERS
+@pytest.mark.parametrize("status", [408, 409, 500, 502, 504])
+async def test_other_retryable_statuses_stay_plain_transient(name: str, status: int) -> None:
+    raised = await _raised(name, _status(status, _body_for(name, status), {"retry-after": "3"}))
+
+    assert type(raised) is TransientError
+    assert isinstance(raised, TransientError)
+    assert raised.retry_after_seconds == 3.0
+
+
+NEEDS_A_PERSON = [
+    (401, "authentication_error", "invalid_api_key", "Incorrect API key provided: qa-t****cdef"),
+    (402, "billing_error", "billing_error", "Your credit balance is too low."),
+    (403, "permission_error", None, "Country, region, or territory not supported"),
+    (404, "not_found_error", "DeploymentNotFound", "The API deployment does not exist."),
+    (404, "not_found_error", "model_not_found", "The model `gpt-x` does not exist."),
+]
+
+
+@PROVIDERS
+@pytest.mark.parametrize(("status", "kind", "code", "message"), NEEDS_A_PERSON)
+async def test_endpoint_problems_that_need_a_person(
+    name: str, status: int, kind: str, code: str | None, message: str
+) -> None:
+    body = _anthropic_body(kind, message) if name == "anthropic" else _openai_body(code, message)
+
+    raised = await _raised(name, _status(status, body))
+
+    assert isinstance(raised, EndpointUnavailableError)
+    text = str(raised)
+    assert text.startswith(("anthropic:", "openai:", "azure_openai:"))
+    assert str(status) in text
+    assert message not in text  # the kind of problem only, not the provider's wording
+    assert "qa-t" not in text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _anthropic_body(
+            "rate_limit_error",
+            "You have reached your API usage limits: your organization has crossed its "
+            "monthly API usage threshold. You will regain access on 2027-02-01 at 00:00 UTC.",
+            "enforced_spend_limit_reached",
+        ),
+        _anthropic_body("rate_limit_error", "Monthly limit", "enforced_spend_limit_reached"),
+        _anthropic_body(
+            "rate_limit_error", "You have reached your API usage limits: try next month"
+        ),
+    ],
+    ids=["code-and-message", "code-only", "message-only"],
+)
+async def test_anthropic_spend_cap_429_needs_a_person(body: dict[str, Any]) -> None:
+    raised = await _raised("anthropic", _status(429, body))
+
+    assert isinstance(raised, EndpointUnavailableError)
+    assert "quota" in str(raised) or "spend" in str(raised)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "You have reached your specified API usage limits. You will regain access on "
+        "2027-02-01 at 00:00 UTC.",
+        "You have reached your specified workspace API usage limits. You will regain access "
+        "on 2027-02-01 at 00:00 UTC.",
+    ],
+)
+async def test_anthropic_own_spend_limit_400_needs_a_person(message: str) -> None:
+    body = _anthropic_body("invalid_request_error", message)
+
+    raised = await _raised("anthropic", _status(400, body))
+
+    assert isinstance(raised, EndpointUnavailableError)
+    assert "regain" not in str(raised)
+
+
+async def test_anthropic_ramp_limit_429_is_a_plain_rate_limit() -> None:
+    body = _anthropic_body("rate_limit_error", "Ramp limit exceeded", "ramp_limit_exceeded")
+
+    raised = await _raised("anthropic", _status(429, body, {"retry-after": "4"}))
+
+    assert type(raised) is TransientError
+    assert isinstance(raised, TransientError)
+    assert raised.retry_after_seconds == 4.0
+
+
+QUOTA_BODIES = [
+    _openai_body(
+        "insufficient_quota",
+        "You exceeded your current quota, please check your plan and billing details.",
+        "insufficient_quota",
+    ),
+    _openai_body(None, "You exceeded your current quota.", "insufficient_quota"),
+    _openai_body("billing_hard_limit_reached", "Billing hard limit has been reached"),
+    _openai_body("credit_balance_exhausted", "Credit balance exhausted"),
+    _openai_body("organization_spend_limit_exceeded", "Organization spend limit reached"),
+    _openai_body("project_spend_limit_exceeded", "Project spend limit reached"),
+    _openai_body("api_key_spend_limit_exceeded", "API key spend limit reached"),
+    _openai_body("organization_usage_limit_exceeded", "Organization usage limit reached"),
+]
+
+
+@pytest.mark.parametrize("name", ["openai", "azure_v1", "azure_dated"])
+@pytest.mark.parametrize(
+    "body", QUOTA_BODIES, ids=lambda b: str(b["error"]["code"] or b["error"]["type"])
+)
+async def test_openai_quota_exhaustion_429_needs_a_person(name: str, body: dict[str, Any]) -> None:
+    raised = await _raised(name, _status(429, body))
+
+    assert isinstance(raised, EndpointUnavailableError)
+    assert "quota" in str(raised)
+    assert body["error"]["message"] not in str(raised)
+
+
+@pytest.mark.parametrize("name", ["openai", "azure_v1", "azure_dated"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        _openai_body("rate_limit_exceeded", "Rate limit reached for requests", "requests"),
+        _openai_body("slow_down", "Slow down", "rate_limit_error"),
+        _openai_body("429", "Requests to the ChatCompletions_Create Operation have been limited"),
+    ],
+    ids=["rate_limit_exceeded", "slow_down", "azure-throttle"],
+)
+async def test_openai_ordinary_429_is_a_plain_rate_limit(name: str, body: dict[str, Any]) -> None:
+    raised = await _raised(name, _status(429, body, {"retry-after-ms": "1200"}))
+
+    assert type(raised) is TransientError
+    assert isinstance(raised, TransientError)
+    assert raised.retry_after_seconds == 1.2
+
+
+AZURE_FILTERED = {
+    "error": {
+        "message": "The response was filtered due to the prompt triggering Azure OpenAI's "
+        "content management policy.",
+        "type": None,
+        "param": "prompt",
+        "code": "content_filter",
+        "status": 400,
+        "innererror": {
+            "code": "ResponsibleAIPolicyViolation",
+            "content_filter_result": {"hate": {"filtered": True, "severity": "high"}},
+        },
+    }
+}
+
+
+@pytest.mark.parametrize("name", ["azure_v1", "azure_dated", "openai"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        AZURE_FILTERED,
+        {"error": {"message": "The response was filtered", "code": "content_filter"}},
+        {
+            "error": {
+                "message": "filtered",
+                "code": "InvalidRequest",
+                "innererror": {"code": "ResponsibleAIPolicyViolation"},
+            }
+        },
+    ],
+    ids=["full", "code-only", "inner-only"],
+)
+async def test_azure_content_filter_400_is_content_refused(name: str, body: dict[str, Any]) -> None:
+    raised = await _raised(name, _status(400, body))
+
+    assert isinstance(raised, ContentRefusedError)
+
+
+@pytest.mark.parametrize(
+    ("name", "extra"),
+    [
+        ("anthropic", {"stop_reason": "refusal"}),
+        ("openai", {"finish_reason": "content_filter"}),
+        ("azure_v1", {"finish_reason": "content_filter"}),
+        ("openai", {"refusal": "I can't help with that."}),
+        ("azure_dated", {"refusal": "I can't help with that."}),
+    ],
+)
+async def test_model_refusals_are_content_refused(name: str, extra: dict[str, Any]) -> None:
+    raised = await _raised(name, _ok(name, '{"primary_label": "TA', **extra))
+
+    assert isinstance(raised, ContentRefusedError)
+
+
+@PROVIDERS
+@pytest.mark.parametrize(
+    "extra",
+    [{"stop_reason": "max_tokens"}, {"finish_reason": "length"}],
+    ids=["max_tokens", "length"],
+)
+async def test_truncated_answers_stay_plain_permanent(name: str, extra: dict[str, Any]) -> None:
+    if ("stop_reason" in extra) != (name == "anthropic"):
+        pytest.skip("not this provider's field")
+
+    raised = await _raised(name, _ok(name, '{"primary_label": "TA', **extra))
+
+    assert type(raised) is PermanentError
+
+
+@PROVIDERS
+@pytest.mark.parametrize("status", [401, 429, 400])
+async def test_an_html_error_page_is_classified_by_status(name: str, status: int) -> None:
+    raised = await _raised(name, _status(status, "<html><body>Bad gateway</body></html>"))
+
+    expected = {401: EndpointUnavailableError, 429: TransientError, 400: PermanentError}[status]
+    assert type(raised) is expected
 
 
 @PROVIDERS
