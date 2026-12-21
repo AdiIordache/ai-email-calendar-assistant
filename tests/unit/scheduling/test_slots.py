@@ -418,3 +418,22 @@ def test_the_window_is_padded_by_the_buffer() -> None:
 
     assert start == at(2, 0) - timedelta(minutes=15)
     assert end == at(12, 0) + timedelta(minutes=15)
+
+
+def test_the_window_reaches_events_whose_buffer_spills_into_the_searched_days() -> None:
+    config = SchedulingConfig(
+        buffer_minutes=30,
+        working_hours_start=time(0, 0),
+        working_hours_end=time(23, 59),
+        search_days=1,
+    )
+    first, last = slot(3, 0), slot(3, 23, 15)
+    before = busy(at(2, 23, 30), at(2, 23, 50))  # its buffer reaches 00:20 on the 3rd
+    after = busy(at(4, 0, 10), at(4, 1))  # its buffer starts at 23:40 on the 3rd
+
+    start, end = search_window([first, last], now=at(2, 10), config=config)
+
+    assert not is_free(first, [before], config)
+    assert not is_free(last, [after], config)
+    assert start < before.end
+    assert after.start < end
