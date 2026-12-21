@@ -5,17 +5,19 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from bs4 import BeautifulSoup
 from fastapi.routing import APIRoute
 from prometheus_client.parser import text_string_to_metric_families
 
 import assistant.dashboard.app as dashboard_app
+from assistant.dashboard.app import create_app
 from assistant.dashboard.present import clean
 from assistant.dashboard.totals import summarize
 from assistant.domain.models import CalendarEvent
 from assistant.store.memory import MemoryStore
-from tests.unit.dashboard.builders import NOW, approval, audit_entry
+from tests.unit.dashboard.builders import NOW, approval, audit_entry, settings
 from tests.unit.dashboard.client import html, make_client, seed
 from tests.unit.dashboard.pages import find, text
 
@@ -23,20 +25,36 @@ from tests.unit.dashboard.pages import find, text
 
 
 class _StalledStore(MemoryStore):
-    """A database that accepted the connection and then never answers."""
+    """A database that accepted the connection and then never answers. As with psycopg on a
+    stalled server, giving up on the query takes long as well."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = asyncio.Event()
 
     async def get_cursor(self) -> str | None:
-        await asyncio.Event().wait()
-        raise AssertionError("unreachable")
+        try:
+            await self.release.wait()
+        except asyncio.CancelledError:
+            await self.release.wait()
+            raise
+        return None
 
 
 @pytest.mark.parametrize("path", ["/healthz", "/readyz"])
-def test_health_is_503_when_the_store_never_answers(
+async def test_health_is_503_when_the_store_never_answers(
     path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(dashboard_app, "_HEALTH_TIMEOUT_SECONDS", 0.01)
+    store = _StalledStore()
+    transport = httpx.ASGITransport(app=create_app(store, settings()))
 
-    response = make_client(_StalledStore()).get(path)
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
+        try:
+            async with asyncio.timeout(5):
+                response = await client.get(path)
+        finally:
+            store.release.set()
 
     assert response.status_code == 503
     assert response.json() == {"status": "unavailable"}
@@ -100,7 +118,7 @@ def test_characters_that_hide_text_are_shown_as_markers(hidden: str) -> None:
     marker = f"[U+{ord(hidden):04X}]"
 
     assert clean(f"pay{hidden}now") == f"pay{marker}now"
-    for page in _pages_with_subject(hidden):
+    for page in _pages_with_subject(f"pay{hidden}now"):
         assert marker in text(find(page, "main"))
 
 
