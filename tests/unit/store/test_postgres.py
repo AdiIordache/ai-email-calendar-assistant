@@ -6,12 +6,13 @@ import asyncio
 
 import psycopg
 import pytest
+from psycopg_pool import AsyncConnectionPool
 
 from assistant.domain.models import LedgerState
-from assistant.ports import PermanentError
-from assistant.store.postgres import PostgresStore
+from assistant.ports import PermanentError, TransientError
+from assistant.store.postgres import PostgresStore, create_pool
 from tests.unit.store.builders import approval, audit_entry
-from tests.unit.store.support import execute, fetch
+from tests.unit.store.support import ScratchSchema, execute, fetch
 
 pytestmark = pytest.mark.postgres
 
@@ -102,3 +103,47 @@ async def test_a_stored_request_that_no_longer_validates_is_a_permanent_error(
         await postgres_store.get_approval("req-1")
 
     assert "secret-token-123" not in str(raised.value)
+
+
+async def test_waiting_too_long_for_a_pooled_connection_is_transient(migrated_dsn: str) -> None:
+    pool: AsyncConnectionPool[psycopg.AsyncConnection[object]] = AsyncConnectionPool(
+        migrated_dsn, min_size=1, max_size=1, timeout=0.2, open=False
+    )
+    await pool.open(wait=True)
+    try:
+        store = PostgresStore(pool)
+        async with pool.connection():  # the only connection is busy
+            with pytest.raises(TransientError, match="PoolTimeout"):
+                await store.get_cursor()
+    finally:
+        await pool.close()
+
+
+async def test_a_server_side_operational_error_is_transient(
+    postgres_store: PostgresStore, session_schema: ScratchSchema, migrated_dsn: str
+) -> None:
+    await postgres_store.set_cursor("100")
+    impatient = await create_pool(session_schema.dsn("lock_timeout=50"))
+    try:
+        async with await psycopg.AsyncConnection.connect(migrated_dsn) as holder:
+            await holder.execute("SELECT value FROM kv FOR UPDATE")  # row locked until rollback
+
+            with pytest.raises(TransientError, match="LockNotAvailable"):
+                await PostgresStore(impatient).set_cursor("200")
+    finally:
+        await impatient.close()
+
+    assert await postgres_store.get_cursor() == "100"
+
+
+@pytest.mark.usefixtures("postgres_store")  # for its truncated tables
+async def test_a_connection_the_server_dropped_is_replaced(migrated_dsn: str) -> None:
+    pool = await create_pool(migrated_dsn, min_size=1, max_size=1)
+    try:
+        async with pool.connection() as conn:
+            pid = conn.info.backend_pid
+        await fetch(migrated_dsn, "SELECT pg_terminate_backend(%s, 5000)", (pid,))
+
+        assert await PostgresStore(pool).get_cursor() is None
+    finally:
+        await pool.close()

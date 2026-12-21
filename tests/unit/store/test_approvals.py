@@ -10,6 +10,7 @@ import pytest
 from assistant.domain.models import ApprovalStatus
 from assistant.ports import PermanentError, Store
 from tests.unit.store.builders import NOW, approval
+from tests.unit.store.support import CONCURRENCY
 
 DECIDED_AT = NOW + timedelta(hours=2)
 
@@ -250,6 +251,14 @@ async def test_a_save_racing_a_decision_never_reverts_it(store: Store) -> None:
 
 
 async def test_concurrent_saves_of_a_new_request_store_it_once(store: Store) -> None:
-    await asyncio.gather(*(store.save_approval(approval()) for _ in range(4)))
+    # Many rounds: two inserts of one new request collide only when they start together.
+    request_ids = [f"req-{n:02}" for n in range(20)]
+    for request_id in request_ids:
+        await asyncio.gather(
+            *(store.save_approval(approval(request_id)) for _ in range(CONCURRENCY))
+        )
 
-    assert await store.list_approvals() == [approval()]
+    stored = await store.list_approvals()
+
+    assert sorted(r.request_id for r in stored) == request_ids
+    assert all(r == approval(r.request_id) for r in stored)
