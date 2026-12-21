@@ -1,0 +1,252 @@
+"""Every side effect happens once, whatever a retry finds in the ledger."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import pytest
+from temporalio.exceptions import ApplicationError
+
+from assistant.domain import ids
+from assistant.domain.models import (
+    NEEDS_REVIEW_LABEL,
+    SYS_INBOX,
+    SYS_STARRED,
+    Action,
+    ActionType,
+    Email,
+    LedgerState,
+    TemplateId,
+)
+from assistant.ports import PermanentError, TransientError
+from tests.unit.pipeline.support import make_classification, make_signals
+
+from .support import MANAGER, MESSAGE_ID, SENDER, World
+
+LABELS = Action(type=ActionType.APPLY_LABELS, add_labels=["TASK"])
+Effect = Callable[[], Awaitable[Any]]
+
+
+async def _template_reply(world: World, email: Email) -> Effect:
+    sales = make_classification(primary_label="SALES_OUTREACH")
+    decided = await world.env.run(world.activities.decide, email, make_signals(), sales)
+    return lambda: world.env.run(
+        world.activities.send_template_reply, email, decided.decision, TemplateId.SALES_DECLINE
+    )
+
+
+async def _notification(world: World, email: Email) -> Effect:
+    urgent = make_classification(urgent=True)
+    decided = await world.env.run(world.activities.decide, email, make_signals(), urgent)
+    return lambda: world.env.run(world.activities.notify_manager, email, decided.decision)
+
+
+SENDS = [
+    pytest.param(_template_reply, SENDER, "template_reply", id="template reply"),
+    pytest.param(_notification, MANAGER, "notify_manager", id="manager notification"),
+]
+EachSend = pytest.mark.parametrize(("build", "recipient", "action"), SENDS)
+Build = Callable[[World, Email], Awaitable[Effect]]
+
+
+async def _state(world: World, action: str) -> LedgerState | None:
+    entry = await world.store.ledger_get(ids.ledger_key(MESSAGE_ID, action))
+    return None if entry is None else entry.state
+
+
+# --------------------------------------------------------------------------- labels
+
+
+async def test_labels_are_applied_and_recorded() -> None:
+    world = World()
+    world.deliver()
+
+    await world.env.run(world.activities.change_labels, MESSAGE_ID, LABELS)
+
+    assert "TASK" in world.gmail.labels_of(MESSAGE_ID)
+    assert await _state(world, "apply_labels") is LedgerState.DONE
+
+
+async def test_recorded_labels_are_not_applied_again() -> None:
+    world = World()
+    world.deliver()
+    await world.env.run(world.activities.change_labels, MESSAGE_ID, LABELS)
+    await world.gmail.modify_labels(MESSAGE_ID, [], ["TASK"])  # the manager removes it
+    world.gmail.calls.clear()
+
+    await world.env.run(world.activities.change_labels, MESSAGE_ID, LABELS)
+
+    assert world.gmail.calls == []
+
+
+async def test_labels_in_flight_are_applied_again() -> None:
+    world = World()
+    world.deliver()
+    world.gmail.fail_next("modify_labels", TransientError("503"))
+    with pytest.raises(ApplicationError):
+        await world.env.run(world.activities.change_labels, MESSAGE_ID, LABELS)
+    assert await _state(world, "apply_labels") is LedgerState.IN_FLIGHT
+
+    await world.env.run(world.activities.change_labels, MESSAGE_ID, LABELS)
+
+    assert "TASK" in world.gmail.labels_of(MESSAGE_ID)
+
+
+async def test_star_and_archive_are_recorded_apart() -> None:
+    world = World()
+    world.deliver()
+    star = Action(type=ActionType.STAR, add_labels=[SYS_STARRED])
+    archive = Action(type=ActionType.ARCHIVE, remove_labels=[SYS_INBOX])
+
+    await world.env.run(world.activities.change_labels, MESSAGE_ID, star)
+    await world.env.run(world.activities.change_labels, MESSAGE_ID, archive)
+
+    assert world.gmail.labels_of(MESSAGE_ID) == {SYS_STARRED}
+
+
+async def test_the_review_label_carries_the_configured_prefix() -> None:
+    world = World(label_prefix="AI/")
+    world.deliver()
+
+    await world.env.run(world.activities.mark_needs_review, MESSAGE_ID)
+
+    assert f"AI/{NEEDS_REVIEW_LABEL}" in world.gmail.labels_of(MESSAGE_ID)
+
+
+# --------------------------------------------------------------------------- sends
+
+
+@EachSend
+async def test_a_new_send_goes_out_and_is_recorded(
+    build: Build, recipient: str, action: str
+) -> None:
+    world = World()
+    effect = await build(world, world.deliver())
+
+    await effect()
+
+    assert [mail.to for mail in world.gmail.sent] == [recipient]
+    assert await _state(world, action) is LedgerState.DONE
+    assert "find_sent" not in world.gmail.calls
+
+
+@EachSend
+async def test_a_recorded_send_is_not_repeated(build: Build, recipient: str, action: str) -> None:
+    world = World()
+    effect = await build(world, world.deliver())
+    await effect()
+    world.gmail.calls.clear()
+
+    await effect()
+
+    assert world.gmail.calls == []
+
+
+@EachSend
+async def test_a_send_whose_answer_was_lost_is_found_and_not_repeated(
+    build: Build, recipient: str, action: str
+) -> None:
+    world = World()
+    effect = await build(world, world.deliver())
+    world.gmail.fail_after_send(TransientError("timed out"))
+    with pytest.raises(ApplicationError):
+        await effect()
+
+    await effect()
+
+    assert len(world.gmail.send_keys) == 1
+    assert await _state(world, action) is LedgerState.DONE
+
+
+@EachSend
+async def test_a_crash_before_the_send_is_recorded_does_not_repeat_it(
+    build: Build, recipient: str, action: str
+) -> None:
+    world = World()
+    effect = await build(world, world.deliver())
+    world.store.fail_next_complete = TransientError("database gone")
+    with pytest.raises(ApplicationError):
+        await effect()
+
+    await effect()
+
+    assert len(world.gmail.send_keys) == 1
+    assert await _state(world, action) is LedgerState.DONE
+
+
+@EachSend
+async def test_every_repeated_send_first_waits_for_one_more_look(
+    build: Build, recipient: str, action: str
+) -> None:
+    world = World()
+    effect = await build(world, world.deliver())
+    world.gmail.fail_next("send", TransientError("503"), times=2)
+
+    outcomes = []
+    for _ in range(5):
+        before = len(world.gmail.send_keys)
+        try:
+            await effect()
+            outcome = "sent"
+        except ApplicationError as error:
+            delay = error.next_retry_delay
+            outcome = "failed" if delay is None else f"wait {delay.total_seconds():.0f}"
+        outcomes.append((outcome, len(world.gmail.send_keys) - before))
+
+    assert outcomes == [("failed", 1), ("wait 30", 0), ("failed", 1), ("wait 30", 0), ("sent", 1)]
+    assert [mail.to for mail in world.gmail.sent] == [recipient]
+
+
+@EachSend
+async def test_a_mail_that_shows_up_during_the_wait_is_not_sent_again(
+    build: Build, recipient: str, action: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World()
+    effect = await build(world, world.deliver())
+    world.gmail.fail_after_send(TransientError("timed out"))
+    with pytest.raises(ApplicationError):
+        await effect()
+
+    async def not_yet(key: str, *, thread_id: str | None = None) -> None:
+        return None
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.gmail, "find_sent", not_yet)
+        with pytest.raises(ApplicationError, match="not in the sent mail"):
+            await effect()
+    await effect()
+
+    assert len(world.gmail.send_keys) == 1
+
+
+async def test_a_refused_send_is_permanent() -> None:
+    world = World()
+    effect = await _template_reply(world, world.deliver())
+    world.gmail.fail_next("send", PermanentError("400"))
+
+    with pytest.raises(ApplicationError) as caught:
+        await effect()
+    assert caught.value.non_retryable
+    assert await world.store.last_auto_reply_at(SENDER) is None
+
+
+async def test_the_auto_reply_is_recorded_only_once_it_was_sent() -> None:
+    world = World()
+    effect = await _template_reply(world, world.deliver())
+    world.gmail.fail_after_send(TransientError("timed out"))
+    with pytest.raises(ApplicationError):
+        await effect()
+    assert await world.store.last_auto_reply_at(SENDER) is None
+
+    await effect()  # the lost answer is recovered: the reply did go out
+
+    assert await world.store.last_auto_reply_at(SENDER) == world.clock()
+
+
+async def test_a_notification_to_the_manager_is_not_an_auto_reply() -> None:
+    world = World()
+    await (await _notification(world, world.deliver()))()
+
+    assert await world.store.last_auto_reply_at(MANAGER) is None
+    assert await world.store.last_auto_reply_at(SENDER) is None
