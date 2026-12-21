@@ -25,7 +25,13 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, ValidationError
 
-from assistant.domain.models import ApprovalRequest, ApprovalStatus, LedgerEntry, LedgerState
+from assistant.domain.models import (
+    ApprovalRequest,
+    ApprovalStatus,
+    AuditEntry,
+    LedgerEntry,
+    LedgerState,
+)
 from assistant.ports import PermanentError, Store, TransientError
 
 type Pool = AsyncConnectionPool[AsyncConnection[Any]]
@@ -114,6 +120,26 @@ WITH decided AS (
     WHERE request_id = %(request_id)s AND status = 'pending'
 )
 SELECT EXISTS (SELECT 1 FROM approvals WHERE request_id = %(request_id)s) AS known
+"""
+
+_AUDIT_COLUMNS = ("message_id", "outcome", "received_at", "updated_at")
+
+_UPSERT_AUDIT = """
+INSERT INTO audit (message_id, payload, outcome, received_at, updated_at)
+VALUES (%(message_id)s, %(payload)s::jsonb, %(outcome)s, %(received_at)s, %(updated_at)s)
+ON CONFLICT (message_id) DO UPDATE SET
+    payload = EXCLUDED.payload,
+    outcome = EXCLUDED.outcome,
+    received_at = EXCLUDED.received_at,
+    updated_at = EXCLUDED.updated_at
+"""
+
+_SELECT_AUDIT = "SELECT message_id, payload, outcome, received_at, updated_at FROM audit"
+
+_RECORD_AUTO_REPLY = """
+INSERT INTO auto_replies (address, last_at) VALUES (%(address)s, %(at)s)
+ON CONFLICT (address) DO UPDATE SET last_at = EXCLUDED.last_at
+WHERE EXCLUDED.last_at > auto_replies.last_at
 """
 
 # ---------------------------------------------------------------- rules shared with MemoryStore
@@ -329,6 +355,52 @@ class PostgresStore(Store):
         row = await self._fetch_one(operation, _SELECT_APPROVALS + where, {"value": value})
         return None if row is None else _approval_from_row(row)
 
+    # ------------------------------------------------------------------ audit
+
+    async def upsert_audit(self, entry: AuditEntry) -> None:
+        require_aware(received_at=entry.received_at, updated_at=entry.updated_at)
+        payload = entry.model_dump(mode="json", exclude=set(_AUDIT_COLUMNS))
+        params = {name: getattr(entry, name) for name in _AUDIT_COLUMNS}
+        params["outcome"] = entry.outcome.value
+        params["payload"] = encode_json(payload, what="audit entry")
+        await self._execute("upsert_audit", _UPSERT_AUDIT, params)
+
+    async def get_audit(self, message_id: str) -> AuditEntry | None:
+        row = await self._fetch_one(
+            "get_audit", _SELECT_AUDIT + " WHERE message_id = %(id)s", {"id": message_id}
+        )
+        return None if row is None else _audit_from_row(row)
+
+    async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
+        if limit < 0 or offset < 0:
+            raise PermanentError("list_audit: limit and offset must not be negative")
+        rows = await self._fetch_all(
+            "list_audit",
+            _SELECT_AUDIT
+            + " ORDER BY updated_at DESC, message_id DESC LIMIT %(limit)s OFFSET %(offset)s",
+            {"limit": limit, "offset": offset},
+        )
+        return [_audit_from_row(row) for row in rows]
+
+    # ------------------------------------------------------------------ auto-reply rate limit
+
+    async def last_auto_reply_at(self, address: str) -> datetime | None:
+        row = await self._fetch_one(
+            "last_auto_reply_at",
+            "SELECT last_at FROM auto_replies WHERE address = %(address)s",
+            {"address": address.lower()},
+        )
+        if row is None:
+            return None
+        last_at: datetime = row["last_at"]  # timestamptz: always an aware datetime
+        return last_at
+
+    async def record_auto_reply(self, address: str, at: datetime) -> None:
+        require_aware(at=at)
+        await self._execute(
+            "record_auto_reply", _RECORD_AUTO_REPLY, {"address": address.lower(), "at": at}
+        )
+
     # ------------------------------------------------------------------ plumbing
 
     @asynccontextmanager
@@ -390,3 +462,8 @@ def _ledger_entry(key: str, row: dict[str, Any]) -> LedgerEntry:
 def _approval_from_row(row: dict[str, Any]) -> ApprovalRequest:
     columns = {name: row[name] for name in _APPROVAL_COLUMNS}
     return _rebuild(ApprovalRequest, {**row["payload"], **columns})
+
+
+def _audit_from_row(row: dict[str, Any]) -> AuditEntry:
+    columns = {name: row[name] for name in _AUDIT_COLUMNS}
+    return _rebuild(AuditEntry, {**row["payload"], **columns})

@@ -13,7 +13,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from assistant.domain.models import ApprovalRequest, ApprovalStatus, LedgerEntry, LedgerState
+from assistant.domain.models import (
+    ApprovalRequest,
+    ApprovalStatus,
+    AuditEntry,
+    LedgerEntry,
+    LedgerState,
+)
 from assistant.ports import PermanentError, Store
 from assistant.store.postgres import encode_json, require_aware
 
@@ -41,6 +47,8 @@ class MemoryStore(Store):
         self._processed: set[str] = set()
         self._ledger: dict[str, _Intent] = {}
         self._approvals: dict[str, str] = {}  # request id -> the request as JSON
+        self._audit: dict[str, str] = {}  # message id -> the entry as JSON
+        self._auto_replies: dict[str, datetime] = {}  # lower-cased address -> last reply
 
     # ------------------------------------------------------------------ cursor
 
@@ -143,6 +151,37 @@ class MemoryStore(Store):
 
     def _all_approvals(self) -> list[ApprovalRequest]:
         return [ApprovalRequest.model_validate_json(text) for text in self._approvals.values()]
+
+    # ------------------------------------------------------------------ audit
+
+    async def upsert_audit(self, entry: AuditEntry) -> None:
+        require_aware(received_at=entry.received_at, updated_at=entry.updated_at)
+        text = encode_json(entry.model_dump(mode="json"), what="audit entry")
+        self._audit[entry.message_id] = text
+
+    async def get_audit(self, message_id: str) -> AuditEntry | None:
+        text = self._audit.get(message_id)
+        return None if text is None else AuditEntry.model_validate_json(text)
+
+    async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
+        if limit < 0 or offset < 0:
+            raise PermanentError("list_audit: limit and offset must not be negative")
+        entries = [AuditEntry.model_validate_json(text) for text in self._audit.values()]
+        # Same order as PostgresStore: update time, then message id in byte order.
+        entries.sort(key=lambda e: (e.updated_at, e.message_id), reverse=True)
+        return entries[offset : offset + limit]
+
+    # ------------------------------------------------------------------ auto-reply rate limit
+
+    async def last_auto_reply_at(self, address: str) -> datetime | None:
+        return self._auto_replies.get(address.lower())
+
+    async def record_auto_reply(self, address: str, at: datetime) -> None:
+        require_aware(at=at)
+        key = address.lower()
+        current = self._auto_replies.get(key)
+        if current is None or at > current:
+            self._auto_replies[key] = at
 
 
 def _approval_json(request: ApprovalRequest) -> str:
