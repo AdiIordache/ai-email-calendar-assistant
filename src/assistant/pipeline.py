@@ -61,9 +61,11 @@ EVENT_SUMMARY_CHARS = 120
 EVENT_LOCATION_CHARS = 200
 AUDIT_TEXT_CHARS = 500
 
-# The only headers any step reads (mail.signals; the prompts and the approval checks read
-# none): Gmail's authentication results, bulk-mail headers and auto-reply headers.
-SIGNAL_HEADERS = frozenset(
+# The only headers any step reads: mail.signals reads Gmail's authentication results, the
+# bulk-mail and the auto-reply headers; the router recognises mail the assistant sent itself
+# by the SENT label and X-Assistant-Key (the send idempotency key, since Gmail replaces the
+# Message-ID). The prompts and the approval checks read none.
+KEPT_HEADERS = frozenset(
     {
         "authentication-results",
         "auto-submitted",
@@ -73,6 +75,7 @@ SIGNAL_HEADERS = frozenset(
         "x-auto-response-suppress",
         "x-autoreply",
         "x-autorespond",
+        "x-assistant-key",
     }
 )
 BODY_CUT_MARKER = "\n[the rest of this message was cut by the assistant]"
@@ -503,7 +506,7 @@ def trim_email(email: Email, *, body_chars: int = 20000, max_links: int = 50) ->
     """The bounded copy of ``email`` that travels through workflow history.
 
     The body is cut to ``body_chars`` (marker included), lists and sender-written fields
-    are capped, and only the headers the signals read are kept. The sender and Reply-To
+    are capped, and only the headers some step reads are kept. The sender and Reply-To
     are never altered: replies and the reply-to check depend on their exact value.
     Trimming a trimmed copy changes nothing.
     """
@@ -534,7 +537,7 @@ def trim_email(email: Email, *, body_chars: int = 20000, max_links: int = 50) ->
             "headers": {
                 name: _trimmed_header(value)
                 for name, value in email.headers.items()
-                if name in SIGNAL_HEADERS
+                if name in KEPT_HEADERS
             },
         },
         deep=True,
