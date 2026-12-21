@@ -93,10 +93,10 @@ itself. A container that you stopped yourself does not, and Docker counts `docke
 | You see | Do |
 |---|---|
 | `There is no .env file` | `cp .env.example .env`, and fill it in |
-| `FAILED configuration: ...` | correct the variable it names; nothing was started |
+| `FAILED configuration: ...` | correct the variable it names, then `make up` again |
 | `port is already allocated` | another program uses the port: change its variable in `.env` |
 | `FAILED gmail` or `FAILED calendar` in `make stack-check` | the sign-in is missing, expired or of another account: `make auth`, put the new line into `.env`, `make up` |
 | `warning calendar: ... its time zone is ...` | works, but the calendar and `MANAGER_TIMEZONE` disagree; set the one that is wrong |
 | `password authentication failed`, after you changed `POSTGRES_PASSWORD` or `APP_DB_PASSWORD` | the database keeps the passwords it was created with: put the old ones back, or `make reset` |
-| `The stack did not become healthy` | the lines above it say which container; `make logs SERVICE=<name>` |
+| `The stack did not become healthy` | the services that are not fine follow, with their last lines; more with `make logs SERVICE=<name>` |
 | old ERROR lines mentioned by `make stack-check` | they are from before the check, for example from an outage; it fails only on new ones |

@@ -80,13 +80,16 @@ up: stack-env ## Build and start everything, and wait until it is healthy: make 
 	@out="$$($(COMPOSE) run --rm --no-deps -T worker python -m assistant.worker --check 2>&1)"; \
 	if ! grep -q '^ok *configuration' <<<"$$out"; then \
 		grep '^FAILED *configuration' <<<"$$out" || echo "$$out"; \
-		echo "Nothing was started. Correct .env and run make up again."; exit 1; \
+		echo "No service was started or changed. Correct .env and run make up again."; exit 1; \
 	fi
 	@# Twice: --wait gives up at once on a service that is still marked unhealthy after an outage.
 	@start="$(COMPOSE) up -d --remove-orphans --scale worker=$(SCALE) --wait --wait-timeout $(UP_TIMEOUT)"; \
 	$$start || { echo "Not healthy yet, trying once more"; sleep 15; $$start; } || { \
-		echo; $(COMPOSE) ps -a; echo; $(COMPOSE) logs --no-log-prefix --tail 5 migrate worker dashboard; \
-		echo; echo "The stack did not become healthy. See above, and make logs."; exit 1; }
+		echo; echo "The stack did not become healthy. The error is above; these services are not fine:"; \
+		for service in $$($(COMPOSE) ps -a --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' \
+			| grep -vE ' running healthy | exited +0$$' | cut -d' ' -f1 | sort -u); do \
+			echo "--- $$service"; $(COMPOSE) logs --no-log-prefix --tail 5 $$service; done; \
+		exit 1; }
 	@echo
 	@echo "Dashboard:    http://$$($(COMPOSE) port dashboard 8000 | sed 's/127.0.0.1/localhost/')"
 	@echo "Temporal UI:  http://$$($(COMPOSE) port temporal-ui 8080 | sed 's/127.0.0.1/localhost/')"
