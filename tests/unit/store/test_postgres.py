@@ -1,0 +1,58 @@
+"""PostgreSQL-only behaviour: races forced with a second connection, error mapping."""
+
+from __future__ import annotations
+
+import asyncio
+
+import psycopg
+import pytest
+
+from assistant.domain.models import LedgerState
+from assistant.store.postgres import PostgresStore
+
+pytestmark = pytest.mark.postgres
+
+
+async def wait_until_blocked_by(dsn: str, blocker_pid: int) -> None:
+    """Return once some backend waits on a lock held by ``blocker_pid``."""
+    async with (
+        await psycopg.AsyncConnection.connect(dsn, autocommit=True) as conn,
+        asyncio.timeout(10),
+    ):
+        while True:
+            cursor = await conn.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE %s = ANY(pg_blocking_pids(pid))",
+                (blocker_pid,),
+            )
+            row = await cursor.fetchone()
+            if row is not None and row[0] > 0:
+                return
+
+
+@pytest.mark.parametrize(
+    ("holder_commits", "expected"),
+    [
+        pytest.param(True, LedgerState.IN_FLIGHT, id="holder-commits"),
+        pytest.param(False, LedgerState.NEW, id="holder-rolls-back"),
+    ],
+)
+async def test_a_begin_waiting_on_an_uncommitted_intent_sees_how_it_ends(
+    postgres_store: PostgresStore,
+    migrated_dsn: str,
+    holder_commits: bool,
+    expected: LedgerState,
+) -> None:
+    # Another worker has inserted the intent but not committed yet. A single-statement
+    # insert-or-select would miss its row (the statement's snapshot predates the commit).
+    async with await psycopg.AsyncConnection.connect(migrated_dsn) as holder:
+        await holder.execute("INSERT INTO ledger (key, kind) VALUES ('msg-1:send', 'send')")
+        begin = asyncio.create_task(postgres_store.ledger_begin("msg-1:send", "send"))
+        await wait_until_blocked_by(migrated_dsn, holder.info.backend_pid)
+
+        if holder_commits:
+            await holder.commit()
+        else:
+            await holder.rollback()
+        entry = await begin
+
+    assert entry.state is expected
