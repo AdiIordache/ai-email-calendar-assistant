@@ -17,6 +17,7 @@ from assistant.domain.models import (
     ActionPlan,
     ActionType,
     ApprovalMode,
+    BusyEvent,
     CalendarEvent,
     Decision,
     DraftPurpose,
@@ -314,6 +315,28 @@ def test_an_unusable_alternative_is_reported(
 
     assert len(problems) == 1
     assert problem in problems[0]
+
+
+def test_an_all_day_event_blocks_every_local_day_it_touches(context: EvalContext) -> None:
+    """An all-day event written in another zone still blocks whole days in the manager's
+    zone: Tokyo's 22 January runs from 21 January 16:00 to 22 January 16:00 in Berlin."""
+    tokyo = timezone(timedelta(hours=9))
+    offsite = BusyEvent(
+        summary="Partner holiday",
+        start=datetime(2027, 1, 22, tzinfo=tokyo),
+        end=datetime(2027, 1, 23, tzinfo=tokyo),
+        all_day=True,
+    )
+    calendar = context.model_copy(update={"events": (offsite,)})
+
+    problems = alternative_problems(
+        [_slot(21, 10), _slot(22, 16), _slot(25, 10)], context=calendar, sent_at=SENT
+    )
+
+    assert [problem.split(" conflicts")[0] for problem in problems] == [
+        "Thu 21 Jan 10:00-10:30",
+        "Fri 22 Jan 16:00-16:30",
+    ]
 
 
 def test_the_same_alternative_twice_is_reported_even_in_another_offset(
