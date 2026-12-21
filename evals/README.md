@@ -34,6 +34,10 @@ uv run python -m evals.run import --answers evals/results/tier-1 --model tier-1 
 
 Use one folder per model, so that answers never mix. `--model` is only the name shown in the report.
 
+**Known bias:** case ids are descriptive (`059-konto-gesperrt-phishing`) and appear in the file
+names and in each request file, so an answering process can see a hint that a live model never
+gets. Read a good result from this route as an upper bound; a live run has no such hint.
+
 Answer files are untrusted: whoever wrote them has read emails that try to trick it. Each is
 read only if it is a regular file of at most 1 MB, and must match the answer schema exactly. A
 missing or unusable answer fails its case and counts as wrong. If the prompts or cases have
