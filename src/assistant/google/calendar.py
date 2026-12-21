@@ -165,7 +165,7 @@ def _busy_event(item: Any, zone: tzinfo) -> BusyEvent | None:
         if item.get("status") == "cancelled" or _declined_by_owner(item):
             return None
         start, end, all_day = _event_times(item["start"], item["end"], zone)
-        if end < start:
+        if end.astimezone(UTC) < start.astimezone(UTC):
             raise ValueError("end before start")
         return BusyEvent(
             start=start,
