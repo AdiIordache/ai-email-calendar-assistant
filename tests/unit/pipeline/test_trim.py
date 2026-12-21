@@ -41,8 +41,8 @@ def _hostile_email() -> Email:
         rfc822_message_id="<" + "m" * 10_000 + "@fernhill.example>",
         body_text="Hello Dana, " + "body text with umlauts äöü " * 200_000,
         links=[
-            Link(url="https://fernhill.example/" + "p" * 5_000, text="t" * 2_000)
-            for _ in range(500)
+            *[Link(url="https://fernhill.example/" + "p" * 5_000, text="t" * 2_000)] * 500,
+            *[Link(url="https://bit.ly/" + "s" * 5_000, text="t" * 2_000)] * 500,
         ],
         attachment_names=["a" * 1_000 + ".pdf" for _ in range(1_000)],
         headers=junk_headers | kept,
@@ -183,6 +183,28 @@ def test_links_are_capped_in_number_and_length() -> None:
     assert long.links[0].url.startswith("https://fernhill.example/ppp")
     assert len(long.links[0].url) <= 1_000
     assert len(long.links[0].text) <= 200
+
+
+def test_a_suspicious_link_is_never_trimmed_away() -> None:
+    # Fifty harmless links must not push a phishing link out of the signals' sight.
+    links = [Link(url=f"https://fernhill.example/{n}", text=f"page {n}") for n in range(60)]
+    hidden = Link(url="https://bit.ly/3xYz", text="your invoice")
+    email = make_email(links=[*links[:55], hidden, *links[55:]])
+
+    trimmed = trim_email(email)
+
+    assert trimmed.links == [*links[:50], hidden]
+    assert _signals(trimmed) == _signals(email)
+
+
+def test_late_suspicious_links_are_kept_up_to_a_bound() -> None:
+    links = [Link(url=f"https://fernhill.example/{n}", text="") for n in range(50)]
+    late = [Link(url=f"https://bit.ly/{n}", text="") for n in range(100)]
+
+    trimmed = trim_email(make_email(links=[*links, *late]))
+
+    assert trimmed.links == [*links, *late[:10]]
+    assert _signals(trimmed).suspicious_links
 
 
 def test_attachment_names_are_capped_in_number_and_length() -> None:
