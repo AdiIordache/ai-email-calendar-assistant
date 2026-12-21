@@ -341,19 +341,23 @@ _BLOCK_TAGS = [
     "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header",
     "hr", "li", "main", "nav", "ol", "p", "pre", "section", "table", "td", "th", "tr", "ul",
 ]  # fmt: skip
-# Inline styles that hide an element, matched on the lower-cased style without whitespace.
-_ZERO = r"(?:0+(?:\.0*)?|\.0+)"
-_HIDDEN_STYLE = re.compile(
-    rf"(?:^|;)(?:display:none|visibility:hidden|opacity:{_ZERO}|font-size:{_ZERO}(?:[a-z]+|%)?)"
-    r"(?:!important)?(?:;|$)"
-)
+# Inline styles: a zero opacity or font size hides, as do display:none and
+# visibility:hidden. Values are compared lower-cased and stripped.
+_ZERO = re.compile(r"(?:0+(?:\.0*)?|\.0+)(?:[a-z]+|%)?")
+_CSS_COMMENT = re.compile(r"/\*.*?(?:\*/|$)", re.DOTALL)
+_CSS_NAME = re.compile(r"-?[a-z_][a-z0-9_-]*")
+_IMPORTANT = re.compile(r"\s*!\s*important$")
 _WHITESPACE = re.compile(r"\s+")
 
 
 def _visible_soup(html: str) -> BeautifulSoup:
     """Parsed HTML without what a reader never sees: scripts, styles, the head and hidden
-    elements. Hidden text is a common way to smuggle instructions to a model."""
-    soup = BeautifulSoup(html, "html.parser")
+    elements. Hidden text is a common way to smuggle instructions to a model.
+
+    A repeated attribute keeps its first value, as in browsers: otherwise a second href or
+    style would decide what the model sees while the first decides what the reader sees.
+    """
+    soup = BeautifulSoup(html, "html.parser", on_duplicate_attribute="ignore")
     for tag in [*soup.find_all(_DROPPED_TAGS), *soup.find_all(_is_hidden)]:
         if not tag.decomposed:
             tag.decompose()
@@ -361,12 +365,32 @@ def _visible_soup(html: str) -> BeautifulSoup:
 
 
 def _is_hidden(tag: Tag) -> bool:
-    if tag.has_attr("hidden"):
-        return True
     style = tag.get("style")
-    if not isinstance(style, str):
-        return False
-    return _HIDDEN_STYLE.search(_WHITESPACE.sub("", style).lower()) is not None
+    declared = _declarations(style) if isinstance(style, str) else {}
+    display = declared.get("display")
+    # The hidden attribute is only a default style: an inline display overrides it.
+    if tag.has_attr("hidden") and display in (None, "none"):
+        return True
+    return (
+        display == "none"
+        or declared.get("visibility") == "hidden"
+        or _ZERO.fullmatch(declared.get("opacity", "1")) is not None
+        or _ZERO.fullmatch(declared.get("font-size", "1")) is not None
+    )
+
+
+def _declarations(style: str) -> dict[str, str]:
+    """The value each property of an inline style ends up with, as in the CSS cascade:
+    the last declaration wins and an !important one beats every normal one."""
+    normal: dict[str, str] = {}
+    important: dict[str, str] = {}
+    for declaration in _CSS_COMMENT.sub(" ", style).lower().split(";"):
+        name, colon, value = (part.strip() for part in declaration.partition(":"))
+        if not colon or not _CSS_NAME.fullmatch(name):  # "dis play" is no property
+            continue
+        value, flagged = _IMPORTANT.subn("", value)
+        (important if flagged else normal)[name] = value
+    return normal | important
 
 
 @dataclass(frozen=True)
