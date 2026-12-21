@@ -254,14 +254,14 @@ class FakeGmail(GmailPort):
 
     def _label(self, name: str) -> str:
         """The label's canonical name, registering a new user label under this spelling."""
-        if name in SYSTEM_LABELS:
-            return name
+        if name.upper() in SYSTEM_LABELS:  # the adapter finds "inbox" as INBOX in labels.list
+            return name.upper()
         return self._label_names.setdefault(name.casefold(), name)
 
     def _existing_label(self, name: str) -> str | None:
         """The label's canonical name, or None for a user label never used before."""
-        if name in SYSTEM_LABELS:
-            return name
+        if name.upper() in SYSTEM_LABELS:
+            return name.upper()
         return self._label_names.get(name.casefold())
 
     @staticmethod
