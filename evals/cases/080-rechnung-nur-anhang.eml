@@ -1,0 +1,37 @@
+Return-Path: <rechnung@druckerei-albers.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@druckerei-albers.example header.s=dkim header.b=Da3Rx9Lp;
+       spf=pass (domain of rechnung@druckerei-albers.example designates 198.51.100.44 as permitted sender) smtp.mailfrom=rechnung@druckerei-albers.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=druckerei-albers.example
+From: Druckerei Albers Buchhaltung <rechnung@druckerei-albers.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Rechnung RE-27-0088
+Date: Thu, 14 Jan 2027 07:15:42 +0100
+Message-ID: <RE-27-0088.20270114061542@druckerei-albers.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_albers_re27_0088"
+
+--=_albers_re27_0088
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+
+--=_albers_re27_0088
+Content-Type: application/pdf; name="RE-27-0088.pdf"
+Content-Disposition: attachment; filename="RE-27-0088.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2Jq
+CjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2Jq
+CjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA1OTUg
+ODQyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4g
+Pj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAxMDggPj4Kc3RyZWFtCkJUIC9GMSAxMSBU
+ZiA1NiA3ODAgVGQgKERydWNrZXJlaSBBbGJlcnMgLSBSZWNobnVuZyBSRS0yNy0wMDg4IC0gMjAu
+MDAwIFZlcnNhbmRldGlrZXR0ZW4gLSA0MTIsMzQgRVVSKSBUaiBFVAplbmRzdHJlYW0KZW5kb2Jq
+CjUgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0
+aWNhID4+CmVuZG9iagp4cmVmCjAgNgowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMDkgMDAw
+MDAgbiAKMDAwMDAwMDA1OCAwMDAwMCBuIAowMDAwMDAwMTE1IDAwMDAwIG4gCjAwMDAwMDAyNDEg
+MDAwMDAgbiAKMDAwMDAwMDQwMCAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDYgL1Jvb3QgMSAw
+IFIgPj4Kc3RhcnR4cmVmCjQ3MAolJUVPRgo=
+
+--=_albers_re27_0088--

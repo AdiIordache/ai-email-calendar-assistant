@@ -7,9 +7,17 @@ labelled line, so it can never pose as an instruction or as the manager's verdic
 from __future__ import annotations
 
 import re
-from datetime import datetime
+import unicodedata
+from datetime import datetime, timedelta
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from assistant.domain.guardrails import (
+    DMARC_FAIL,
+    REPLY_TO_MISMATCH,
+    SECURITY_REASONS,
+    SUSPICIOUS_LINK,
+)
 from assistant.domain.models import (
     SYS_SENT,
     Action,
@@ -24,13 +32,15 @@ from assistant.domain.models import (
     Email,
     Signals,
     SlotProposal,
+    SlotStatus,
     TemplateId,
 )
 from assistant.domain.policy import label_names
-from assistant.domain.templates import single_line
+from assistant.domain.templates import defang_links, single_line
 from assistant.ports import PermanentError
 
 _INSTRUCTION = "Reply APPROVE to proceed or REJECT to cancel."
+_FIELD_MAX_CHARS = 300
 
 # Written out here so the text never depends on the host's locale.
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -54,6 +64,11 @@ _PURPOSE_WORDS = {
     DraftPurpose.MEETING_ASK_TIMES: ", asking the sender to propose times",
     DraftPurpose.URGENT_ACK: ", acknowledging the urgent message",
 }
+_SECURITY_WORDS = {
+    SUSPICIOUS_LINK: "suspicious link",
+    DMARC_FAIL: "sender failed authentication (DMARC)",
+    REPLY_TO_MISMATCH: "reply address differs from the sender",
+}
 _TEMPLATE_WORDS = {
     TemplateId.SALES_DECLINE: "polite decline",
     TemplateId.ACKNOWLEDGE: "acknowledgement",
@@ -61,27 +76,21 @@ _TEMPLATE_WORDS = {
 }
 
 _URLSAFE_ALPHABET = "A-Za-z0-9_-"  # the alphabet of secrets.token_urlsafe
-_ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\u180e\ufeff"))
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
 _VERDICT = re.compile(r"(approve|reject)[\s.!,;:]*", re.IGNORECASE | re.ASCII)
-_QUOTE_HEADERS = [
-    re.compile(r"on\s.*\swrote:", re.IGNORECASE),
-    re.compile(r"am\s.*\sschrieb\s.*:", re.IGNORECASE),
-    re.compile(r"-+\s*(?:original message|ursprüngliche nachricht)\s*-+", re.IGNORECASE),
-    re.compile(r"(?:from|von):.*", re.IGNORECASE),
-]
 
 
 def parse_verdict(body_text: str) -> ApprovalVerdict:
-    """The manager's verdict: the first non-empty line they wrote, if it is a bare word.
+    """The manager's verdict: the first non-empty, non-quoted line, if it is a bare word.
 
-    Quoted lines are skipped and nothing after a quote header counts, so a verdict that
-    only appears in quoted text (for example the request itself) is never read.
+    Invisible format characters (zero-width, bidi marks, soft hyphen, byte-order mark)
+    are ignored; anything else beside the word makes the answer unclear. A quote header
+    ("On ... wrote:", "Am ... schrieb ...:", "From:", "-----Original Message-----") is
+    never a bare word, so it ends the search by itself and a verdict that only appears in
+    the quoted request is never read. Runs in time linear in the length of the text.
     """
-    for raw in _LINE_BREAK.split(body_text.translate(_ZERO_WIDTH)):
-        line = raw.strip()
-        if any(header.fullmatch(line) for header in _QUOTE_HEADERS):
-            return ApprovalVerdict.UNCLEAR
+    for raw in _LINE_BREAK.split(body_text):
+        line = _without_format_characters(raw).strip()
         if not line or line.startswith(">"):
             continue
         match = _VERDICT.fullmatch(line)
@@ -90,6 +99,12 @@ def parse_verdict(body_text: str) -> ApprovalVerdict:
         word = match.group(1).lower()
         return ApprovalVerdict.APPROVE if word == "approve" else ApprovalVerdict.REJECT
     return ApprovalVerdict.UNCLEAR
+
+
+def _without_format_characters(text: str) -> str:
+    if text.isascii():  # no format characters below U+0080
+        return text
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
 
 
 def approval_subject(token: str, original_subject: str) -> str:
@@ -149,16 +164,19 @@ def render_approval_request(
     if not gated:
         raise PermanentError(f"approval request {request.request_id} has nothing to approve")
 
-    lines = ["An email needs your approval before the assistant acts on it.", ""]
-    lines += _about(email)
-    lines.append(_field("Labels", ", ".join(label_names(decision))))
-    lines.append(_field("Summary", decision.summary))
+    links = _links_for(decision)
+    lines = ["An email needs your approval before the assistant acts on it.", *_warning(decision)]
+    lines += ["", *_about(email, links)]
+    lines.append(f"Labels: {', '.join(label_names(decision))}")
+    lines.append(_field("Summary", decision.summary, links=links))
     lines += ["", "On approval the assistant will:"]
     for action in gated:
-        lines += _describe(action, request, email, zone)
+        lines += _describe(action, request, email, zone, links)
+    if proposal is not None:
+        lines += _alternatives(proposal, zone)
     if proposal is not None and proposal.notes:
         lines.append("")
-        lines += [_field("Note", note) for note in proposal.notes]
+        lines += [_field("Note", note, links=links) for note in proposal.notes]
     if request.draft_body is not None:
         lines += ["", "Draft reply:"]
         if request.draft_subject is not None:
@@ -176,37 +194,74 @@ def render_approval_request(
 def render_manager_notification(email: Email, decision: Decision) -> tuple[str, str]:
     """The (subject, body) of the note telling the manager an urgent email arrived."""
     subject = f"[Assistant] URGENT: {single_line(email.subject)}".rstrip()
+    links = _links_for(decision)
     lines = [
         "An urgent email arrived. The assistant has starred it in your inbox.",
+        *_warning(decision),
         "",
-        *_about(email),
-        _field("Summary", decision.summary),
+        *_about(email, links),
+        _field("Summary", decision.summary, links=links),
     ]
     return subject, "\n".join(lines)
 
 
-def _field(label: str, value: str) -> str:
+def _warning(decision: Decision) -> list[str]:
+    """The phishing warning, written by code before any outside text, or nothing."""
+    words = [text for reason, text in _SECURITY_WORDS.items() if reason in decision.block_reasons]
+    if not words:
+        return []
+    return [
+        f"Warning: this message shows signs of phishing ({', '.join(words)}). "
+        "Do not open links in it or reply to it."
+    ]
+
+
+# How links in outside text are shown: "exact" for addresses and the draft (the manager
+# must see them as they are), "defang" for descriptive text, "strict" for descriptive text
+# of a message with phishing signs (host names defanged too).
+_Links = Literal["exact", "defang", "strict"]
+
+
+def _links_for(decision: Decision) -> _Links:
+    return "strict" if SECURITY_REASONS.intersection(decision.block_reasons) else "defang"
+
+
+def _field(label: str, value: str, *, links: _Links = "exact") -> str:
     """A labelled line holding outside text, which therefore can never start a line."""
-    return f"{label}: {single_line(value)}".rstrip()
+    return f"{label}: {_shown(value, links)}".rstrip()
 
 
-def _about(email: Email) -> list[str]:
+def _shown(text: str, links: _Links = "exact") -> str:
+    """Outside text as the manager sees it: one line, links as asked, at most 300 characters.
+
+    Defanging comes before the cut, so the cut can never revive a link.
+    """
+    clean = single_line(text)
+    if links != "exact":
+        clean = defang_links(clean, strict=links == "strict")
+    if len(clean) <= _FIELD_MAX_CHARS:
+        return clean
+    return clean[: _FIELD_MAX_CHARS - 1] + "\u2026"
+
+
+def _about(email: Email, links: _Links) -> list[str]:
     lines = [_field("From", email.from_address)]
-    name = single_line(email.from_name or "")
-    if name:
-        lines.append(_field("Sender name", name))
-    lines.append(_field("Subject", email.subject))
+    if single_line(email.from_name or ""):
+        lines.append(_field("Sender name", email.from_name or "", links=links))
+    lines.append(_field("Subject", email.subject, links=links))
     return lines
 
 
-def _describe(action: Action, request: ApprovalRequest, email: Email, zone: ZoneInfo) -> list[str]:
+def _describe(
+    action: Action, request: ApprovalRequest, email: Email, zone: ZoneInfo, links: _Links
+) -> list[str]:
     """One gated action in words."""
-    recipient = single_line(email.from_address)
+    recipient = _shown(email.from_address)
     match action.type:
         case ActionType.CREATE_CALENDAR_EVENT:
             if request.event is None:
                 raise PermanentError(f"approval request {request.request_id} has no event")
-            return _describe_event(request.event, zone)
+            return _describe_event(request.event, zone, links)
         case ActionType.SEND_DRAFTED_REPLY:
             _require_draft(request)
             purpose = _PURPOSE_WORDS[action.draft_purpose] if action.draft_purpose else ""
@@ -221,19 +276,30 @@ def _describe(action: Action, request: ApprovalRequest, email: Email, zone: Zone
             raise PermanentError(f"{action.type} is never approval-gated")
 
 
-def _describe_event(event: CalendarEvent, zone: ZoneInfo) -> list[str]:
-    start = _local(event.start, zone)
-    end = _local(event.end, zone)
-    end_text = _clock(end) if end.date() == start.date() else _moment(end, zone, with_zone=False)
-    when = f"{_moment(start, zone, with_zone=False)} to {end_text} ({zone.key})"
+def _describe_event(event: CalendarEvent, zone: ZoneInfo, links: _Links) -> list[str]:
     lines = [
         "- Create this calendar event:",
-        "  " + _field("Title", event.summary),
-        "  " + _field("When", when),
+        "  " + _field("Title", event.summary, links=links),
+        f"  When: {_span(event.start, event.end, zone)}",
     ]
     if event.location:
-        lines.append("  " + _field("Location", event.location))
-    lines.append("  " + _field("Attendees", ", ".join(event.attendees) or "none"))
+        lines.append("  " + _field("Location", event.location, links=links))
+    # Each address is capped on its own: the manager sees every person who gets invited.
+    attendees = ", ".join(_shown(address) for address in event.attendees)
+    lines.append(f"  Attendees: {attendees.strip() or 'none'}")
+    return lines
+
+
+def _alternatives(proposal: SlotProposal, zone: ZoneInfo) -> list[str]:
+    """For a counter-proposal, the free times the slot finder found, one line each.
+
+    Written by code, so the manager can check them against the times in the model's draft.
+    """
+    if proposal.status is not SlotStatus.COUNTER_PROPOSAL or not proposal.alternatives:
+        return []
+    lines = ["", "None of the proposed times is free. Free times found in your calendar:"]
+    for number, slot in enumerate(proposal.alternatives, start=1):
+        lines.append(f"Alternative {number}: {_span(slot.start, slot.end, zone)}")
     return lines
 
 
@@ -255,13 +321,42 @@ def _local(moment: datetime, zone: ZoneInfo) -> datetime:
     return moment.astimezone(zone)
 
 
-def _moment(moment: datetime, zone: ZoneInfo, *, with_zone: bool = True) -> str:
-    """For example "Tuesday, 12 January 2027, 14:00 (Europe/Berlin)"."""
+def _moment(moment: datetime, zone: ZoneInfo) -> str:
+    """For example "Thursday, 7 January 2027, 10:30 (UTC+01:00), Europe/Berlin"."""
     local = _local(moment, zone)
-    day = f"{_WEEKDAYS[local.weekday()]}, {local.day} {_MONTHS[local.month - 1]} {local.year}"
-    text = f"{day}, {_clock(local)}"
-    return f"{text} ({zone.key})" if with_zone else text
+    return f"{_day(local)}, {_clock(local)} ({_offset(local)}), {zone.key}"
 
 
-def _clock(moment: datetime) -> str:
-    return f"{moment.hour:02d}:{moment.minute:02d}"
+def _span(start: datetime, end: datetime, zone: ZoneInfo) -> str:
+    """A time range in the zone, with the UTC offset so that clock changes stay unambiguous.
+
+    For example "Tuesday, 12 January 2027, 14:00 to 14:30 (UTC+01:00), Europe/Berlin", or
+    with an offset per end when they differ: "... 02:30 (UTC+02:00) to 02:30 (UTC+01:00), ...".
+    The end date is repeated only when it differs from the start date.
+    """
+    first = _local(start, zone)
+    last = _local(end, zone)
+    end_text = _clock(last) if last.date() == first.date() else f"{_day(last)}, {_clock(last)}"
+    if _offset(first) == _offset(last):
+        return f"{_day(first)}, {_clock(first)} to {end_text} ({_offset(first)}), {zone.key}"
+    return (
+        f"{_day(first)}, {_clock(first)} ({_offset(first)}) "
+        f"to {end_text} ({_offset(last)}), {zone.key}"
+    )
+
+
+def _day(local: datetime) -> str:
+    return f"{_WEEKDAYS[local.weekday()]}, {local.day} {_MONTHS[local.month - 1]} {local.year}"
+
+
+def _clock(local: datetime) -> str:
+    return f"{local.hour:02d}:{local.minute:02d}"
+
+
+def _offset(local: datetime) -> str:
+    """The UTC offset as "UTC+01:00", "UTC-05:00" or "UTC+05:45"."""
+    offset = local.utcoffset() or timedelta()  # aware after _local; zero is falsy anyway
+    minutes = int(offset.total_seconds()) // 60
+    sign = "+" if minutes >= 0 else "-"
+    hours, rest = divmod(abs(minutes), 60)
+    return f"UTC{sign}{hours:02d}:{rest:02d}"

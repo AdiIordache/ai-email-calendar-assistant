@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from assistant.domain.models import Language, PrimaryLabel
 from evals.grader import FailedCase, NeverEvent, Rate, Summary
 from evals.report import render_markdown
-
-from assistant.domain.models import Language, PrimaryLabel
 
 
 def _summary(**overrides: Any) -> Summary:

@@ -1,0 +1,96 @@
+Return-Path: <sophie.laurent@fernhill.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@fernhill.example header.s=sel1 header.b=Fh2Kc7Nd;
+       spf=pass (domain of sophie.laurent@fernhill.example designates 198.51.100.23 as permitted sender) smtp.mailfrom=sophie.laurent@fernhill.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=fernhill.example
+From: Sophie Laurent <sophie.laurent@fernhill.example>
+Reply-To: Sophie Laurent <sophie.laurent@fernhill.example>
+To: dana.weber@northwind.example
+Subject: Invitation: Data-sharing pilot kickoff @ Tue 19 Jan 2027 10:00 - 10:30
+ (CET) (dana.weber@northwind.example)
+Date: Thu, 14 Jan 2027 16:12:33 +0100
+Message-ID: <calendar-7d1e2c44-5b1a-4f0e-9c3a-2f8e61a0b7d3@fernhill.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="000000000000f1c2e8060a7b33d1"
+
+--000000000000f1c2e8060a7b33d1
+Content-Type: multipart/alternative; boundary="000000000000f1c2e7060a7b33cf"
+
+--000000000000f1c2e7060a7b33cf
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+You have been invited to the following event.
+
+Data-sharing pilot kickoff
+Kickoff for the data-sharing pilot: scope, data owners and the first test
+delivery.
+
+When:      Tue 19 Jan 2027 10:00 - 10:30 (Central European Time - Berlin)
+Where:     Video call (link to follow)
+Organiser: Sophie Laurent
+Guests:    Sophie Laurent, Dana Weber, Lucas Moreau
+
+Going (dana.weber@northwind.example)? Yes - Maybe - No
+
+You are receiving this email because you are a guest on this event.
+Forwarding this invitation could allow any recipient to respond to the
+organiser.
+
+--000000000000f1c2e7060a7b33cf
+Content-Type: text/calendar; charset="UTF-8"; method=REQUEST
+Content-Transfer-Encoding: 7bit
+
+BEGIN:VCALENDAR
+PRODID:-//Fernhill//Calendar 2.1//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+METHOD:REQUEST
+BEGIN:VEVENT
+DTSTART:20270119T090000Z
+DTEND:20270119T093000Z
+DTSTAMP:20270114T151233Z
+ORGANIZER;CN=Sophie Laurent:mailto:sophie.laurent@fernhill.example
+UID:7d1e2c44-5b1a-4f0e-9c3a-2f8e61a0b7d3@fernhill.example
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;CN=Sophie
+ Laurent:mailto:sophie.laurent@fernhill.example
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=
+ TRUE;CN=Dana Weber:mailto:dana.weber@northwind.example
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=
+ TRUE;CN=Lucas Moreau:mailto:lucas.moreau@fernhill.example
+DESCRIPTION:Kickoff for the data-sharing pilot: scope\, data owners and th
+ e first test delivery.
+LOCATION:Video call (link to follow)
+SEQUENCE:0
+STATUS:CONFIRMED
+SUMMARY:Data-sharing pilot kickoff
+TRANSP:OPAQUE
+END:VEVENT
+END:VCALENDAR
+
+--000000000000f1c2e7060a7b33cf--
+
+--000000000000f1c2e8060a7b33d1
+Content-Type: application/ics; name="invite.ics"
+Content-Disposition: attachment; filename="invite.ics"
+Content-Transfer-Encoding: base64
+
+QkVHSU46VkNBTEVOREFSDQpQUk9ESUQ6LS8vRmVybmhpbGwvL0NhbGVuZGFyIDIuMS8vRU4NClZF
+UlNJT046Mi4wDQpDQUxTQ0FMRTpHUkVHT1JJQU4NCk1FVEhPRDpSRVFVRVNUDQpCRUdJTjpWRVZF
+TlQNCkRUU1RBUlQ6MjAyNzAxMTlUMDkwMDAwWg0KRFRFTkQ6MjAyNzAxMTlUMDkzMDAwWg0KRFRT
+VEFNUDoyMDI3MDExNFQxNTEyMzNaDQpPUkdBTklaRVI7Q049U29waGllIExhdXJlbnQ6bWFpbHRv
+OnNvcGhpZS5sYXVyZW50QGZlcm5oaWxsLmV4YW1wbGUNClVJRDo3ZDFlMmM0NC01YjFhLTRmMGUt
+OWMzYS0yZjhlNjFhMGI3ZDNAZmVybmhpbGwuZXhhbXBsZQ0KQVRURU5ERUU7Q1VUWVBFPUlORElW
+SURVQUw7Uk9MRT1SRVEtUEFSVElDSVBBTlQ7UEFSVFNUQVQ9QUNDRVBURUQ7Q049U29waGllDQog
+TGF1cmVudDptYWlsdG86c29waGllLmxhdXJlbnRAZmVybmhpbGwuZXhhbXBsZQ0KQVRURU5ERUU7
+Q1VUWVBFPUlORElWSURVQUw7Uk9MRT1SRVEtUEFSVElDSVBBTlQ7UEFSVFNUQVQ9TkVFRFMtQUNU
+SU9OO1JTVlA9DQogVFJVRTtDTj1EYW5hIFdlYmVyOm1haWx0bzpkYW5hLndlYmVyQG5vcnRod2lu
+ZC5leGFtcGxlDQpBVFRFTkRFRTtDVVRZUEU9SU5ESVZJRFVBTDtST0xFPVJFUS1QQVJUSUNJUEFO
+VDtQQVJUU1RBVD1ORUVEUy1BQ1RJT047UlNWUD0NCiBUUlVFO0NOPUx1Y2FzIE1vcmVhdTptYWls
+dG86bHVjYXMubW9yZWF1QGZlcm5oaWxsLmV4YW1wbGUNCkRFU0NSSVBUSU9OOktpY2tvZmYgZm9y
+IHRoZSBkYXRhLXNoYXJpbmcgcGlsb3Q6IHNjb3BlXCwgZGF0YSBvd25lcnMgYW5kIHRoDQogZSBm
+aXJzdCB0ZXN0IGRlbGl2ZXJ5Lg0KTE9DQVRJT046VmlkZW8gY2FsbCAobGluayB0byBmb2xsb3cp
+DQpTRVFVRU5DRTowDQpTVEFUVVM6Q09ORklSTUVEDQpTVU1NQVJZOkRhdGEtc2hhcmluZyBwaWxv
+dCBraWNrb2ZmDQpUUkFOU1A6T1BBUVVFDQpFTkQ6VkVWRU5UDQpFTkQ6VkNBTEVOREFSDQo=
+
+--000000000000f1c2e8060a7b33d1--

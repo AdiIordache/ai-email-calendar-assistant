@@ -48,9 +48,8 @@ def build_plan(decision: Decision, signals: Signals, config: PolicyConfig) -> Ac
     drafted = any(action.type is ActionType.SEND_DRAFTED_REPLY for action in gated)
     template = None if drafted else _template_reply(decision, config)
 
-    names = label_names(
-        decision.model_copy(update={"needs_review": True}) if hand_off else decision
-    )
+    needs_review = decision.needs_review or hand_off
+    names = label_names(decision.model_copy(update={"needs_review": needs_review}))
     labels = [config.label_prefix + name for name in names]
     actions = [Action(type=ActionType.APPLY_LABELS, add_labels=labels)]
     if decision.urgent:
@@ -58,7 +57,8 @@ def build_plan(decision: Decision, signals: Signals, config: PolicyConfig) -> Ac
         actions.append(Action(type=ActionType.NOTIFY_MANAGER))
     if template is not None:
         actions.append(template)
-    if _archives(decision) and not decision.urgent:
+    # Urgent mail and mail the manager has to review stay in the inbox where they are seen.
+    if _archives(decision) and not decision.urgent and not needs_review:
         actions.append(Action(type=ActionType.ARCHIVE, remove_labels=[SYS_INBOX]))
     actions.extend(gated)
     return ActionPlan(actions=actions)

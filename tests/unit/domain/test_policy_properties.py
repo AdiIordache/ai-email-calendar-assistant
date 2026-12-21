@@ -7,6 +7,7 @@ from hypothesis import given, settings
 from assistant.config import PolicyConfig
 from assistant.domain.guardrails import RATE_LIMITED
 from assistant.domain.models import (
+    NEEDS_REVIEW_LABEL,
     SYS_INBOX,
     SYS_SPAM,
     SYS_STARRED,
@@ -113,6 +114,20 @@ def test_urgent_plans_never_archive(
 
     if decision.urgent:
         assert A.ARCHIVE not in types(plan)
+
+
+@every_case
+@given(decisions(), signal_sets(), policy_configs())
+def test_mail_that_needs_review_stays_in_the_inbox(
+    decision: Decision, signals: Signals, config: PolicyConfig
+) -> None:
+    plan = build_plan(decision, signals, config)
+    review_label = config.label_prefix + NEEDS_REVIEW_LABEL
+    flagged = any(review_label in action.add_labels for action in plan.actions)
+
+    if decision.needs_review or flagged:
+        assert A.ARCHIVE not in types(plan)
+        assert A.MOVE_TO_SPAM in types(plan) or flagged
 
 
 @every_case

@@ -158,7 +158,7 @@ def test_body_shows_the_email_the_plan_the_draft_and_how_to_answer() -> None:
         "On approval the assistant will:",
         "- Create this calendar event:",
         "  Title: Quarterly planning",
-        "  When: Tuesday, 12 January 2027, 14:00 to 14:30 (Europe/Berlin)",
+        "  When: Tuesday, 12 January 2027, 14:00 to 14:30 (UTC+01:00), Europe/Berlin",
         "  Attendees: jane@example.com, max@example.org",
         "- Send the reply below to jane@example.com, confirming the meeting.",
         "Note: no time zone given, assumed Europe/Berlin",
@@ -166,7 +166,7 @@ def test_body_shows_the_email_the_plan_the_draft_and_how_to_answer() -> None:
         "Reply subject: Re: Planning next week",
         "| Hello Jane,",
         "Reply APPROVE to proceed or REJECT to cancel.",
-        "This request expires on Thursday, 7 January 2027, 10:30 (Europe/Berlin).",
+        "This request expires on Thursday, 7 January 2027, 10:30 (UTC+01:00), Europe/Berlin.",
         f"Ref: {TOKEN}",
     ]
     positions = [lines.index(line) for line in expected]
@@ -220,8 +220,102 @@ def test_an_event_crossing_midnight_shows_both_dates() -> None:
 
     assert (
         "  When: Tuesday, 12 January 2027, 23:30 to Wednesday, 13 January 2027, 00:30"
-        " (Europe/Berlin)"
+        " (UTC+01:00), Europe/Berlin"
     ) in body.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "when"),
+    [
+        (  # autumn: the clock goes back, both ends read 02:30
+            datetime(2027, 10, 31, 0, 30, tzinfo=UTC),
+            datetime(2027, 10, 31, 1, 30, tzinfo=UTC),
+            "Sunday, 31 October 2027, 02:30 (UTC+02:00) to 02:30 (UTC+01:00), Europe/Berlin",
+        ),
+        (  # spring: the clock goes forward an hour
+            datetime(2027, 3, 28, 0, 30, tzinfo=UTC),
+            datetime(2027, 3, 28, 1, 30, tzinfo=UTC),
+            "Sunday, 28 March 2027, 01:30 (UTC+01:00) to 03:30 (UTC+02:00), Europe/Berlin",
+        ),
+        (  # a normal day: the shared offset is shown once
+            datetime(2027, 1, 12, 13, 0, tzinfo=UTC),
+            datetime(2027, 1, 12, 13, 30, tzinfo=UTC),
+            "Tuesday, 12 January 2027, 14:00 to 14:30 (UTC+01:00), Europe/Berlin",
+        ),
+    ],
+)
+def test_event_times_show_their_utc_offset(start: datetime, end: datetime, when: str) -> None:
+    body = render(request(event=event(start=start, end=end)))
+
+    assert f"  When: {when}" in body.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("zone", "when"),
+    [
+        ("UTC", "Tuesday, 12 January 2027, 13:00 to 13:30 (UTC+00:00), UTC"),
+        (
+            "America/New_York",
+            "Tuesday, 12 January 2027, 08:00 to 08:30 (UTC-05:00), America/New_York",
+        ),
+        ("Asia/Kathmandu", "Tuesday, 12 January 2027, 18:45 to 19:15 (UTC+05:45), Asia/Kathmandu"),
+    ],
+)
+def test_offsets_are_signed_with_hours_and_minutes(zone: str, when: str) -> None:
+    _, body = render_approval_request(
+        request(), MEETING_EMAIL, MEETING_DECISION, None, timezone=zone
+    )
+
+    assert f"  When: {when}" in body.splitlines()
+
+
+COUNTER_REPLY = CONFIRM.model_copy(update={"draft_purpose": DraftPurpose.MEETING_COUNTER})
+ALTERNATIVES = [
+    TimeSlot(
+        start=datetime(2027, 1, 12, 14, 0, tzinfo=UTC),
+        end=datetime(2027, 1, 12, 14, 30, tzinfo=UTC),
+    ),
+    TimeSlot(
+        start=datetime(2027, 1, 13, 8, 0, tzinfo=UTC),
+        end=datetime(2027, 1, 13, 8, 30, tzinfo=UTC),
+    ),
+]
+
+
+def test_a_counter_proposal_lists_each_free_alternative_the_code_found() -> None:
+    counter = SlotProposal(status=SlotStatus.COUNTER_PROPOSAL, alternatives=ALTERNATIVES)
+
+    lines = render(request(actions=[COUNTER_REPLY], event=None), proposal=counter).splitlines()
+
+    expected = [
+        "On approval the assistant will:",
+        "None of the proposed times is free. Free times found in your calendar:",
+        "Alternative 1: Tuesday, 12 January 2027, 15:00 to 15:30 (UTC+01:00), Europe/Berlin",
+        "Alternative 2: Wednesday, 13 January 2027, 09:00 to 09:30 (UTC+01:00), Europe/Berlin",
+        "Draft reply:",
+    ]
+    positions = [lines.index(line) for line in expected]
+    assert positions == sorted(positions)
+    assert lines[positions[2] + 1] == expected[3]
+
+
+@pytest.mark.parametrize(
+    "proposal",
+    [
+        SlotProposal(
+            status=SlotStatus.PROPOSED_FREE, slot=ALTERNATIVES[0], alternatives=ALTERNATIVES
+        ),
+        SlotProposal(status=SlotStatus.NO_VALID_TIME, alternatives=ALTERNATIVES),
+        SlotProposal(status=SlotStatus.COUNTER_PROPOSAL),
+    ],
+)
+def test_alternatives_are_listed_only_for_a_counter_proposal_that_has_some(
+    proposal: SlotProposal,
+) -> None:
+    body = render(request(actions=[COUNTER_REPLY], event=None), proposal=proposal)
+
+    assert "Alternative" not in body
+    assert "Free times found" not in body
 
 
 def test_times_follow_daylight_saving_in_the_given_zone() -> None:
@@ -232,7 +326,9 @@ def test_times_follow_daylight_saving_in_the_given_zone() -> None:
 
     body = render(request(event=summer))
 
-    assert "  When: Tuesday, 6 July 2027, 14:00 to 15:00 (Europe/Berlin)" in body.splitlines()
+    assert "  When: Tuesday, 6 July 2027, 14:00 to 15:00 (UTC+02:00), Europe/Berlin" in (
+        body.splitlines()
+    )
 
 
 @pytest.mark.parametrize(

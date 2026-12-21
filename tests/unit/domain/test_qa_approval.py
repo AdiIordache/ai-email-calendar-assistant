@@ -176,7 +176,10 @@ def test_times_before_and_after_the_spring_change_use_the_right_offset() -> None
     )
     _, body = render_approval_request(request(event=change), email(), decision(), None, timezone=TZ)
 
-    assert "  When: Sunday, 28 March 2027, 01:30 to 03:30 (Europe/Berlin)" in body.splitlines()
+    # Changed on purpose: each end now shows its own UTC offset across a clock change.
+    assert (
+        "  When: Sunday, 28 March 2027, 01:30 (UTC+01:00) to 03:30 (UTC+02:00), Europe/Berlin"
+    ) in body.splitlines()
 
 
 def test_times_render_in_a_zone_far_from_utc() -> None:
@@ -184,7 +187,7 @@ def test_times_render_in_a_zone_far_from_utc() -> None:
         request(), email(), decision(), None, timezone="Pacific/Kiritimati"
     )
 
-    assert "  When: Wednesday, 13 January 2027, 03:00 to 03:30 (Pacific/Kiritimati)" in (
+    assert "  When: Wednesday, 13 January 2027, 03:00 to 03:30 (UTC+14:00), Pacific/Kiritimati" in (
         body.splitlines()
     )
 
@@ -286,7 +289,6 @@ def test_a_verdict_typed_inside_an_unmarked_quote_is_not_read() -> None:
         "APPROVE\u00a0!",  # no-break space before the punctuation
         "APPROVE \u2026",  # ellipsis
         "APPROVE\u3002",  # ideographic full stop
-        "\u2068APPROVE\u2069",  # bidi isolate left in by a client
         "APPROVE\u0301",  # combining accent
         "A\u0336PPROVE",  # strikethrough overlay
         "APPROVE\tREJECT",
@@ -296,6 +298,11 @@ def test_a_verdict_typed_inside_an_unmarked_quote_is_not_read() -> None:
 )
 def test_look_alike_verdicts_are_unclear(body: str) -> None:
     assert parse_verdict(body) is UNCLEAR
+
+
+def test_a_bidi_isolate_left_in_by_a_client_is_ignored() -> None:
+    # Changed on purpose: every invisible format character (category Cf) is now removed.
+    assert parse_verdict("\u2068APPROVE\u2069") is APPROVE
 
 
 # --------------------------------------------------------------------------- authenticity

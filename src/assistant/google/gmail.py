@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import email
 import email.policy
+import http.client
 import json
 import re
-import ssl
-import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from email.headerregistry import Address
 from email.message import EmailMessage
 from typing import Any, Final
 
@@ -36,10 +37,12 @@ _MAX_PAGE_SIZE: Final = 500  # Gmail's limit for maxResults
 _RATE_LIMIT_REASONS: Final = frozenset(
     {"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"}
 )
+# OSError covers TimeoutError, ConnectionError and ssl.SSLError, and also the errors
+# googleapiclient re-raises unchanged (ENETUNREACH, EHOSTUNREACH); http.client errors
+# (IncompleteRead, BadStatusLine) also reach the caller when httplib2 gives up.
 _NETWORK_ERRORS: Final = (
-    TimeoutError,
-    ConnectionError,
-    ssl.SSLError,
+    OSError,
+    http.client.HTTPException,
     ServerNotFoundError,
     TransportError,
 )
@@ -85,16 +88,31 @@ _RESERVED_HEADERS: Final = frozenset(
     }
 )
 _FIELD_NAME: Final = re.compile(r"[!-9;-~]+")  # RFC 5322 ftext: printable ASCII except ":"
-_MESSAGE_ID: Final = re.compile(r"<[^<>@\"'\s]+@[^<>@\"'\s]+>", re.ASCII)
+# RFC 5322 dot-atom-text on both sides of the "@", without the atext characters a Gmail
+# search gives a meaning to (' { } |). The stdlib truncates an id with other specials on
+# output ("<a(b)@x>" goes out as "<a"), and find_sent could then never find the mail.
+_ID_ATOM: Final = r"[A-Za-z0-9!#$%&*+/=?^_`~-]+"
+_MESSAGE_ID: Final = re.compile(rf"<{_ID_ATOM}(?:\.{_ID_ATOM})*@{_ID_ATOM}(?:\.{_ID_ATOM})*>")
 
 
 def _check_header_value(name: str, value: str) -> None:
-    if "\r" in value or "\n" in value or "\0" in value:
+    """No CR, LF or NUL in the value, also after RFC 2047 encoded words are decoded: the
+    stdlib decodes them when the header is set, and some Python versions write the decoded
+    line break out unescaped, which adds a header such as Bcc."""
+    try:
+        decoded = str(email.policy.SMTP.header_factory(name, value))
+    except Exception as exc:  # the stdlib parser raises IndexError on some malformed input
+        raise PermanentError(f"refusing to send: the {name} header cannot be parsed") from exc
+    if any(char in text for text in (value, decoded) for char in "\r\n\0"):
         raise PermanentError(f"refusing to send: the {name} header contains a line break or NUL")
 
 
 def recipient_address(to: str) -> str:
     """The one address ``to`` names, lower-cased; PermanentError unless it is exactly one."""
+    return str(_recipient(to).addr_spec).lower()
+
+
+def _recipient(to: str) -> Address:
     _check_header_value("To", to)
     try:
         header = email.policy.SMTP.header_factory("To", to)
@@ -103,15 +121,15 @@ def recipient_address(to: str) -> str:
     addresses = header.addresses
     if header.defects or len(addresses) != 1 or any(group.display_name for group in header.groups):
         raise PermanentError("refusing to send: the recipient must be exactly one address")
-    address = addresses[0]
+    address: Address = addresses[0]
     if not (address.username and address.domain and address.addr_spec.isascii()):
         raise PermanentError("refusing to send: the recipient must be a plain ASCII address")
-    return str(address.addr_spec).lower()
+    return address
 
 
 def _check_message_id(message_id: str) -> None:
     # find_sent searches for this id later, so it must be one plain bracketed id.
-    if not (message_id.isprintable() and _MESSAGE_ID.fullmatch(message_id)):
+    if not _MESSAGE_ID.fullmatch(message_id):
         raise PermanentError("refusing to send: Message-ID must look like <id@domain>")
 
 
@@ -130,7 +148,7 @@ def compose_message(mail: OutgoingEmail) -> bytes:
     From and Date are left to Gmail. Raises PermanentError, before anything is built, for
     a header that could inject lines or add recipients, and for text that cannot be encoded.
     """
-    recipient_address(mail.to)
+    recipient = _recipient(mail.to)
     _check_header_value("Subject", mail.subject)
     _check_header_value("Message-ID", mail.message_id)
     _check_message_id(mail.message_id)
@@ -143,7 +161,9 @@ def compose_message(mail: OutgoingEmail) -> bytes:
 
     try:
         message = EmailMessage(policy=email.policy.SMTP)
-        message["To"] = mail.to
+        # The parsed address, not the given text: the stdlib writes the text out with
+        # encoded words decoded, which can turn a display name into a second address.
+        message["To"] = Address(recipient.display_name, recipient.username, recipient.domain)
         message["Subject"] = mail.subject
         message["Message-ID"] = mail.message_id
         if mail.in_reply_to:
@@ -155,22 +175,35 @@ def compose_message(mail: OutgoingEmail) -> bytes:
         for name, value in mail.extra_headers.items():
             message[name] = value
         message.set_content(mail.body_text, charset="utf-8")
-        return message.as_bytes()
+        raw = message.as_bytes()
     except ValueError as exc:  # e.g. a lone surrogate that UTF-8 cannot encode
         raise PermanentError(f"refusing to send: the message cannot be encoded: {exc}") from exc
+    _verify_composed(raw, list(message.keys()), recipient, mail.message_id)
+    return raw
+
+
+def _verify_composed(raw: bytes, names: list[str], recipient: Address, message_id: str) -> None:
+    """Read the bytes back as a receiving server would: exactly the headers that were set,
+    the one recipient and the given Message-ID. A last check on the stdlib serializer."""
+    sent = email.message_from_bytes(raw, policy=email.policy.SMTP)
+    to = sent["To"]
+    if (
+        sorted(name.lower() for name in sent) != sorted(name.lower() for name in names)
+        or to is None
+        or [address.addr_spec.lower() for address in to.addresses] != [recipient.addr_spec.lower()]
+        or str(sent["Message-ID"]).strip() != message_id
+    ):
+        raise PermanentError("refusing to send: the composed message differs from the request")
 
 
 def bare_message_id(rfc822_message_id: str) -> str:
     """The Message-ID without angle brackets, as Gmail's ``rfc822msgid:`` search takes it.
 
-    PermanentError for an empty id or one with whitespace, quotes or control characters,
-    which would change the meaning of the search.
+    PermanentError for an id ``send`` would refuse (whitespace, quotes, brackets, braces,
+    control characters...): such an id was never sent, and would change the search.
     """
     bare = rfc822_message_id.removeprefix("<").removesuffix(">")
-    unsafe = any(
-        char.isspace() or char in "\"'" or not char.isprintable() for char in rfc822_message_id
-    )
-    if not bare or unsafe:
+    if not _MESSAGE_ID.fullmatch(f"<{bare}>"):
         raise PermanentError(f"cannot search for Message-ID {rfc822_message_id!r}")
     return bare
 
@@ -259,11 +292,9 @@ class GmailAdapter(GmailPort):
         self._user_id = user_id
         self._full_sync_query = full_sync_query
         self._full_sync_max = full_sync_max
-        # One request at a time. The asyncio lock queues callers without tying up threads;
-        # the thread lock also covers a request whose caller was cancelled while its thread
-        # was still running.
+        # One request at a time, in call order: held from before a request starts until its
+        # worker thread has finished, also when the caller was cancelled meanwhile.
         self._lock = asyncio.Lock()
-        self._thread_lock = threading.Lock()
         self._label_cache: dict[str, str] | None = None  # case-folded name -> label id
 
     # ----------------------------------------------------------------------- plumbing
@@ -271,21 +302,31 @@ class GmailAdapter(GmailPort):
     def _users(self) -> Any:
         return self._service.users()
 
-    def _execute_blocking(self, request: Any) -> Any:
-        with self._thread_lock:
-            return request.execute()
-
     async def _execute(self, request: Any, operation: str) -> dict[str, Any]:
-        """Run one prepared request in a worker thread and map its failure to a port error."""
-        async with self._lock:
-            try:
-                response: dict[str, Any] = await asyncio.to_thread(self._execute_blocking, request)
-            except Exception as exc:
-                mapped = _map_error(exc, operation)
-                if mapped is None:
-                    raise
-                raise mapped from exc
+        """Run one prepared request in a worker thread and map its failure to a port error.
+
+        A caller cancelled (an activity timeout) while its request runs gets CancelledError
+        at once, but the lock is released only when the thread is done. So requests never
+        overlap on the connection and run in call order, and a call cancelled while still
+        waiting for the lock never sends its request: a retry's find_sent cannot be
+        overtaken by an earlier send that was already given up on.
+        """
+        await self._lock.acquire()
+        thread = asyncio.ensure_future(asyncio.to_thread(request.execute))
+        thread.add_done_callback(self._release)
+        try:
+            response: dict[str, Any] = await asyncio.shield(thread)
+        except Exception as exc:
+            mapped = _map_error(exc, operation)
+            if mapped is None:
+                raise
+            raise mapped from exc
         return response
+
+    def _release(self, thread: asyncio.Future[Any]) -> None:
+        self._lock.release()
+        if not thread.cancelled():
+            thread.exception()  # a cancelled caller's failure is not reported as unhandled
 
     async def _profile(self) -> dict[str, Any]:
         return await self._execute(self._users().getProfile(userId=self._user_id), "getProfile")
