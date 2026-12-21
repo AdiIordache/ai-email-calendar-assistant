@@ -16,6 +16,7 @@ import http.client
 import json
 import logging
 import re
+import unicodedata
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from email.headerregistry import Address
@@ -94,7 +95,9 @@ def _unique(values: list[str]) -> list[str]:
 
 # --------------------------------------------------------------------------- outgoing mail
 
-# Headers the adapter sets itself or that could add or redirect recipients.
+# Headers the adapter sets itself, that Gmail sets, that could add or redirect recipients
+# or replies, or ask the recipient's client to send something back. Any Content-* header
+# and any Resent-* header is refused as well.
 _RESERVED_HEADERS: Final = frozenset(
     {
         "to",
@@ -102,16 +105,20 @@ _RESERVED_HEADERS: Final = frozenset(
         "bcc",
         "from",
         "sender",
+        "reply-to",
         "subject",
+        "date",
         "message-id",
         "in-reply-to",
         "references",
         "auto-submitted",
-        "content-type",
-        "content-transfer-encoding",
         "mime-version",
+        "x-assistant-key",
+        "disposition-notification-to",
+        "return-receipt-to",
     }
 )
+_RESERVED_PREFIXES: Final = ("resent-", "content-")
 _FIELD_NAME: Final = re.compile(r"[!-9;-~]+")  # RFC 5322 ftext: printable ASCII except ":"
 # RFC 5322 dot-atom-text on both sides of the "@", without the atext characters a Gmail
 # search gives a meaning to (' { } |). The stdlib truncates an id with other specials on
@@ -120,16 +127,26 @@ _ID_ATOM: Final = r"[A-Za-z0-9!#$%&*+/=?^_`~-]+"
 _MESSAGE_ID: Final = re.compile(rf"<{_ID_ATOM}(?:\.{_ID_ATOM})*@{_ID_ATOM}(?:\.{_ID_ATOM})*>")
 
 
+def _is_control(char: str) -> bool:
+    """A control character (C0, DEL, C1) other than TAB, or a Unicode line or paragraph
+    separator: line breaks for some parsers (str.splitlines among them), escapes for
+    terminals, never part of an honest header."""
+    return char != "\t" and unicodedata.category(char) in ("Cc", "Zl", "Zp")
+
+
 def _check_header_value(name: str, value: str) -> None:
-    """No CR, LF or NUL in the value, also after RFC 2047 encoded words are decoded: the
-    stdlib decodes them when the header is set, and some Python versions write the decoded
-    line break out unescaped, which adds a header such as Bcc."""
+    """No line break, NUL or other control character in the value, also after RFC 2047
+    encoded words are decoded: the stdlib decodes them when the header is set, and some
+    Python versions write a decoded line break out unescaped, which adds a header such as
+    Bcc."""
     try:
         decoded = str(email.policy.SMTP.header_factory(name, value))
     except Exception as exc:  # the stdlib parser raises IndexError on some malformed input
         raise PermanentError(f"refusing to send: the {name} header cannot be parsed") from exc
-    if any(char in text for text in (value, decoded) for char in "\r\n\0"):
-        raise PermanentError(f"refusing to send: the {name} header contains a line break or NUL")
+    if any(_is_control(char) for text in (value, decoded) for char in text):
+        raise PermanentError(
+            f"refusing to send: the {name} header contains a line break or control character"
+        )
 
 
 def recipient_address(to: str) -> str:
@@ -149,6 +166,10 @@ def _recipient(to: str) -> Address:
     address: Address = addresses[0]
     if not (address.username and address.domain and address.addr_spec.isascii()):
         raise PermanentError("refusing to send: the recipient must be a plain ASCII address")
+    if address.domain.startswith("[") or "." not in address.domain.strip("."):
+        # A domain literal ([192.0.2.1]) or a dotless host (localhost) is never a mailbox
+        # this assistant should write to.
+        raise PermanentError("refusing to send: the recipient's domain must be a domain name")
     return address
 
 
@@ -162,7 +183,7 @@ def _check_extra_header(name: str, value: str) -> None:
     if not _FIELD_NAME.fullmatch(name):
         raise PermanentError(f"refusing to send: {name!r} is not a valid header name")
     lowered = name.lower()
-    if lowered in _RESERVED_HEADERS or lowered.startswith("resent-"):
+    if lowered in _RESERVED_HEADERS or lowered.startswith(_RESERVED_PREFIXES):
         raise PermanentError(f"refusing to send: the {name} header cannot be set as an extra")
     _check_header_value(name, value)
 
