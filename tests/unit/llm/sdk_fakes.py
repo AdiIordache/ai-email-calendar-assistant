@@ -7,6 +7,7 @@ No network is touched.
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
@@ -47,8 +48,8 @@ def fake_openai(outcome: object) -> tuple[Any, FakeCreate]:
 
 
 def ticking_clock(*readings: float) -> Any:
-    """A clock returning the given readings in order (seconds)."""
-    values: Iterator[float] = iter(readings)
+    """A clock returning the given readings in order (seconds), starting over at the end."""
+    values: Iterator[float] = itertools.cycle(readings)
     return lambda: next(values)
 
 
@@ -77,7 +78,7 @@ def anthropic_message(
         role="assistant",
         model=model,
         content=content,
-        stop_reason=stop_reason,  # type: ignore[arg-type]
+        stop_reason=stop_reason,
         stop_sequence=None,
         usage=Usage(
             input_tokens=input_tokens,
@@ -125,7 +126,7 @@ def openai_completion(
         object="chat.completion",
         created=0,
         model=model,
-        choices=[Choice(index=0, finish_reason=finish_reason, message=message)],  # type: ignore[arg-type]
+        choices=[Choice(index=0, finish_reason=finish_reason, message=message)],
         usage=usage if with_usage else None,
     )
 

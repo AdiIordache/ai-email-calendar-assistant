@@ -1,13 +1,19 @@
-"""JSON schemas restricted to the subset Anthropic and Azure OpenAI both accept in strict mode.
+"""Structured-output rules shared by every provider adapter.
 
+The main part is the JSON-schema subset Anthropic and Azure OpenAI both accept in strict mode.
 Both providers compile the schema into a grammar, so the schema must be closed and simple:
 every object lists all its properties as required and forbids extra ones, optional values are
 ``anyOf`` with null, references are inlined, and value constraints (lengths, ranges, patterns,
 formats) are left out. Pydantic validation of the answer re-checks any constraint dropped here.
+
+The rest are the small rules the adapters must apply identically so that swapping providers
+changes nothing: the output token ceiling, which HTTP statuses are worth retrying, and how the
+answer text becomes a JSON object.
 """
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from pydantic import BaseModel
@@ -163,3 +169,33 @@ _JSON_TYPES: dict[str, type] = {"object": dict, "array": list, "string": str, "n
 def _matches_type(value: Any, kind: Any) -> bool:
     expected = _JSON_TYPES.get(kind) if isinstance(kind, str) else None
     return expected is not None and isinstance(value, expected)
+
+
+# --------------------------------------------------------------------------- adapter rules
+
+# On reasoning models the output limit also covers the reasoning, so a structured answer of
+# ``max_output_tokens`` needs headroom. The cap stays below the Anthropic SDK's limit for
+# non-streaming calls.
+MIN_OUTPUT_CEILING = 4096
+MAX_OUTPUT_CEILING = 16384
+
+
+def output_token_ceiling(max_output_tokens: int) -> int:
+    """The output limit sent to the provider for an answer of ``max_output_tokens``."""
+    return min(max(4 * max_output_tokens, MIN_OUTPUT_CEILING), MAX_OUTPUT_CEILING)
+
+
+def is_transient_status(status: int) -> bool:
+    """HTTP statuses worth retrying: the set both SDKs retry by themselves (408, 409, 429, 5xx)."""
+    return status in (408, 409, 429) or status >= 500
+
+
+def parse_json_object(text: str, *, provider: str) -> dict[str, Any]:
+    """The answer text as a JSON object; PermanentError when it is not one."""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise PermanentError(f"{provider}: the answer is not valid JSON ({exc.msg})") from exc
+    if not isinstance(data, dict):
+        raise PermanentError(f"{provider}: the answer is JSON but not an object")
+    return data
