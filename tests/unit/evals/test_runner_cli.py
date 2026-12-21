@@ -11,12 +11,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from evals.run import main
 
 from assistant.config import LLMProvider, Settings
 from assistant.domain.models import LLMRequest
 from assistant.ports import LLMClient, PermanentError, TransientError
 from evals.loader import CASES_DIR
+from evals.run import main
 from evals.runner import ResultsFile, RunResults
 
 from .runner_fakes import SETTINGS, FakeLLM, Reply, all_cases, case, fake_llm, perfect_answer
