@@ -175,7 +175,7 @@ async def test_a_raising_on_change_does_not_log_the_dependencys_error(
     assert "confidential words" not in caplog.text
 
 
-# ---------------------------------------------------------------------------- the review's decisions
+# ------------------------------------------------------------- the review's decisions
 
 
 async def test_49_a_stale_trials_late_result_does_not_decide_for_the_current_trial(

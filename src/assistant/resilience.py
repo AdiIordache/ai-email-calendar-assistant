@@ -94,6 +94,7 @@ __all__ = [
     "activity_retry_policy",
     "build_breakers",
     "build_resilient_llm",
+    "endpoint_problem",
     "retry_schedule",
 ]
 
@@ -170,16 +171,20 @@ def _validate_retry_settings(settings: Settings) -> None:
 
 
 class CircuitOpenError(TransientError):
-    """The breaker refused the call. ``retry_after_seconds``: time until the next trial."""
+    """The breaker refused the call. ``retry_after_seconds``: time until the next trial.
+    ``reason``: why the circuit opened, in our own words, never provider text."""
 
     retry_after_seconds: float
 
-    def __init__(self, name: str, retry_after_seconds: float) -> None:
+    def __init__(self, name: str, retry_after_seconds: float, *, reason: str | None = None) -> None:
+        why = f" ({reason})" if reason else ""
         super().__init__(
-            f"circuit breaker {name!r} refused the call; next trial in {retry_after_seconds:.1f} s",
+            f"circuit breaker {name!r} refused the call{why}; "
+            f"next trial in {retry_after_seconds:.1f} s",
             retry_after_seconds=retry_after_seconds,
         )
         self.name = name
+        self.reason = reason
 
 
 type OnChange = Callable[[str, CircuitState, CircuitState, TransitionReason], None]
@@ -241,7 +246,9 @@ class CircuitBreaker:
             return await fn()
         self._report(admission.transition)
         if not admission.admitted:
-            raise CircuitOpenError(self._name, admission.retry_after_seconds)
+            raise CircuitOpenError(
+                self._name, admission.retry_after_seconds, reason=admission.reason
+            )
         lease = admission.trial_started_at
         try:
             result = await fn()
@@ -250,18 +257,16 @@ class CircuitBreaker:
                 await asyncio.shield(self._start(self._release(lease)))
             raise
         except _DEPENDENCY_FAILURES as exc:
-            await asyncio.shield(
-                self._start(self._record_failure(exc, was_trial=admission.is_trial))
-            )
+            await asyncio.shield(self._start(self._record_failure(exc, lease)))
             raise
         except PermanentError:  # the dependency answered: the request was the problem
-            await asyncio.shield(self._start(self._record_success(was_trial=admission.is_trial)))
+            await asyncio.shield(self._start(self._record_success(lease)))
             raise
         except Exception:  # a bug, not evidence about the dependency
             if lease is not None:
                 await asyncio.shield(self._start(self._release(lease)))
             raise
-        await asyncio.shield(self._start(self._record_success(was_trial=admission.is_trial)))
+        await asyncio.shield(self._start(self._record_success(lease)))
         return result
 
     def _now(self) -> datetime:
@@ -270,16 +275,18 @@ class CircuitBreaker:
             raise ValueError("the circuit breaker's clock must return timezone-aware datetimes")
         return now
 
-    async def _record_success(self, *, was_trial: bool) -> None:
+    async def _record_success(self, lease: datetime | None) -> None:
         now = self._now()
         try:
-            transition = await self._store.record_success(self._name, now=now, was_trial=was_trial)
+            transition = await self._store.record_success(
+                self._name, now=now, trial_started_at=lease
+            )
         except (TransientError, PermanentError) as exc:
             self._store_failed(now, exc)
             return
         self._report(transition)
 
-    async def _record_failure(self, error: Exception, *, was_trial: bool) -> None:
+    async def _record_failure(self, error: Exception, lease: datetime | None) -> None:
         now = self._now()
         kind, wait = _failure_kind(error)
         try:
@@ -287,9 +294,12 @@ class CircuitBreaker:
                 self._name,
                 now=now,
                 policy=self._policy,
-                was_trial=was_trial,
+                trial_started_at=lease,
                 kind=kind,
                 wait_seconds=wait,
+                reason=endpoint_problem(error)
+                if isinstance(error, EndpointUnavailableError)
+                else None,
             )
         except (TransientError, PermanentError) as exc:
             self._store_failed(now, exc)
@@ -351,6 +361,27 @@ def _failure_kind(error: Exception) -> tuple[FailureKind, float]:
     if wait > 0:
         return FailureKind.SERVER_WAIT, wait
     return FailureKind.TRANSIENT, 0.0
+
+
+# Words in our own adapters' endpoint errors, and what they mean for the person who has to
+# act. Only the meaning is ever stored or shown, never the text of the error.
+_ENDPOINT_PROBLEMS = (
+    ("quota", "quota exhausted"),
+    ("billing", "billing"),
+    ("key rejected", "authentication"),
+    ("oauth error", "authentication"),
+    ("refresh token", "authentication"),
+    ("http 401", "authentication"),
+    ("deployment not found", "model or deployment not found"),
+    ("access denied", "access denied"),
+)
+
+
+def endpoint_problem(error: EndpointUnavailableError) -> str:
+    """Why an endpoint is unavailable, in a few words of our own."""
+    text = str(error).lower()
+    problem = next((meaning for words, meaning in _ENDPOINT_PROBLEMS if words in text), None)
+    return "endpoint unavailable" if problem is None else f"endpoint unavailable: {problem}"
 
 
 # ---------------------------------------------------------------------------- guarded ports
@@ -431,9 +462,11 @@ class FailoverLLM(LLMClient):
 
     That is any dependency failure (an open circuit included) and refused content; another
     ``PermanentError`` means the request itself is wrong, so nobody else is asked. When
-    both fail, the fallback's error is raised with the primary's as its cause; when both
-    circuits are open, the error with the shorter wait. ``on_failover`` receives a
-    ``FailoverReason`` for each request passed on, and cannot break the call.
+    both fail, the primary's error is raised with the fallback's as its cause: the primary
+    may recover, so neither a request only the fallback rejects nor the fallback's open
+    circuit may end or delay the retries. After refused content only the fallback can help,
+    so then it is the other way round. ``on_failover`` receives a ``FailoverReason`` for each
+    request passed on, and cannot break the call.
     """
 
     def __init__(
@@ -457,11 +490,8 @@ class FailoverLLM(LLMClient):
         try:
             return await self._fallback.complete(request)
         except Exception as second:
-            if (
-                isinstance(first, CircuitOpenError)
-                and isinstance(second, CircuitOpenError)
-                and first.retry_after_seconds < second.retry_after_seconds
-            ):
+            expected = isinstance(second, (PermanentError, *_DEPENDENCY_FAILURES))
+            if expected and not isinstance(first, ContentRefusedError):
                 raise first from second
             raise second from first
 
@@ -516,7 +546,11 @@ class Breakers(Mapping[str, CircuitBreaker]):
 
 
 def build_breakers(
-    settings: Settings, store: BreakerStore, *, on_change: OnChange | None = None
+    settings: Settings,
+    store: BreakerStore,
+    *,
+    on_change: OnChange | None = None,
+    clock: Callable[[], datetime] = _utc_now,
 ) -> Breakers:
     """The breakers ``gmail``, ``calendar``, ``llm`` and ``llm_fallback``.
 
@@ -528,7 +562,7 @@ def build_breakers(
     policies = {GMAIL: google, CALENDAR: google, LLM: model, LLM_FALLBACK: model}
     return Breakers(
         [
-            CircuitBreaker(name, store, policy, on_change=on_change)
+            CircuitBreaker(name, store, policy, clock=clock, on_change=on_change)
             for name, policy in policies.items()
         ],
         store,
@@ -542,6 +576,7 @@ def build_resilient_llm(
     build: Callable[[Settings], LLMClient] = build_llm_client,
     on_change: OnChange | None = None,
     on_failover: Callable[[str], None] | None = None,
+    clock: Callable[[], datetime] = _utc_now,
 ) -> LLMClient:
     """The configured model behind its breaker, with failover when a fallback is configured.
 
@@ -549,7 +584,9 @@ def build_resilient_llm(
     at start-up and not at the first outage.
     """
     policy = _model_policy(settings)
-    primary = GuardedLLM(build(settings), CircuitBreaker(LLM, store, policy, on_change=on_change))
+    primary = GuardedLLM(
+        build(settings), CircuitBreaker(LLM, store, policy, clock=clock, on_change=on_change)
+    )
     try:
         fallback_settings = settings.fallback_llm()
     except ValueError as exc:
@@ -567,7 +604,8 @@ def build_resilient_llm(
             "variables)"
         ) from exc
     fallback = GuardedLLM(
-        fallback_model, CircuitBreaker(LLM_FALLBACK, store, policy, on_change=on_change)
+        fallback_model,
+        CircuitBreaker(LLM_FALLBACK, store, policy, clock=clock, on_change=on_change),
     )
     return FailoverLLM(primary, fallback, on_failover=on_failover)
 

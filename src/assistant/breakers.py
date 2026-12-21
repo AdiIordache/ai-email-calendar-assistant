@@ -30,6 +30,8 @@ TRIAL_LEASE_MARGIN_SECONDS = 75.0
 # The guarded dependencies: the names of the breakers.
 GMAIL, CALENDAR, LLM, LLM_FALLBACK = "gmail", "calendar", "llm", "llm_fallback"
 
+FORCED_OPEN_REASON = "forced open by an operator"
+
 
 def require(condition: bool, message: str) -> None:
     if not condition:
@@ -132,7 +134,7 @@ class Admission:
     trial gives back exactly that lease. ``retry_after_seconds`` is 0 when admitted, else the
     time until the next trial can start: the end of the open period while open, the end of
     the trial's lease while half-open (the trial usually finishes sooner), the first open
-    period while forced open.
+    period while forced open. ``reason`` says why the circuit is open, None when admitted.
     """
 
     admitted: bool
@@ -141,6 +143,7 @@ class Admission:
     retry_after_seconds: float
     trial_started_at: datetime | None = None
     transition: Transition | None = None
+    reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,14 +159,17 @@ class BreakerStatus:
     open_seconds: float | None  # the current open period; doubles on each failed trial
     trial_started_at: datetime | None
     updated_at: datetime
+    open_reason: str | None = None  # why it opened, in our own words; None while closed
 
 
 class BreakerStore(Protocol):
     """Where the breakers keep their state. Each operation is atomic across processes.
 
     A breaker without a stored state is closed; any operation creates its row. Times are
-    the callers' (``now``), never the database's, and must be timezone-aware. The record
-    operations return the transition they made, if any.
+    the callers' (``now``), never the database's, and must be timezone-aware. A result
+    carries the lease its call was admitted with (``trial_started_at``, None for an ordinary
+    call), so one from a lease that was taken over is ignored. The record operations return
+    the transition they made, if any.
     """
 
     async def admit(self, name: str, *, now: datetime, policy: BreakerPolicy) -> Admission:
@@ -171,9 +177,9 @@ class BreakerStore(Protocol):
         ...
 
     async def record_success(
-        self, name: str, *, now: datetime, was_trial: bool
+        self, name: str, *, now: datetime, trial_started_at: datetime | None
     ) -> Transition | None:
-        """A call admitted as ``was_trial`` succeeded (or the service answered at all)."""
+        """A call succeeded (or the service answered at all)."""
         ...
 
     async def record_failure(
@@ -182,11 +188,13 @@ class BreakerStore(Protocol):
         *,
         now: datetime,
         policy: BreakerPolicy,
-        was_trial: bool,
+        trial_started_at: datetime | None,
         kind: FailureKind = FailureKind.TRANSIENT,
         wait_seconds: float = 0.0,
+        reason: str | None = None,
     ) -> Transition | None:
-        """A call admitted as ``was_trial`` failed; ``wait_seconds`` is a server-stated wait."""
+        """A call failed; ``wait_seconds`` is a server-stated wait, ``reason`` what an endpoint
+        error means in our own words (stored and shown, so never provider text)."""
         ...
 
     async def release_trial(self, name: str, *, now: datetime, trial_started_at: datetime) -> None:
@@ -201,8 +209,12 @@ class BreakerStore(Protocol):
 # The transitions, shared by both stores so they cannot behave differently. Each takes the
 # current row and returns the new one (the same object when nothing changes). A result only
 # counts in the state its call was admitted in: an ordinary call's while closed, a trial's
-# while half-open. A late result from an earlier state changes nothing, and nothing is
-# recorded while an operator forces a mode.
+# while it holds the lease. A late result from an earlier state or lease changes nothing, and
+# nothing is recorded while an operator forces a mode.
+#
+# The times are other workers' clocks. One that runs far ahead must not block the rest: an
+# opening from the future counts from the first caller that meets it, and a lease from the
+# future by its own length or more is void.
 
 
 def _new_row(now: datetime) -> BreakerStatus:
@@ -223,15 +235,19 @@ def _admit(
     current: BreakerStatus, now: datetime, policy: BreakerPolicy
 ) -> tuple[BreakerStatus, Admission]:
     if current.mode is BreakerMode.FORCED_OPEN:
-        return current, Admission(False, False, CircuitState.OPEN, policy.reset_seconds)
+        return current, _refused(CircuitState.OPEN, policy.reset_seconds, FORCED_OPEN_REASON)
     if current.mode is BreakerMode.FORCED_CLOSED or current.state is CircuitState.CLOSED:
         return current, Admission(True, False, CircuitState.CLOSED, 0.0)
     if current.state is CircuitState.OPEN:
-        free_at = current.open_until
-    else:
-        free_at = _later(current.trial_started_at, policy.trial_timeout_seconds)
-    if free_at is not None and now < free_at:
-        return current, Admission(False, False, current.state, (free_at - now).total_seconds())
+        current = _anchored(current, now)
+        if current.open_until is not None and now < current.open_until:
+            left = (current.open_until - now).total_seconds()
+            return current, _refused(current.state, left, current.open_reason)
+    elif current.trial_started_at is not None:
+        held = (now - current.trial_started_at).total_seconds()
+        lease = policy.trial_timeout_seconds
+        if abs(held) < lease:
+            return current, _refused(current.state, min(lease - held, lease), current.open_reason)
     trial = replace(current, state=CircuitState.HALF_OPEN, trial_started_at=now, updated_at=now)
     started = None
     if current.state is CircuitState.OPEN:
@@ -243,12 +259,33 @@ def _admit(
     )
 
 
-def _succeeded(
-    current: BreakerStatus, now: datetime, was_trial: bool
-) -> tuple[BreakerStatus, Transition | None]:
+def _refused(state: CircuitState, retry_after_seconds: float, reason: str | None) -> Admission:
+    return Admission(False, False, state, retry_after_seconds, reason=reason)
+
+
+def _anchored(current: BreakerStatus, now: datetime) -> BreakerStatus:
+    """An open row whose opening lies in the future, moved to ``now`` with the same period."""
+    if current.opened_at is None or current.open_until is None or current.opened_at <= now:
+        return current
+    period = current.open_until - current.opened_at
+    return replace(current, opened_at=now, open_until=now + period, updated_at=now)
+
+
+def _counts(current: BreakerStatus, trial_started_at: datetime | None) -> bool:
+    """Whether a result still counts: see the rule above."""
     if current.mode is not BreakerMode.AUTO:
+        return False
+    if trial_started_at is None:
+        return current.state is CircuitState.CLOSED
+    return current.state is CircuitState.HALF_OPEN and current.trial_started_at == trial_started_at
+
+
+def _succeeded(
+    current: BreakerStatus, now: datetime, trial_started_at: datetime | None
+) -> tuple[BreakerStatus, Transition | None]:
+    if not _counts(current, trial_started_at):
         return current, None
-    if was_trial and current.state is CircuitState.HALF_OPEN:
+    if trial_started_at is not None:
         closed = replace(
             current,
             state=CircuitState.CLOSED,
@@ -258,11 +295,12 @@ def _succeeded(
             open_seconds=None,
             trial_started_at=None,
             updated_at=now,
+            open_reason=None,
         )
         return closed, Transition(
             CircuitState.HALF_OPEN, CircuitState.CLOSED, TransitionReason.TRIAL_SUCCEEDED
         )
-    if not was_trial and current.state is CircuitState.CLOSED and current.consecutive_failures:
+    if current.consecutive_failures:
         return replace(current, consecutive_failures=0, updated_at=now), None
     return current, None
 
@@ -271,20 +309,27 @@ def _failed(
     current: BreakerStatus,
     now: datetime,
     policy: BreakerPolicy,
-    was_trial: bool,
+    trial_started_at: datetime | None,
     kind: FailureKind,
     wait_seconds: float,
+    reason: str | None,
 ) -> tuple[BreakerStatus, Transition | None]:
-    admitted_in = CircuitState.HALF_OPEN if was_trial else CircuitState.CLOSED
-    if current.mode is not BreakerMode.AUTO or current.state is not admitted_in:
+    if not _counts(current, trial_started_at):
         return current, None
+    was_trial = trial_started_at is not None
     wait = clamp_wait(wait_seconds)
-    if kind is FailureKind.SERVER_WAIT and wait > 0:  # not counted, period unchanged
+    # What a failed trial costs: twice the last period, up to the maximum.
+    doubled = policy.reset_seconds
+    if current.open_seconds is not None:
+        doubled = min(2 * current.open_seconds, policy.reset_max_seconds)
+    if kind is FailureKind.SERVER_WAIT and wait > 0:  # not counted
         opened = _opened(
             current,
             now,
-            seconds=wait,
-            period=current.open_seconds,
+            # A failed trial backs off even when the service always asks for a short wait.
+            seconds=max(wait, doubled) if was_trial else wait,
+            period=doubled if was_trial else None,
+            reason=f"asked to wait {wait:g} s",
             failures=current.consecutive_failures,
             last_failure_at=current.last_failure_at,
         )
@@ -303,16 +348,21 @@ def _failed(
             now,
             seconds=max(period, wait),
             period=period,
+            reason=reason or "endpoint unavailable",
             failures=failures,
             last_failure_at=now,
         )
         return opened, Transition(current.state, CircuitState.OPEN, TransitionReason.ENDPOINT_ERROR)
+    in_a_row = f"{failures} failures in a row"
     if was_trial:
-        period = policy.reset_seconds
-        if current.open_seconds is not None:
-            period = min(2 * current.open_seconds, policy.reset_max_seconds)
         opened = _opened(
-            current, now, seconds=period, period=period, failures=failures, last_failure_at=now
+            current,
+            now,
+            seconds=doubled,
+            period=doubled,
+            reason=in_a_row,
+            failures=failures,
+            last_failure_at=now,
         )
         return opened, Transition(
             CircuitState.HALF_OPEN, CircuitState.OPEN, TransitionReason.TRIAL_FAILED
@@ -320,7 +370,13 @@ def _failed(
     if failures >= policy.failure_threshold:
         period = policy.reset_seconds
         opened = _opened(
-            current, now, seconds=period, period=period, failures=failures, last_failure_at=now
+            current,
+            now,
+            seconds=period,
+            period=period,
+            reason=in_a_row,
+            failures=failures,
+            last_failure_at=now,
         )
         return opened, Transition(
             CircuitState.CLOSED, CircuitState.OPEN, TransitionReason.THRESHOLD
@@ -336,6 +392,7 @@ def _opened(
     *,
     seconds: float,
     period: float | None,
+    reason: str,
     failures: int,
     last_failure_at: datetime | None,
 ) -> BreakerStatus:
@@ -349,6 +406,7 @@ def _opened(
         open_seconds=period,
         trial_started_at=None,
         updated_at=now,
+        open_reason=reason,
     )
 
 
@@ -356,10 +414,6 @@ def _released(current: BreakerStatus, now: datetime, trial_started_at: datetime)
     if current.state is CircuitState.HALF_OPEN and current.trial_started_at == trial_started_at:
         return replace(current, trial_started_at=None, updated_at=now)
     return current
-
-
-def _later(moment: datetime | None, seconds: float) -> datetime | None:
-    return None if moment is None else moment + timedelta(seconds=seconds)
 
 
 def clamp_wait(seconds: float | None) -> float:
@@ -380,9 +434,9 @@ class MemoryBreakerStore(BreakerStore):
         return admission
 
     async def record_success(
-        self, name: str, *, now: datetime, was_trial: bool
+        self, name: str, *, now: datetime, trial_started_at: datetime | None
     ) -> Transition | None:
-        self._rows[name], transition = _succeeded(self._row(name, now), now, was_trial)
+        self._rows[name], transition = _succeeded(self._row(name, now), now, trial_started_at)
         return transition
 
     async def record_failure(
@@ -391,12 +445,15 @@ class MemoryBreakerStore(BreakerStore):
         *,
         now: datetime,
         policy: BreakerPolicy,
-        was_trial: bool,
+        trial_started_at: datetime | None,
         kind: FailureKind = FailureKind.TRANSIENT,
         wait_seconds: float = 0.0,
+        reason: str | None = None,
     ) -> Transition | None:
         current = self._row(name, now)
-        self._rows[name], transition = _failed(current, now, policy, was_trial, kind, wait_seconds)
+        self._rows[name], transition = _failed(
+            current, now, policy, trial_started_at, kind, wait_seconds, reason
+        )
         return transition
 
     async def release_trial(self, name: str, *, now: datetime, trial_started_at: datetime) -> None:
@@ -427,7 +484,7 @@ ON CONFLICT (name) DO NOTHING
 
 _LOCK_BREAKER = """
 SELECT state, mode, consecutive_failures, last_failure_at, opened_at, open_until,
-       open_seconds, trial_started_at, updated_at
+       open_seconds, trial_started_at, updated_at, open_reason
 FROM circuit_breakers WHERE name = %(name)s
 FOR UPDATE
 """
@@ -442,13 +499,14 @@ UPDATE circuit_breakers SET
     open_until = %(open_until)s,
     open_seconds = %(open_seconds)s,
     trial_started_at = %(trial_started_at)s,
-    updated_at = %(updated_at)s
+    updated_at = %(updated_at)s,
+    open_reason = %(open_reason)s
 WHERE name = %(name)s
 """
 
 _SELECT_BREAKERS = """
 SELECT name, state, mode, consecutive_failures, last_failure_at, opened_at, open_until,
-       open_seconds, trial_started_at, updated_at
+       open_seconds, trial_started_at, updated_at, open_reason
 FROM circuit_breakers ORDER BY name
 """
 
@@ -475,10 +533,10 @@ class PostgresBreakerStore(BreakerStore):
         return await self._change("admit", name, now, lambda row: _admit(row, now, policy))
 
     async def record_success(
-        self, name: str, *, now: datetime, was_trial: bool
+        self, name: str, *, now: datetime, trial_started_at: datetime | None
     ) -> Transition | None:
         return await self._change(
-            "record_success", name, now, lambda row: _succeeded(row, now, was_trial)
+            "record_success", name, now, lambda row: _succeeded(row, now, trial_started_at)
         )
 
     async def record_failure(
@@ -487,15 +545,16 @@ class PostgresBreakerStore(BreakerStore):
         *,
         now: datetime,
         policy: BreakerPolicy,
-        was_trial: bool,
+        trial_started_at: datetime | None,
         kind: FailureKind = FailureKind.TRANSIENT,
         wait_seconds: float = 0.0,
+        reason: str | None = None,
     ) -> Transition | None:
         return await self._change(
             "record_failure",
             name,
             now,
-            lambda row: _failed(row, now, policy, was_trial, kind, wait_seconds),
+            lambda row: _failed(row, now, policy, trial_started_at, kind, wait_seconds, reason),
         )
 
     async def release_trial(self, name: str, *, now: datetime, trial_started_at: datetime) -> None:
@@ -590,6 +649,7 @@ def _status_from_row(row: dict[str, Any]) -> BreakerStatus:
         open_seconds=row["open_seconds"],
         trial_started_at=row["trial_started_at"],
         updated_at=row["updated_at"],
+        open_reason=row["open_reason"],
     )
 
 
@@ -604,4 +664,5 @@ def _row_params(name: str, row: BreakerStatus) -> dict[str, Any]:
         "open_seconds": row.open_seconds,
         "trial_started_at": row.trial_started_at,
         "updated_at": row.updated_at,
+        "open_reason": row.open_reason,
     }
