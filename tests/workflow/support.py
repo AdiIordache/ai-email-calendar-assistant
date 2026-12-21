@@ -176,10 +176,11 @@ class World:
         llm: LLMClient | None = None,
         clock: Callable[[], datetime] | None = None,
         store: Store | None = None,
+        config: Settings | None = None,
         **settings: Any,
     ) -> None:
         self.clock = clock or ManualClock()
-        self.settings: Settings = make_settings(**settings)
+        self.settings: Settings = config or make_settings(**settings)
         self.gmail = ObservedGmail(self.settings.gmail_address, clock=self.clock)
         self.calendar = ObservedCalendar()
         self.store = store or ObservedStore()
