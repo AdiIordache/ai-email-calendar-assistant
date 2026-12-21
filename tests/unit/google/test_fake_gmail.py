@@ -10,7 +10,7 @@ import pytest
 
 from assistant.domain.models import Email, OutgoingEmail
 from assistant.google.fake_gmail import FakeGmail
-from assistant.ports import PermanentError, TransientError
+from assistant.ports import NotFoundError, PermanentError, TransientError
 
 OWN = "assistant@example.com"
 NOW = datetime(2026, 12, 21, 9, 30, tzinfo=UTC)
@@ -203,10 +203,10 @@ async def test_get_message_reflects_label_changes(gmail: FakeGmail) -> None:
     assert set((await gmail.get_message(message_id)).label_ids) == {"MEETING_REQUEST", "STARRED"}
 
 
-async def test_an_unknown_message_is_a_permanent_error(gmail: FakeGmail) -> None:
-    with pytest.raises(PermanentError):
+async def test_an_unknown_message_is_not_found(gmail: FakeGmail) -> None:
+    with pytest.raises(NotFoundError):
         await gmail.get_message("missing")
-    with pytest.raises(PermanentError):
+    with pytest.raises(NotFoundError):
         await gmail.modify_labels("missing", ["STARRED"], [])
 
 

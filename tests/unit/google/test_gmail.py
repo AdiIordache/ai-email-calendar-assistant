@@ -32,7 +32,7 @@ from httplib2.error import ServerNotFoundError
 
 from assistant.domain.models import Email, NewMessages, OutgoingEmail, SentMessage
 from assistant.google.gmail import FULL_SYNC_QUERY, GmailAdapter
-from assistant.ports import PermanentError, TransientError
+from assistant.ports import NotFoundError, PermanentError, TransientError
 
 # --------------------------------------------------------------------------- fake resource
 
@@ -700,13 +700,45 @@ async def test_an_undecodable_raw_message_is_a_permanent_error(
     assert parser.calls == []
 
 
-async def test_a_missing_message_is_a_permanent_error(
+async def test_a_message_deleted_after_it_was_listed_is_not_found(
     service: FakeGmailService, adapter: GmailAdapter
 ) -> None:
     service.respond("messages.get", http_error(404))
 
-    with pytest.raises(PermanentError):
+    with pytest.raises(NotFoundError):
         await adapter.get_message("gone")
+
+
+async def test_labelling_a_deleted_message_is_not_found(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.modify", http_error(404))
+
+    with pytest.raises(NotFoundError):
+        await adapter.modify_labels("gone", ["STARRED"], ["INBOX"])
+    assert service.methods == ["messages.modify"]  # system labels only: no label reload
+
+
+@pytest.mark.parametrize(
+    ("method", "call"),
+    [
+        ("messages.send", lambda adapter: adapter.send(_outgoing())),
+        ("labels.list", lambda adapter: adapter.modify_labels("m1", ["Finance"], [])),
+        ("getProfile", lambda adapter: adapter.get_profile_address()),
+    ],
+)
+async def test_other_404s_are_permanent_but_not_a_missing_message(
+    method: str,
+    call: Callable[[GmailAdapter], Any],
+    service: FakeGmailService,
+    adapter: GmailAdapter,
+) -> None:
+    # A send into a thread Gmail does not know must not look like "skip this message".
+    service.respond(method, http_error(404))
+
+    with pytest.raises(PermanentError) as caught:
+        await call(adapter)
+    assert not isinstance(caught.value, NotFoundError)
 
 
 # --------------------------------------------------------------------------- modify_labels
@@ -908,6 +940,79 @@ async def test_a_failed_label_listing_is_not_cached(
     await adapter.modify_labels("m1", ["Finance"], [])
 
     assert _modify_bodies(service) == [{"addLabelIds": ["Label_1"], "removeLabelIds": []}]
+
+
+async def test_a_label_deleted_in_gmail_is_looked_up_again_created_and_applied(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    # The cached id of "Finance" is stale: the user deleted the label while the worker ran.
+    without_finance = {
+        "labels": [label for label in LABELS["labels"] if label["name"] != "Finance"]
+    }
+    service.respond("labels.list", LABELS, without_finance)
+    service.respond("messages.modify", http_error(400), {"id": "m1"})
+    service.respond("labels.create", {"id": "Label_9", "name": "Finance", "type": "user"})
+
+    await adapter.modify_labels("m1", ["Finance", "STARRED"], ["INBOX"])
+
+    assert service.methods == [
+        "labels.list",
+        "messages.modify",
+        "labels.list",
+        "labels.create",
+        "messages.modify",
+    ]
+    assert _modify_bodies(service) == [
+        {"addLabelIds": ["Label_1", "STARRED"], "removeLabelIds": ["INBOX"]},
+        {"addLabelIds": ["Label_9", "STARRED"], "removeLabelIds": ["INBOX"]},
+    ]
+
+
+async def test_the_label_lookup_is_retried_once_only(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("labels.list", LABELS, LABELS)
+    service.respond("messages.modify", http_error(400), http_error(400))
+
+    with pytest.raises(PermanentError):
+        await adapter.modify_labels("m1", ["Finance"], [])
+    assert service.methods == ["labels.list", "messages.modify", "labels.list", "messages.modify"]
+
+
+async def test_a_deleted_message_with_user_labels_is_not_found_after_one_lookup(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("labels.list", LABELS, LABELS)
+    service.respond("messages.modify", http_error(404), http_error(404))
+
+    with pytest.raises(NotFoundError):
+        await adapter.modify_labels("gone", ["Finance"], [])
+    assert service.methods == ["labels.list", "messages.modify", "labels.list", "messages.modify"]
+
+
+async def test_a_bad_request_with_only_system_labels_is_not_retried(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.modify", http_error(400))
+
+    with pytest.raises(PermanentError):
+        await adapter.modify_labels("m1", ["STARRED"], ["INBOX"])
+    assert service.methods == ["messages.modify"]
+
+
+async def test_removing_a_label_deleted_in_gmail_needs_no_second_change(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    without_finance = {
+        "labels": [label for label in LABELS["labels"] if label["name"] != "Finance"]
+    }
+    service.respond("labels.list", LABELS, without_finance)
+    service.respond("messages.modify", http_error(400))
+
+    await adapter.modify_labels("m1", [], ["Finance"])
+
+    assert service.methods == ["labels.list", "messages.modify", "labels.list"]
+    assert "labels.create" not in service.methods
 
 
 # --------------------------------------------------------------------------- send
