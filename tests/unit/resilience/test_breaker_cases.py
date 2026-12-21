@@ -8,10 +8,12 @@ Each test's name starts with its row number in the case table. Threshold 3, fail
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
+from typing import cast
 
 import pytest
 
@@ -23,8 +25,10 @@ from assistant.resilience import (
     CircuitOpenError,
     CircuitState,
     MemoryBreakerStore,
+    PostgresBreakerStore,
     TransitionReason,
 )
+from assistant.store.postgres import Pool
 from tests.unit.resilience.support import (
     POLICY,
     RESET,
@@ -895,6 +899,27 @@ async def test_39_an_unavailable_store_never_counts_and_warns_once_a_minute(
     assert store.calls == THRESHOLD * 3 + 1  # admits only: nothing was ever recorded
     assert first_minute == 1
     assert len(warnings_about(caplog, "calendar")) == 2
+
+
+async def test_40_a_database_that_never_answers_fails_open_after_the_timeout() -> None:
+    """The server-side statement timeout cannot help when the server is unreachable."""
+
+    class SilentPool:
+        @contextlib.asynccontextmanager
+        async def connection(self, timeout: float) -> AsyncIterator[None]:
+            await asyncio.Event().wait()
+            yield
+
+    store = PostgresBreakerStore(cast(Pool, SilentPool()), timeout_seconds=0.01)
+    dependency = Dependency()
+
+    async with asyncio.timeout(5):
+        result = await CircuitBreaker("gmail", store, POLICY).call(dependency.returning("sent"))
+        with pytest.raises(TransientError, match="snapshot"):
+            await store.snapshot()
+
+    assert result == "sent"
+    assert dependency.calls == 1
 
 
 def test_a_breaker_needs_a_name() -> None:
