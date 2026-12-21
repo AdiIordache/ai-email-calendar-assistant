@@ -59,7 +59,7 @@ def _classify(**kwargs: object) -> str:
         manager_timezone="Europe/Berlin",
         **kwargs,  # type: ignore[arg-type]
     )
-    assert request.prompt_version == "v2"
+    assert request.prompt_version == PROMPT_VERSION
     return request.user
 
 
@@ -79,12 +79,12 @@ def _draft(purpose: DraftPurpose) -> str:
         manager_name="Dana Weber",
         manager_timezone="Europe/Berlin",
     )
-    assert request.prompt_version == "v2"
+    assert request.prompt_version == PROMPT_VERSION
     return request.user
 
 
 def test_prompt_version_is_v2() -> None:
-    assert PROMPT_VERSION == "v2"
+    assert PROMPT_VERSION == "v3"
 
 
 @pytest.mark.parametrize("model", [Classification, ReplyDraft], ids=lambda m: m.__name__)

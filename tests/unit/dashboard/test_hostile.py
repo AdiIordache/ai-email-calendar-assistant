@@ -11,7 +11,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 import pytest
 from bs4 import BeautifulSoup
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from assistant.dashboard.present import display
@@ -270,6 +270,7 @@ _IDS = _TEXT.map(lambda s: s.replace("%", "pct")).filter(lambda s: s not in {"."
 
 @settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(subject=_TEXT, sender=_TEXT, summary=_TEXT, message_id=_IDS, workflow_id=_TEXT)
+@example(subject=" ", sender="a", summary="b", message_id="m", workflow_id="w")
 def test_any_text_renders_inert_and_reachable(
     subject: str, sender: str, summary: str, message_id: str, workflow_id: str
 ) -> None:
@@ -294,7 +295,9 @@ def test_any_text_renders_inert_and_reachable(
 
     assert detail.status_code == 200
     page = assert_inert(detail)
-    assert text(find(page, "h1")) == text_of(display(subject) if subject else "(no subject)")
+    assert text(find(page, "h1")) == text_of(
+        display(subject) if subject.strip() else "(no subject)"
+    )
     assert text(field(page, "Message id")) == text_of(display(message_id))
     assert find(page, ".trace a")["href"] == TRACE_PREFIX + quote(workflow_id, safe="")
 

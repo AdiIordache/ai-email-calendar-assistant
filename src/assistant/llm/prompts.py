@@ -36,7 +36,7 @@ from assistant.domain.models import (
 from assistant.llm.schema import normalize_enum_case, strict_json_schema
 from assistant.ports import PermanentError
 
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 
 _WEEKDAYS_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
