@@ -24,6 +24,13 @@ _REPLY_PREFIX = re.compile(
 _NAME_MAX_CHARS = 64
 _NAME_PUNCTUATION = "'-\u2019"
 
+# Defanging: written so that applying it twice changes nothing.
+_HTTP_SCHEME = re.compile(r"http(s?)://", re.IGNORECASE)
+_WWW = re.compile(r"(www)\.", re.IGNORECASE)
+# A dot (or an IDNA full stop) between two letters, digits or hyphens: every dot inside a
+# host name or path, so nothing that reads as "label.label" stays clickable.
+_HOST_DOT = re.compile(r"(?<=[^\W_]|-)[.\u3002\uff0e\uff61](?=[^\W_]|-)")
+
 _GREETING = {Language.EN: "Hello", Language.DE: "Guten Tag"}
 _CLOSING = {Language.EN: "Best regards,", Language.DE: "Freundliche Grüße"}
 _SIGNATURE = {
@@ -71,6 +78,19 @@ def single_line(text: str) -> str:
         if ch.isspace() or (unicodedata.category(ch) not in _INVISIBLE and ch not in _BLANK_LOOKING)
     )
     return " ".join("".join(kept).split())
+
+
+def defang_links(text: str, *, strict: bool) -> str:
+    """The text with its links made unclickable for mail clients that linkify plain text.
+
+    Always: "http://" becomes "hxxp[:]//", "https://" becomes "hxxps[:]//", any other
+    "://" becomes "[:]//", and "www." becomes "www[.]". With ``strict`` (the message shows
+    phishing signs) every dot between two letters, digits or hyphens also becomes "[.]",
+    so bare host names such as "evil.example/login" are defanged as well.
+    """
+    text = _HTTP_SCHEME.sub(r"hxxp\1://", text).replace("://", "[:]//")
+    text = _WWW.sub(r"\1[.]", text)
+    return _HOST_DOT.sub("[.]", text) if strict else text
 
 
 def reply_subject(original_subject: str) -> str:

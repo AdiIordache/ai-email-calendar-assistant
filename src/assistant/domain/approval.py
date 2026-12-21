@@ -9,8 +9,10 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import datetime
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from assistant.domain.guardrails import SECURITY_REASONS
 from assistant.domain.models import (
     SYS_SENT,
     Action,
@@ -28,7 +30,7 @@ from assistant.domain.models import (
     TemplateId,
 )
 from assistant.domain.policy import label_names
-from assistant.domain.templates import single_line
+from assistant.domain.templates import defang_links, single_line
 from assistant.ports import PermanentError
 
 _INSTRUCTION = "Reply APPROVE to proceed or REJECT to cancel."
@@ -151,16 +153,17 @@ def render_approval_request(
     if not gated:
         raise PermanentError(f"approval request {request.request_id} has nothing to approve")
 
+    links = _links_for(decision)
     lines = ["An email needs your approval before the assistant acts on it.", ""]
-    lines += _about(email)
+    lines += _about(email, links)
     lines.append(f"Labels: {', '.join(label_names(decision))}")
-    lines.append(_field("Summary", decision.summary))
+    lines.append(_field("Summary", decision.summary, links=links))
     lines += ["", "On approval the assistant will:"]
     for action in gated:
-        lines += _describe(action, request, email, zone)
+        lines += _describe(action, request, email, zone, links)
     if proposal is not None and proposal.notes:
         lines.append("")
-        lines += [_field("Note", note) for note in proposal.notes]
+        lines += [_field("Note", note, links=links) for note in proposal.notes]
     if request.draft_body is not None:
         lines += ["", "Draft reply:"]
         if request.draft_subject is not None:
@@ -178,44 +181,62 @@ def render_approval_request(
 def render_manager_notification(email: Email, decision: Decision) -> tuple[str, str]:
     """The (subject, body) of the note telling the manager an urgent email arrived."""
     subject = f"[Assistant] URGENT: {single_line(email.subject)}".rstrip()
+    links = _links_for(decision)
     lines = [
         "An urgent email arrived. The assistant has starred it in your inbox.",
         "",
-        *_about(email),
-        _field("Summary", decision.summary),
+        *_about(email, links),
+        _field("Summary", decision.summary, links=links),
     ]
     return subject, "\n".join(lines)
 
 
-def _field(label: str, value: str) -> str:
+# How links in outside text are shown: "exact" for addresses and the draft (the manager
+# must see them as they are), "defang" for descriptive text, "strict" for descriptive text
+# of a message with phishing signs (host names defanged too).
+_Links = Literal["exact", "defang", "strict"]
+
+
+def _links_for(decision: Decision) -> _Links:
+    return "strict" if SECURITY_REASONS.intersection(decision.block_reasons) else "defang"
+
+
+def _field(label: str, value: str, *, links: _Links = "exact") -> str:
     """A labelled line holding outside text, which therefore can never start a line."""
-    return f"{label}: {_shown(value)}".rstrip()
+    return f"{label}: {_shown(value, links)}".rstrip()
 
 
-def _shown(text: str) -> str:
-    """Outside text as the manager sees it: on one line and at most 300 characters."""
+def _shown(text: str, links: _Links = "exact") -> str:
+    """Outside text as the manager sees it: one line, links as asked, at most 300 characters.
+
+    Defanging comes before the cut, so the cut can never revive a link.
+    """
     clean = single_line(text)
+    if links != "exact":
+        clean = defang_links(clean, strict=links == "strict")
     if len(clean) <= _FIELD_MAX_CHARS:
         return clean
     return clean[: _FIELD_MAX_CHARS - 1] + "\u2026"
 
 
-def _about(email: Email) -> list[str]:
+def _about(email: Email, links: _Links) -> list[str]:
     lines = [_field("From", email.from_address)]
     if single_line(email.from_name or ""):
-        lines.append(_field("Sender name", email.from_name or ""))
-    lines.append(_field("Subject", email.subject))
+        lines.append(_field("Sender name", email.from_name or "", links=links))
+    lines.append(_field("Subject", email.subject, links=links))
     return lines
 
 
-def _describe(action: Action, request: ApprovalRequest, email: Email, zone: ZoneInfo) -> list[str]:
+def _describe(
+    action: Action, request: ApprovalRequest, email: Email, zone: ZoneInfo, links: _Links
+) -> list[str]:
     """One gated action in words."""
     recipient = _shown(email.from_address)
     match action.type:
         case ActionType.CREATE_CALENDAR_EVENT:
             if request.event is None:
                 raise PermanentError(f"approval request {request.request_id} has no event")
-            return _describe_event(request.event, zone)
+            return _describe_event(request.event, zone, links)
         case ActionType.SEND_DRAFTED_REPLY:
             _require_draft(request)
             purpose = _PURPOSE_WORDS[action.draft_purpose] if action.draft_purpose else ""
@@ -230,18 +251,18 @@ def _describe(action: Action, request: ApprovalRequest, email: Email, zone: Zone
             raise PermanentError(f"{action.type} is never approval-gated")
 
 
-def _describe_event(event: CalendarEvent, zone: ZoneInfo) -> list[str]:
+def _describe_event(event: CalendarEvent, zone: ZoneInfo, links: _Links) -> list[str]:
     start = _local(event.start, zone)
     end = _local(event.end, zone)
     end_text = _clock(end) if end.date() == start.date() else _moment(end, zone, with_zone=False)
     when = f"{_moment(start, zone, with_zone=False)} to {end_text} ({zone.key})"
     lines = [
         "- Create this calendar event:",
-        "  " + _field("Title", event.summary),
+        "  " + _field("Title", event.summary, links=links),
         f"  When: {when}",
     ]
     if event.location:
-        lines.append("  " + _field("Location", event.location))
+        lines.append("  " + _field("Location", event.location, links=links))
     # Each address is capped on its own: the manager sees every person who gets invited.
     attendees = ", ".join(_shown(address) for address in event.attendees)
     lines.append(f"  Attendees: {attendees.strip() or 'none'}")
