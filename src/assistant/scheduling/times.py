@@ -113,7 +113,7 @@ def resolve_proposed_times(
     Noted but kept: an assumed time zone and an unusable end. Duplicates (same instants)
     are kept once.
     """
-    _require_aware(email_date, "email_date")
+    require_aware(email_date, "email_date")
     context = _Context(
         meeting=meeting,
         email_date=email_date.astimezone(UTC),
@@ -291,6 +291,7 @@ def _quote(text: str) -> str:
     return f"'{collapsed}'"
 
 
-def _require_aware(value: datetime, name: str) -> None:
+def require_aware(value: datetime, name: str) -> None:
+    """Reject naive datetimes: converting one would silently use the host's zone."""
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{name} must be timezone-aware")
