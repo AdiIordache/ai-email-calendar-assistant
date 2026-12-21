@@ -15,6 +15,7 @@ from assistant.domain.models import (
     ActionType,
     ApprovalStatus,
     ApprovalVerdict,
+    Confidence,
     Email,
     Outcome,
 )
@@ -229,7 +230,7 @@ async def test_a_message_the_model_is_unsure_about_ends_in_review(
     llm = run.world.llm
     assert isinstance(llm, RoleLLM)
     unsure = scripted_classification(CASES["016-sign-nda-by-end-of-month"])
-    llm.standing["classify"] = unsure.model_copy(update={"confidence": "low"})
+    llm.standing["classify"] = unsure.model_copy(update={"confidence": Confidence.LOW})
 
     entry = await run.handled()
 

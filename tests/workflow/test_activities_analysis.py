@@ -40,7 +40,6 @@ async def test_the_options_of_a_run_come_from_the_settings() -> None:
         retry_budget_seconds=1800,
         llm_timeout_seconds=40,
         approval_reminder_hours=5,
-        approval_expiry_hours=9,
     )
 
     options = await world.env.run(world.activities.load_options)
@@ -53,10 +52,7 @@ async def test_the_options_of_a_run_come_from_the_settings() -> None:
     # One Gmail read (60 s), the primary and the fallback endpoint (40 s each), a margin.
     assert options.model_timeout == timedelta(seconds=60 + 2 * 40 + 30)
     assert options.model_heartbeat is None
-    assert (options.reminder_after, options.expires_after) == (
-        timedelta(hours=5),
-        timedelta(hours=9),
-    )
+    assert options.reminder_after == timedelta(hours=5)
 
 
 async def test_the_development_bridge_gets_a_long_timeout_with_heartbeats() -> None:
@@ -223,3 +219,14 @@ async def test_each_activity_logs_one_json_line_without_email_content(
     assert line["duration_ms"] >= 0
     assert SENDER not in record.getMessage()
     assert "pilot" not in record.getMessage()
+
+
+def test_every_activity_is_registered_with_the_worker() -> None:
+    activities = World().activities
+    defined = {
+        name
+        for name in vars(type(activities))
+        if hasattr(getattr(activities, name), "__temporal_activity_definition")
+    }
+
+    assert {method.__name__ for method in activities.all()} == defined

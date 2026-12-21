@@ -360,3 +360,22 @@ async def test_lost_answers_while_executing_an_approval_change_nothing(
     assert run.world.calendar.create_attempts == 1
     assert len(run.world.gmail.send_keys) == 2  # the request and the reply
     await run.assert_no_never_events(SENDER, approved=True)
+
+
+async def test_an_approval_that_cannot_be_recorded_executes_nothing(
+    temporal: WorkflowEnvironment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = await meeting_run(temporal)
+
+    async def broken(*args: object) -> None:
+        raise PermanentError("no such table")
+
+    entry = await run.answered(
+        before=lambda: monkeypatch.setattr(run.world.store, "set_approval_status", broken)
+    )
+
+    assert run.world.calendar.created == []
+    assert run.world.gmail.sent_to(SENDER) == []
+    assert "send the reply: skipped" in run.world.gmail.sent[-1].body_text
+    assert statuses(entry)[ActionType.CREATE_CALENDAR_EVENT] is ActionStatus.SKIPPED
+    assert entry.outcome is Outcome.NEEDS_REVIEW

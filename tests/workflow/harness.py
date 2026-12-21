@@ -12,7 +12,6 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
-from assistant.workflows.email_workflow import EmailWorkflow
 from temporalio import activity
 from temporalio.client import WorkflowHandle, WorkflowHistory
 from temporalio.common import WorkflowIDReusePolicy
@@ -38,6 +37,7 @@ from assistant.workflows.contracts import (
     EmailWorkflowResult,
     email_workflow_id,
 )
+from assistant.workflows.email_workflow import EmailWorkflow
 from evals.grader import never_events, never_events_from_effects
 from tests.unit.pipeline.support import RECEIVED_AT
 
@@ -84,6 +84,9 @@ class Run:
             task_queue=self.task_queue,
             workflows=[EmailWorkflow],
             activities=self.world.activities.all(),
+            # Nothing is cached, so every step replays the history so far: a workflow that
+            # is not deterministic fails here and not in production.
+            max_cached_workflows=0,
         ) as worker:
             yield worker
 

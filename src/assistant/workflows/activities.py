@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -106,7 +106,6 @@ class RunOptions(BaseModel):
     model_timeout: timedelta = timedelta(seconds=210)
     model_heartbeat: timedelta | None = None
     reminder_after: timedelta = timedelta(hours=24)
-    expires_after: timedelta = timedelta(hours=72)
 
 
 class Fetched(BaseModel):
@@ -156,11 +155,32 @@ class Activities:
         self._deps = deps
         self._settings = deps.settings
 
+    def all(self) -> list[Callable[..., Any]]:
+        """Every activity, for the worker."""
+        return [
+            self.load_options,
+            self.fetch_and_analyse,
+            self.classify,
+            self.decide,
+            self.draft,
+            self.change_labels,
+            self.mark_needs_review,
+            self.send_template_reply,
+            self.notify_manager,
+            self.prepare_approval,
+            self.send_approval_request,
+            self.record_decision,
+            self.book_event,
+            self.send_approved_reply,
+            self.send_notice,
+            self.write_audit,
+        ]
+
     # ----------------------------------------------------------------- read and decide
 
     @activity.defn
     async def load_options(self) -> RunOptions:
-        """The timeouts, the retry policy and the approval deadlines of this run."""
+        """The timeouts, the retry policy and the reminder time of this run."""
         async with self._step("load_options"):
             return _run_options(self._settings)
 
@@ -658,5 +678,4 @@ def _run_options(settings: Settings) -> RunOptions:
         ),
         model_heartbeat=_BRIDGE_HEARTBEAT if bridge else None,
         reminder_after=timedelta(hours=settings.approval_reminder_hours),
-        expires_after=timedelta(hours=settings.approval_expiry_hours),
     )
