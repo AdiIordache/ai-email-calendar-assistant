@@ -77,6 +77,14 @@ async def test_the_prepared_request_is_the_one_the_pipeline_sends() -> None:
     assert prepared.request.prompt_version == PROMPT_VERSION
 
 
+async def test_the_mail_is_dated_as_gmail_dates_it_in_utc() -> None:
+    """The live adapter passes Gmail's receive time, which is UTC, whatever the sender's zone."""
+    item = case(8)  # sent at 09:05 -05:00
+    prepared = await prepare(item, SETTINGS)
+    assert prepared.email.date == item.sent_at
+    assert "\nSent: 2027-01-13T14:05:00+00:00 (Wednesday)\n" in prepared.request.user
+
+
 async def test_the_request_run_is_the_request_prepared() -> None:
     sent: list[LLMRequest] = []
 
