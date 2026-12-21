@@ -9,6 +9,9 @@ server shutdown) or ``PermanentError`` (exceeded program limits and any other
 Models are stored as JSON (``model_dump(mode="json")``) and rebuilt with
 ``model_validate``. Each value has one home: indexed columns hold their fields and the
 ``payload`` column holds the rest.
+
+Ledger results hold only str, int, bool, None, and lists and dicts of those: jsonb hands
+large floats back as integers, so a float would not read back as it was written.
 """
 
 from __future__ import annotations
@@ -211,6 +214,14 @@ def encode_json(value: object, *, what: str) -> str:
     return text
 
 
+def encode_ledger_result(result: dict[str, Any]) -> str:
+    """A ledger result as JSON text; ``PermanentError`` if it is not JSON or holds a float."""
+    text = encode_json(result, what="ledger result")
+    if _has_float(result):
+        raise PermanentError("ledger result holds a float: store a string or an integer")
+    return text
+
+
 def require_text(**texts: str) -> None:
     """Refuse text PostgreSQL cannot store, as it would: NUL and unpaired surrogates."""
     for name, text in texts.items():
@@ -264,6 +275,14 @@ def _has_unstorable_text(value: object) -> bool:
     if isinstance(value, list | tuple):
         return any(_has_unstorable_text(item) for item in value)
     return False
+
+
+def _has_float(value: object) -> bool:
+    if isinstance(value, dict):
+        return any(_has_float(k) or _has_float(v) for k, v in value.items())
+    if isinstance(value, list | tuple):
+        return any(_has_float(item) for item in value)
+    return isinstance(value, float)
 
 
 # ---------------------------------------------------------------------------- store
@@ -355,7 +374,7 @@ class PostgresStore(Store):
 
     async def ledger_complete(self, key: str, result: dict[str, Any]) -> None:
         require_key(key=key)
-        text = encode_json(result, what="ledger result")
+        text = encode_ledger_result(result)
         row = await self._fetch_one(
             "ledger_complete", _COMPLETE_LEDGER, {"key": key, "result": text}
         )

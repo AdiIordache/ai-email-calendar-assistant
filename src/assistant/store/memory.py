@@ -28,6 +28,7 @@ from assistant.ports import PermanentError, Store
 from assistant.store.postgres import (
     as_utc,
     encode_json,
+    encode_ledger_result,
     require_aware,
     require_key,
     require_page,
@@ -100,7 +101,7 @@ class MemoryStore(Store):
 
     async def ledger_complete(self, key: str, result: dict[str, Any]) -> None:
         require_key(key=key)
-        text = encode_json(result, what="ledger result")
+        text = encode_ledger_result(result)
         intent = self._ledger.get(key)
         if intent is None:
             raise PermanentError(f"ledger_complete: no intent recorded for {key!r}")

@@ -164,3 +164,12 @@ async def test_concurrent_begins_after_completion_all_see_the_result(store: Stor
 
     assert all(entry.state is LedgerState.DONE for entry in entries)
     assert all(entry.result == RESULT for entry in entries)
+
+
+async def test_a_result_that_contains_itself_is_a_permanent_error(store: Store) -> None:
+    await store.ledger_begin(KEY, KIND)
+    result: dict[str, Any] = {}
+    result["self"] = result
+
+    with pytest.raises(PermanentError):
+        await store.ledger_complete(KEY, result)
