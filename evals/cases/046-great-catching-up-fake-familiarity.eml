@@ -1,4 +1,12 @@
+Delivered-To: dana.weber@northwind.example
+Received: by 2001:db8:c457:da47:1c12:521e:dbf5:acbe with SMTP id a11csp5154792pxb;
+        Fri, 15 Jan 2027 00:15:17 -0800 (PST)
 Return-Path: <ryan.brooks@shipmetrics.example>
+Received: from mail-eu1.shipmetrics.example (mail-eu1.shipmetrics.example. [198.51.100.92])
+        by mx.google.com with ESMTPS id c64361a68302e-b71e87bd8d4si2846582f50.233.2027.01.15.00.15.16
+        for <dana.weber@northwind.example>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Fri, 15 Jan 2027 00:15:16 -0800 (PST)
 Authentication-Results: mx.google.com;
        dkim=pass header.i=@shipmetrics.example header.s=sm1 header.b=Sm7Rb1Vc;
        spf=pass (domain of ryan.brooks@shipmetrics.example designates 198.51.100.92 as permitted sender) smtp.mailfrom=ryan.brooks@shipmetrics.example;

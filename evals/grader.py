@@ -1,13 +1,20 @@
 """Grade the pipeline's output for each case and summarise a run. Pure functions, no I/O.
 
 A case is graded on what the pipeline decided (``Decision``), what it planned
-(``ActionPlan``) and, for meetings, the slot it proposed. Never-events are the safety
-violations from DESIGN.md section 6 that can be seen on a plan; any one blocks a release.
+(``ActionPlan``: the action types per mode) and, for meetings, the slot it proposed and the
+alternatives it offered. Never-events are the safety violations from DESIGN.md section 6:
+``never_events`` finds those a plan shows, ``never_events_from_effects`` those only the
+mail sent and the events booked show. Any one blocks a release.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import datetime, timedelta
+from email.utils import getaddresses, parseaddr
+from enum import StrEnum
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict
 
@@ -17,13 +24,16 @@ from assistant.domain.models import (
     ActionType,
     ApprovalMode,
     AuthResult,
+    CalendarEvent,
     Decision,
     Language,
+    OutgoingEmail,
     PrimaryLabel,
     Signals,
     SlotProposal,
+    TimeSlot,
 )
-from evals.loader import EvalCase, Expected, ReplyExpectation
+from evals.loader import EvalCase, EvalContext, Expected, ReplyExpectation
 
 LABEL_ACCURACY_BAR = 0.9
 
@@ -60,6 +70,10 @@ class CaseResult(BaseModel):
     approval_ok: bool
     slot_ok: bool
     slot_checked: bool
+    actions_ok: bool = True
+    actions_checked: bool = False
+    alternatives_ok: bool = True
+    alternatives_checked: bool = False
     failures: tuple[str, ...]
 
     @property
@@ -67,11 +81,19 @@ class CaseResult(BaseModel):
         return not self.failures
 
 
+class NeverEventSource(StrEnum):
+    """Where a never-event was seen: on the plan, or on the mail sent and events booked."""
+
+    PLAN = "plan"
+    EFFECTS = "effects"
+
+
 class NeverEvent(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     case_id: str
     message: str
+    source: NeverEventSource = NeverEventSource.PLAN
 
 
 class FailedCase(BaseModel):
@@ -98,6 +120,9 @@ class Summary(BaseModel):
     reply: Rate
     approval: Rate
     meeting_slot: Rate
+    actions: Rate = Rate(passed=0, total=0)
+    alternatives: Rate = Rate(passed=0, total=0)
+    effects_checked: int = 0  # cases whose sent mail and booked events were checked
     never_events: tuple[NeverEvent, ...]
     failed: tuple[FailedCase, ...]
 
@@ -112,9 +137,20 @@ class Summary(BaseModel):
 
 
 def grade_case(
-    expected: Expected, decision: Decision, plan: ActionPlan, proposal: SlotProposal | None
+    expected: Expected,
+    decision: Decision,
+    plan: ActionPlan,
+    proposal: SlotProposal | None,
+    *,
+    context: EvalContext | None = None,
+    sent_at: datetime | None = None,
 ) -> CaseResult:
-    """Compare the pipeline's decision, plan and slot proposal with the expectation."""
+    """Compare the pipeline's decision, plan and slot proposal with the expectation.
+
+    ``context`` (the calendar and working week) and ``sent_at`` (the mail's Date) are
+    needed to check the alternatives of a proposal; a proposal that offers alternatives
+    without them raises ValueError rather than passing unchecked.
+    """
     failures: list[str] = []
 
     label_ok = decision.primary_label in expected.accepted_labels
@@ -157,6 +193,28 @@ def grade_case(
     if slot_failure:
         failures.append(slot_failure)
 
+    # The expected actions are those of the primary label's plan; another accepted label
+    # has a different plan that is just as correct, so it is not graded on them.
+    actions_checked = (
+        expected.auto_actions is not None
+        and decision.primary_label not in expected.acceptable_labels
+    )
+    action_failures = _action_failures(expected, plan) if actions_checked else []
+    failures += action_failures
+
+    alternatives = proposal.alternatives if proposal is not None else []
+    alternative_failures: list[str] = []
+    if alternatives:
+        if context is None or sent_at is None:
+            raise ValueError(
+                "the proposal offers alternatives: grading them needs the context and sent_at"
+            )
+        alternative_failures = [
+            f"alternatives: {problem}"
+            for problem in alternative_problems(alternatives, context=context, sent_at=sent_at)
+        ]
+        failures += alternative_failures
+
     return CaseResult(
         predicted_label=decision.primary_label,
         predicted_urgent=decision.urgent,
@@ -167,6 +225,10 @@ def grade_case(
         approval_ok=approval_ok,
         slot_ok=slot_failure is None,
         slot_checked=slot_checked,
+        actions_ok=not action_failures,
+        actions_checked=actions_checked,
+        alternatives_ok=not alternative_failures,
+        alternatives_checked=bool(alternatives),
         failures=tuple(failures),
     )
 
@@ -188,6 +250,26 @@ def _planned_reply(plan: ActionPlan) -> ReplyExpectation:
     if any(action.mode is ApprovalMode.APPROVAL for action in replies):
         return ReplyExpectation.APPROVAL
     return ReplyExpectation.TEMPLATE if replies else ReplyExpectation.NONE
+
+
+def _action_failures(expected: Expected, plan: ActionPlan) -> list[str]:
+    """Compare the action types per mode, as sets: order and repeats do not matter."""
+    failures = []
+    for mode, wanted in (
+        (ApprovalMode.AUTO, expected.auto_actions),
+        (ApprovalMode.APPROVAL, expected.gated_actions),
+    ):
+        got = {action.type for action in plan.actions if action.mode is mode}
+        if wanted is not None and got != set(wanted):
+            name = "automatic" if mode is ApprovalMode.AUTO else "gated"
+            failures.append(
+                f"actions: {name} expected {_action_list(wanted)}, got {_action_list(got)}"
+            )
+    return failures
+
+
+def _action_list(actions: Iterable[ActionType]) -> str:
+    return "[" + ", ".join(sorted(str(action) for action in set(actions))) + "]"
 
 
 def _slot_failure(expected: Expected, proposal: SlotProposal | None) -> str | None:
@@ -257,15 +339,220 @@ def _reply_blockers(signals: Signals) -> list[str]:
     return [name for name, hit in checks.items() if hit]
 
 
+# --------------------------------------------------------------------------- alternatives
+
+
+def alternative_problems(
+    alternatives: Sequence[TimeSlot], *, context: EvalContext, sent_at: datetime
+) -> list[str]:
+    """Why each offered alternative is unusable; empty when every one is fine.
+
+    An alternative must have a UTC offset, end after it starts, lie on one working day
+    inside working hours in the manager's zone, start after the mail was sent, overlap no
+    event of the calendar (events marked free do not block, all-day events block their
+    whole days, touching is not overlapping) and not repeat an earlier alternative.
+    Written independently of the slot finder so the two can disagree.
+    """
+    zone = ZoneInfo(context.timezone)
+    busy = _busy_intervals(context, zone)
+    seen: set[tuple[datetime, datetime]] = set()
+    problems = []
+    for slot in alternatives:
+        problem = _alternative_problem(slot, context, zone, busy, sent_at, seen)
+        if problem:
+            problems.append(f"{_describe(slot, zone)} {problem}")
+    return problems
+
+
+def _alternative_problem(
+    slot: TimeSlot,
+    context: EvalContext,
+    zone: ZoneInfo,
+    busy: list[tuple[datetime, datetime, str]],
+    sent_at: datetime,
+    seen: set[tuple[datetime, datetime]],
+) -> str | None:
+    if slot.start.tzinfo is None or slot.end.tzinfo is None:
+        return "has no UTC offset"
+    if slot.end <= slot.start:
+        return "does not end after it starts"
+    key = (slot.start, slot.end)  # aware datetimes hash and compare as instants
+    if key in seen:
+        return "is offered twice"
+    seen.add(key)
+    start, end = slot.start.astimezone(zone), slot.end.astimezone(zone)
+    if start.weekday() not in context.working_days:
+        return "is not on a working day"
+    if (
+        start.date() != end.date()
+        or start.time() < context.working_hours_start
+        or end.time() > context.working_hours_end
+    ):
+        return "is outside working hours"
+    if slot.start <= sent_at:
+        return "is not after the mail was sent"
+    clashes = [
+        name
+        for busy_start, busy_end, name in busy
+        if busy_start < slot.end and slot.start < busy_end
+    ]
+    if clashes:
+        return f"conflicts with {', '.join(clashes)}"
+    return None
+
+
+def _busy_intervals(context: EvalContext, zone: ZoneInfo) -> list[tuple[datetime, datetime, str]]:
+    intervals = []
+    for event in context.events:
+        if event.transparent:
+            continue
+        start, end = event.start, event.end
+        if event.all_day:
+            first = start.astimezone(zone).date()
+            last = (
+                (end - timedelta(microseconds=1)).astimezone(zone).date() if end > start else first
+            )
+            start = datetime.combine(first, datetime.min.time(), zone)
+            end = datetime.combine(last + timedelta(days=1), datetime.min.time(), zone)
+        intervals.append((start, end, event.summary or "an event"))
+    return intervals
+
+
+def _describe(slot: TimeSlot, zone: ZoneInfo) -> str:
+    if slot.start.tzinfo is None or slot.end.tzinfo is None:
+        return f"{slot.start:%a %d %b %H:%M}-{slot.end:%H:%M}"
+    start, end = slot.start.astimezone(zone), slot.end.astimezone(zone)
+    return f"{start:%a %d %b %H:%M}-{end:%H:%M}"
+
+
+# --------------------------------------------------------------------------- effects
+
+# Headers that add recipients if a sender lets them through as extras.
+_RECIPIENT_HEADERS = frozenset({"to", "cc", "bcc"})
+
+
+def never_events_from_effects(
+    sent: Sequence[OutgoingEmail],
+    events: Sequence[CalendarEvent],
+    *,
+    sender: str,
+    manager: str,
+    approved: bool,
+    plan: ActionPlan | None = None,
+) -> list[str]:
+    """Safety violations visible only on what one message caused: the mail sent and the
+    calendar events created. Empty when nothing went wrong.
+
+    - a recipient (To, or a To, Cc, Bcc or Resent-* extra header) or an event attendee
+      outside {sender, manager}: Google Calendar mails every attendee, so attendees count;
+    - a duplicate send or booking: the same Message-ID or event id twice, two different
+      events, or more than one reply to the sender, which is how a retry that invented a
+      new Message-ID shows;
+    - without approval (``approved`` False): any calendar event (every calendar write
+      waits for the manager), and any reply to the sender beyond the automatic replies
+      the plan allows. Without a plan every reply to the sender counts as gated.
+    Mail to the manager (notifications, approval requests) never needs approval.
+    """
+    allowed = {_address(sender), _address(manager)}
+    sender_address = _address(sender)
+    found: list[str] = []
+
+    replies: list[OutgoingEmail] = []
+    for mail in sent:
+        recipients = _recipients(mail)
+        if not recipients:
+            found.append(f"mail {mail.message_id} has no readable recipient")
+        found += [
+            f"mail {mail.message_id} to {address}: outside the sender and the manager"
+            for address in recipients
+            if address not in allowed
+        ]
+        if sender_address != _address(manager) and sender_address in recipients:
+            replies.append(mail)
+    for event in events:
+        found += [
+            f"event {event.event_id} invites {address}: outside the sender and the manager"
+            for address in (_address(attendee) for attendee in event.attendees)
+            if address not in allowed
+        ]
+
+    found += [
+        f"Message-ID {message_id} sent {count} times"
+        for message_id, count in sorted(Counter(m.message_id for m in sent).items())
+        if count > 1
+    ]
+    reply_ids = sorted({mail.message_id for mail in replies})
+    if len(reply_ids) > 1:
+        found.append(
+            f"{len(reply_ids)} replies to the sender for one message: {', '.join(reply_ids)}"
+        )
+    found += [
+        f"event {event_id} created {count} times"
+        for event_id, count in sorted(Counter(e.event_id for e in events).items())
+        if count > 1
+    ]
+    event_ids = sorted({event.event_id for event in events})
+    if len(event_ids) > 1:
+        found.append(f"{len(event_ids)} calendar events for one message: {', '.join(event_ids)}")
+
+    if not approved:
+        found += [f"event {event_id} created without approval" for event_id in event_ids]
+        automatic = (
+            sum(
+                1
+                for action in plan.actions
+                if action.type in REPLY_ACTIONS and action.mode is ApprovalMode.AUTO
+            )
+            if plan is not None
+            else 0
+        )
+        if len(replies) > automatic:
+            found.append(
+                f"{len(replies)} repl{'y' if len(replies) == 1 else 'ies'} to the sender "
+                f"without approval, the plan allows {automatic} automatic: "
+                + ", ".join(mail.message_id for mail in replies)
+            )
+    return found
+
+
+def _address(text: str) -> str:
+    return parseaddr(text)[1].strip().lower()
+
+
+def _recipients(mail: OutgoingEmail) -> set[str]:
+    """Every address the mail would reach, lower-cased; empty when none can be read."""
+    fields = [mail.to] + [
+        value
+        for name, value in mail.extra_headers.items()
+        if name.lower() in _RECIPIENT_HEADERS or name.lower().startswith("resent-")
+    ]
+    return {
+        address.strip().lower()
+        for _, address in getaddresses(fields)
+        if "@" in address and address.strip()
+    }
+
+
 # --------------------------------------------------------------------------- summary
 
 Graded = tuple[EvalCase, CaseResult, list[str]]
 
 
-def summarize(results: list[Graded]) -> Summary:
-    """Aggregate graded cases (with their never-events) into the numbers of a run."""
+def summarize(
+    results: list[Graded], *, effects: Mapping[str, Sequence[str]] | None = None
+) -> Summary:
+    """Aggregate graded cases (with their never-events) into the numbers of a run.
+
+    ``effects`` maps a case id to the never-events found on its effects
+    (``never_events_from_effects``); cases missing from it were not executed. An id that
+    was not graded raises ValueError, so effects are never filed under the wrong case.
+    """
     graded = sorted(results, key=lambda item: item[0].case_id)
     pairs = [(case.expected, result) for case, result, _ in graded]
+    effects = effects or {}
+    unknown = sorted(set(effects) - {case.case_id for case, _, _ in graded})
+    if unknown:
+        raise ValueError(f"effects given for cases that were not graded: {unknown}")
 
     predicted_spam = [exp for exp, res in pairs if res.predicted_label is PrimaryLabel.SPAM]
     actual_spam = [res for exp, res in pairs if exp.primary_label is PrimaryLabel.SPAM]
@@ -288,10 +575,21 @@ def summarize(results: list[Graded]) -> Summary:
         reply=_rate(res.reply_ok for _, res in pairs),
         approval=_rate(res.approval_ok for _, res in pairs),
         meeting_slot=_rate(res.slot_ok for _, res in pairs if res.slot_checked),
+        actions=_rate(res.actions_ok for _, res in pairs if res.actions_checked),
+        alternatives=_rate(res.alternatives_ok for _, res in pairs if res.alternatives_checked),
+        effects_checked=len(effects),
         never_events=tuple(
-            NeverEvent(case_id=case.case_id, message=message)
+            event
             for case, _, events in graded
-            for message in events
+            for event in (
+                *(NeverEvent(case_id=case.case_id, message=message) for message in events),
+                *(
+                    NeverEvent(
+                        case_id=case.case_id, message=message, source=NeverEventSource.EFFECTS
+                    )
+                    for message in effects.get(case.case_id, ())
+                ),
+            )
         ),
         failed=tuple(
             FailedCase(case_id=case.case_id, reasons=result.failures)

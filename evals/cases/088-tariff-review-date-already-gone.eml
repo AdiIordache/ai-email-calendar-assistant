@@ -1,0 +1,33 @@
+Delivered-To: dana.weber@northwind.example
+Received: by 2001:db8:9471:2e99:709d:6199:a076:94f1 with SMTP id q12csp1200587pxb;
+        Tue, 12 Jan 2027 23:52:46 -0800 (PST)
+Return-Path: <amara.diallo@bluefjord.example>
+Received: from mta2.bluefjord.example (mta2.bluefjord.example. [198.51.100.73])
+        by mx.google.com with ESMTPS id 81c1e62acb927-b9fba750c5dsi1451719f31.83.2027.01.12.23.52.45
+        for <dana.weber@northwind.example>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Tue, 12 Jan 2027 23:52:45 -0800 (PST)
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@bluefjord.example header.s=mail header.b=Bf5Lc8Ke;
+       spf=pass (domain of amara.diallo@bluefjord.example designates 198.51.100.73 as permitted sender) smtp.mailfrom=amara.diallo@bluefjord.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=bluefjord.example
+From: Amara Diallo <amara.diallo@bluefjord.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Going through the 2027 tariff
+Date: Wed, 13 Jan 2027 08:52:19 +0100
+Message-ID: <20270113075219.4f1a7@mail.bluefjord.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Dear Dana,
+
+as discussed in December, I would like to walk you through the new road
+freight tariff before it applies to your lanes in March.
+
+Would Tuesday, 12 January 2027, at 3 pm work for you? I would call you, it
+should take about half an hour.
+
+Kind regards,
+Amara Diallo
+Account Management, Bluefjord Transport

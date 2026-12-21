@@ -18,7 +18,7 @@ from googleapiclient.errors import HttpError
 
 from assistant.domain.models import BusyEvent, CalendarEvent
 from assistant.google.calendar import CalendarAdapter, validate_event_id
-from assistant.ports import PermanentError, TransientError
+from assistant.ports import EndpointUnavailableError, PermanentError, TransientError
 
 BERLIN = ZoneInfo("Europe/Berlin")
 WINDOW = (datetime(2026, 3, 3, 9, 0, tzinfo=BERLIN), datetime(2026, 3, 4, 9, 0, tzinfo=BERLIN))
@@ -49,6 +49,9 @@ class FakeEvents:
     def insert(self, **kwargs: Any) -> FakeRequest:
         return self._service.request("insert", kwargs)
 
+    def get(self, **kwargs: Any) -> FakeRequest:
+        return self._service.request("get", kwargs)
+
 
 class FakeCalendarService:
     """Stands in for the googleapiclient Calendar v3 resource.
@@ -63,11 +66,13 @@ class FakeCalendarService:
         lists: list[Outcome] | None = None,
         inserts: list[Outcome] | None = None,
         gate: threading.Event | None = None,
+        gets: list[Outcome] | None = None,
     ) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self._outcomes: dict[str, list[Outcome]] = {
             "list": list(lists or []),
             "insert": list(inserts or []),
+            "get": list(gets or []),
         }
         self.gate = gate
         self.entered = threading.Event()
@@ -450,7 +455,9 @@ async def test_create_event_sends_description_and_location_when_given() -> None:
 
 async def test_an_existing_event_with_the_same_id_counts_as_created() -> None:
     duplicate = http_error(409, error_body(409, "duplicate"))
-    service = FakeCalendarService(inserts=[duplicate])
+    service = FakeCalendarService(
+        inserts=[duplicate], gets=[{"id": EVENT_ID, "status": "confirmed"}]
+    )
 
     assert await CalendarAdapter(service).create_event(calendar_event()) == EVENT_ID
 
@@ -527,23 +534,20 @@ async def test_errors_worth_retrying_become_transient(error: BaseException) -> N
     with pytest.raises(TransientError):
         await adapter.create_event(calendar_event())
 
-    # asyncio hands a TimeoutError from a worker thread back as an equal copy.
-    cause = listed.value.__cause__
-    assert type(cause) is type(error)
-    assert cause.args == error.args
+    # The Google error is not chained: it holds the request URL, which names the calendar.
+    assert type(listed.value) is TransientError
+    assert listed.value.__cause__ is None
+    assert listed.value.__context__ is None
 
 
 @pytest.mark.parametrize(
     "error",
     [
         http_error(400, error_body(400, "invalid")),
-        http_error(401, error_body(401, "authError")),
         http_error(403, error_body(403, "forbidden")),
-        http_error(403, error_body(403, "quotaExceeded")),
         http_error(403, b"not json"),
         http_error(404, error_body(404, "notFound")),
         http_error(410, error_body(410, "deleted")),
-        auth_exceptions.RefreshError("invalid_grant: Token has been expired or revoked."),
     ],
     ids=repr,
 )
@@ -556,7 +560,30 @@ async def test_errors_retrying_cannot_fix_become_permanent(error: BaseException)
     with pytest.raises(PermanentError):
         await adapter.create_event(calendar_event())
 
-    assert listed.value.__cause__ is error
+    assert listed.value.__cause__ is None
+    assert listed.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        http_error(401, error_body(401, "authError")),
+        http_error(403, error_body(403, "quotaExceeded")),
+        http_error(403, error_body(403, "dailyLimitExceeded")),
+        auth_exceptions.RefreshError("invalid_grant: Token has been expired or revoked."),
+    ],
+    ids=repr,
+)
+async def test_errors_a_person_must_fix_make_the_endpoint_unavailable(
+    error: BaseException,
+) -> None:
+    service = FakeCalendarService(lists=[error], inserts=[error])
+    adapter = CalendarAdapter(service)
+
+    with pytest.raises(EndpointUnavailableError):
+        await list_window(adapter)
+    with pytest.raises(EndpointUnavailableError):
+        await adapter.create_event(calendar_event())
 
 
 async def test_a_conflict_while_listing_is_permanent() -> None:

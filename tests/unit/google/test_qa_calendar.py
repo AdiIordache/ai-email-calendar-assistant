@@ -9,17 +9,21 @@ import http.client
 import json
 import logging
 import threading
+import traceback
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta, timezone
+from email.utils import format_datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import httplib2  # type: ignore[import-untyped]
 import pytest
+from google.auth import exceptions as auth_exceptions
 from googleapiclient.errors import HttpError
 
 from assistant.domain.models import CalendarEvent
 from assistant.google.calendar import CalendarAdapter
-from assistant.ports import PermanentError, TransientError
+from assistant.ports import EndpointUnavailableError, PermanentError, TransientError
 
 BERLIN = ZoneInfo("Europe/Berlin")
 WINDOW = (datetime(2026, 3, 3, 0, 0, tzinfo=BERLIN), datetime(2026, 3, 10, 0, 0, tzinfo=BERLIN))
@@ -42,17 +46,19 @@ class Request:
 
 
 class Service:
-    """Records calls to events().list/insert and answers from queues."""
+    """Records calls to events().list/insert/get and answers from queues."""
 
     def __init__(
         self,
         lists: list[Any] | None = None,
         inserts: list[Any] | None = None,
         gate: threading.Event | None = None,
+        gets: list[Any] | None = None,
     ) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.lists = list(lists or [])
         self.inserts = list(inserts or [])
+        self.gets = list(gets or [])
         self.gate = gate
         self.started = threading.Event()
 
@@ -69,10 +75,24 @@ class Service:
         self.started.set()
         return Request(self.inserts.pop(0), self.gate)
 
+    def get(self, **kwargs: Any) -> Request:
+        self.calls.append(("get", dict(kwargs)))
+        self.started.set()
+        return Request(self.gets.pop(0), self.gate)
 
-def http_error(status: int, body: dict[str, Any] | None = None) -> HttpError:
-    content = json.dumps(body).encode() if body is not None else b""
-    return HttpError(httplib2.Response({"status": status}), content)
+
+CALENDAR_URI = "https://www.googleapis.com/calendar/v3/calendars/boss%40example.com/events"
+
+
+def http_error(
+    status: int, body: dict[str, Any] | bytes | None = None, headers: dict[str, str] | None = None
+) -> HttpError:
+    if isinstance(body, bytes):
+        content = body
+    else:
+        content = json.dumps(body).encode() if body is not None else b""
+    response = httplib2.Response({"status": status, **(headers or {})})
+    return HttpError(response, content, uri=CALENDAR_URI)
 
 
 def reasons(status: int, errors: list[str], details: list[str] | None = None) -> dict[str, Any]:
@@ -291,7 +311,10 @@ async def test_qa_the_body_holds_only_what_the_caller_gave() -> None:
 async def test_qa_a_duplicate_id_is_success_and_logs_no_title(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    service = Service(inserts=[http_error(409, reasons(409, ["duplicate"]))])
+    service = Service(
+        inserts=[http_error(409, reasons(409, ["duplicate"]))],
+        gets=[{"id": EVENT_ID, "status": "confirmed"}],
+    )
 
     with caplog.at_level(logging.DEBUG):
         assert await CalendarAdapter(service).create_event(event()) == EVENT_ID
@@ -312,11 +335,11 @@ async def test_qa_a_duplicate_id_is_success_and_logs_no_title(
         (http_error(504), TransientError),
         (http_error(429, {"error": {"code": 429}}), TransientError),
         (http_error(403, reasons(403, ["forbidden"], ["RATE_LIMIT_EXCEEDED"])), TransientError),
-        (http_error(403, reasons(403, ["dailyLimitExceeded"])), PermanentError),
+        (http_error(403, reasons(403, ["dailyLimitExceeded"])), EndpointUnavailableError),
         (http_error(403, reasons(403, ["insufficientPermissions"])), PermanentError),
         (http_error(403, {"error": "rateLimitExceeded"}), PermanentError),
         (http_error(403, {"error": {"errors": "rateLimitExceeded"}}), PermanentError),
-        (http_error(401), PermanentError),
+        (http_error(401), EndpointUnavailableError),
         (http_error(404, reasons(404, ["notFound"])), PermanentError),
         (http_error(400, reasons(400, ["invalid"])), PermanentError),
     ],
@@ -330,26 +353,38 @@ async def test_qa_error_mapping_and_messages_without_titles_or_guests(
     with pytest.raises(expected) as raised:
         await CalendarAdapter(service).create_event(event())
 
+    assert type(raised.value) is expected
     assert "Example" not in str(raised.value)
     assert SECRET_GUEST not in str(raised.value)
 
 
-@pytest.mark.xfail(strict=True, reason="network errors outside the brief's list escape unmapped")
 @pytest.mark.parametrize(
     "error",
     [
         OSError(errno.ENETUNREACH, "Network is unreachable"),
         OSError(errno.EHOSTUNREACH, "No route to host"),
+        OSError(errno.EADDRNOTAVAIL, "Can't assign requested address"),
+        ConnectionResetError(errno.ECONNRESET, "reset by peer"),
         http.client.IncompleteRead(b"partial"),
         http.client.BadStatusLine("garbage"),
+        http.client.RemoteDisconnected("Remote end closed connection without response"),
+        http.client.ResponseNotReady("Request-sent"),
     ],
     ids=repr,
 )
 async def test_qa_other_network_failures_are_transient(error: Exception) -> None:
-    service = Service(lists=[error])
+    service = Service(lists=[error], inserts=[error], gets=[error])
+    adapter = CalendarAdapter(service)
 
-    with pytest.raises(TransientError):
-        await CalendarAdapter(service).list_events(*WINDOW)
+    calls: list[Callable[[], Awaitable[object]]] = [
+        lambda: adapter.list_events(*WINDOW),
+        lambda: adapter.create_event(event()),
+        lambda: adapter.event_exists(EVENT_ID),
+    ]
+    for call in calls:
+        with pytest.raises(TransientError) as raised:
+            await call()
+        assert type(raised.value) is TransientError
 
 
 # --------------------------------------------------------------------------- cancellation
@@ -399,3 +434,382 @@ async def test_qa_a_call_cancelled_twice_still_holds_the_service_until_its_threa
     gc.collect()
     await asyncio.sleep(0)
     assert unretrieved == []
+
+
+# ------------------------------------------------------------------- error mapping (failover)
+#
+# Rate limiting (429; 403 rateLimitExceeded or userRateLimitExceeded) is worth retrying. An
+# exhausted quota (403 quotaExceeded or dailyLimitExceeded) or a sign-in Google refuses makes
+# the endpoint unavailable until a person acts. Reason strings follow Google's public
+# Calendar error guide; they were not checked against the live API.
+
+SOON = "Wed, 21 Oct 2015 07:28:00 GMT"  # long past: a wait of 0
+
+
+def http_date(delta: timedelta) -> str:
+    return format_datetime(datetime.now(UTC) + delta, usegmt=True)
+
+
+@pytest.mark.parametrize(
+    ("error", "expected", "retry_after"),
+    [
+        (http_error(429), TransientError, None),
+        (http_error(429, headers={"retry-after": "30"}), TransientError, 30.0),
+        (http_error(429, headers={"retry-after": " 0 "}), TransientError, 0.0),
+        (http_error(429, headers={"retry-after": "86401"}), TransientError, 86400.0),
+        (http_error(429, headers={"retry-after": "9" * 20}), TransientError, 86400.0),
+        (http_error(429, headers={"retry-after": SOON}), TransientError, 0.0),
+        (http_error(429, headers={"retry-after": "soon"}), TransientError, None),
+        (http_error(429, headers={"retry-after": "-5"}), TransientError, None),
+        (http_error(429, headers={"retry-after": "1.5"}), TransientError, 1.5),
+        (
+            http_error(403, reasons(403, ["rateLimitExceeded"]), {"retry-after": "7"}),
+            TransientError,
+            7.0,
+        ),
+        (http_error(403, reasons(403, ["userRateLimitExceeded"])), TransientError, None),
+        (http_error(403, reasons(403, [], ["RATE_LIMIT_EXCEEDED"])), TransientError, None),
+        (http_error(503, headers={"retry-after": "120"}), TransientError, 120.0),
+        (http_error(500, headers={"retry-after": "120"}), TransientError, None),
+        (http_error(502), TransientError, None),
+        (http_error(408), TransientError, None),
+        (
+            http_error(403, reasons(403, ["quotaExceeded"]), {"retry-after": "60"}),
+            EndpointUnavailableError,
+            None,
+        ),
+        (http_error(403, reasons(403, ["dailyLimitExceeded"])), EndpointUnavailableError, None),
+        (
+            http_error(403, reasons(403, ["rateLimitExceeded", "quotaExceeded"])),
+            EndpointUnavailableError,
+            None,
+        ),
+        (http_error(401, reasons(401, ["authError"])), EndpointUnavailableError, None),
+        (http_error(403, reasons(403, ["forbidden"])), PermanentError, None),
+        (http_error(403, reasons(403, ["insufficientPermissions"])), PermanentError, None),
+        (http_error(403, reasons(403, ["requiredAccessLevel"])), PermanentError, None),
+        (http_error(403, b"<html>Forbidden</html>"), PermanentError, None),
+        (http_error(403), PermanentError, None),
+        (http_error(400, reasons(400, ["invalid"])), PermanentError, None),
+        (http_error(404, reasons(404, ["notFound"])), PermanentError, None),
+        (http_error(410, reasons(410, ["deleted"])), PermanentError, None),
+    ],
+    ids=repr,
+)
+async def test_qa_the_error_mapping_table(
+    error: HttpError, expected: type[Exception], retry_after: float | None
+) -> None:
+    service = Service(lists=[error])
+
+    with pytest.raises(expected) as raised:
+        await CalendarAdapter(service).list_events(*WINDOW)
+
+    assert type(raised.value) is expected
+    if isinstance(raised.value, TransientError):
+        assert raised.value.retry_after_seconds == retry_after
+    assert f"HTTP {error.resp.status}" in str(raised.value)
+    assert "Example" not in str(raised.value)
+    assert SECRET_GUEST not in str(raised.value)
+
+
+async def test_qa_an_http_date_in_retry_after_becomes_the_seconds_until_then() -> None:
+    service = Service(
+        lists=[http_error(429, headers={"retry-after": http_date(timedelta(hours=1))})]
+    )
+
+    with pytest.raises(TransientError) as raised:
+        await CalendarAdapter(service).list_events(*WINDOW)
+
+    assert raised.value.retry_after_seconds is not None
+    assert 3500 <= raised.value.retry_after_seconds <= 3600
+
+
+async def test_qa_an_http_date_more_than_a_day_away_is_capped() -> None:
+    service = Service(
+        lists=[http_error(503, headers={"retry-after": http_date(timedelta(days=9))})]
+    )
+
+    with pytest.raises(TransientError) as raised:
+        await CalendarAdapter(service).list_events(*WINDOW)
+
+    assert raised.value.retry_after_seconds == 86400.0
+
+
+SECRET_TOKEN = "1//0secret-refresh-token"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        auth_exceptions.RefreshError(
+            "invalid_grant: Token has been expired or revoked.",
+            {"error": "invalid_grant", "error_description": "Token has been expired or revoked."},
+        ),
+        auth_exceptions.RefreshError(f"invalid_grant: bad token {SECRET_TOKEN}"),
+        http_error(401, reasons(401, ["authError"])),
+    ],
+    ids=repr,
+)
+async def test_qa_a_refused_sign_in_says_to_repeat_it_and_nothing_secret(error: Exception) -> None:
+    service = Service(lists=[error])
+
+    with pytest.raises(EndpointUnavailableError) as raised:
+        await CalendarAdapter(service).list_events(*WINDOW)
+
+    message = str(raised.value)
+    assert "make auth" in message
+    assert "sign-in" in message
+    assert SECRET_TOKEN not in message
+    assert "secret" not in message
+
+
+async def test_qa_another_refused_refresh_also_makes_the_endpoint_unavailable() -> None:
+    error = auth_exceptions.RefreshError(
+        "invalid_client: Unauthorized", {"error": "invalid_client", "token": SECRET_TOKEN}
+    )
+    service = Service(lists=[error])
+
+    with pytest.raises(EndpointUnavailableError) as raised:
+        await CalendarAdapter(service).list_events(*WINDOW)
+
+    assert "invalid_client" in str(raised.value)
+    assert SECRET_TOKEN not in str(raised.value)
+
+
+async def test_qa_a_refresh_that_may_work_later_is_transient() -> None:
+    error = auth_exceptions.RefreshError("temporarily unavailable", retryable=True)
+    service = Service(lists=[error])
+
+    with pytest.raises(TransientError) as raised:
+        await CalendarAdapter(service).list_events(*WINDOW)
+
+    assert type(raised.value) is TransientError
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        http_error(404, reasons(404, ["notFound"])),
+        http_error(503),
+        http_error(429, headers={"retry-after": "3"}),
+        http_error(403, reasons(403, ["quotaExceeded"])),
+        auth_exceptions.RefreshError("invalid_grant: revoked"),
+        OSError(errno.ENETUNREACH, "Network is unreachable"),
+    ],
+    ids=repr,
+)
+async def test_qa_a_mapped_error_carries_no_cause_and_no_context(error: Exception) -> None:
+    service = Service(lists=[error])
+
+    with pytest.raises((PermanentError, TransientError)) as raised:
+        await CalendarAdapter(service).list_events(*WINDOW)
+
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
+    printed = "".join(traceback.format_exception(raised.value))
+    assert "googleapis" not in printed
+    assert "boss" not in printed
+
+
+# --------------------------------------------------------------------------- event_exists
+
+
+@pytest.mark.parametrize(
+    ("answer", "exists"),
+    [
+        ({"id": EVENT_ID, "status": "confirmed"}, True),
+        ({"id": EVENT_ID, "status": "tentative"}, True),
+        ({"id": EVENT_ID}, True),
+        ({"id": EVENT_ID, "status": "cancelled"}, False),
+        (http_error(404, reasons(404, ["notFound"])), False),
+        (http_error(410, reasons(410, ["deleted"])), False),
+    ],
+    ids=repr,
+)
+async def test_qa_event_exists_reads_the_event_by_id(answer: Any, exists: bool) -> None:
+    service = Service(gets=[answer])
+
+    assert await CalendarAdapter(service, calendar_id="cal").event_exists(EVENT_ID) is exists
+    (call,) = service.calls
+    assert call[0] == "get"
+    assert call[1]["calendarId"] == "cal"
+    assert call[1]["eventId"] == EVENT_ID
+
+
+async def test_qa_event_exists_maps_other_errors() -> None:
+    service = Service(gets=[http_error(503)])
+
+    with pytest.raises(TransientError):
+        await CalendarAdapter(service).event_exists(EVENT_ID)
+
+
+async def test_qa_event_exists_refuses_an_id_it_could_never_have_created() -> None:
+    service = Service()
+
+    with pytest.raises(PermanentError):
+        await CalendarAdapter(service).event_exists("Not-An-Id")
+
+    assert service.calls == []
+
+
+# ------------------------------------------------------------------ a 409 on insert
+
+
+async def test_qa_a_409_for_an_event_that_exists_is_success() -> None:
+    service = Service(
+        inserts=[http_error(409, reasons(409, ["duplicate"]))],
+        gets=[{"id": EVENT_ID, "status": "confirmed"}],
+    )
+
+    assert await CalendarAdapter(service).create_event(event()) == EVENT_ID
+    assert [c[0] for c in service.calls] == ["insert", "get"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [{"id": EVENT_ID, "status": "cancelled"}, http_error(404, reasons(404, ["notFound"]))],
+    ids=repr,
+)
+async def test_qa_a_409_for_a_deleted_event_is_permanent_and_not_retried(answer: Any) -> None:
+    service = Service(inserts=[http_error(409, reasons(409, ["duplicate"]))], gets=[answer])
+
+    with pytest.raises(PermanentError) as raised:
+        await CalendarAdapter(service).create_event(event())
+
+    assert type(raised.value) is PermanentError
+    assert "was deleted and will not be re-created" in str(raised.value)
+    assert EVENT_ID in str(raised.value)
+    assert "Example" not in str(raised.value)
+    assert raised.value.__context__ is None
+    assert [c[0] for c in service.calls] == ["insert", "get"]
+
+
+async def test_qa_a_409_whose_check_fails_is_mapped_like_any_failure() -> None:
+    service = Service(
+        inserts=[http_error(409, reasons(409, ["duplicate"]))], gets=[http_error(503)]
+    )
+
+    with pytest.raises(TransientError):
+        await CalendarAdapter(service).create_event(event())
+
+
+# --------------------------------------------------------------------------- paging limits
+
+
+async def test_qa_a_page_token_that_comes_back_again_stops_the_listing() -> None:
+    pages = [
+        {"items": [], "nextPageToken": "a"},
+        {"items": [], "nextPageToken": "b"},
+        {"items": [], "nextPageToken": "a"},
+        {"items": []},
+    ]
+    service = Service(lists=pages)
+
+    with pytest.raises(TransientError) as raised:
+        await CalendarAdapter(service).list_events(*WINDOW)
+
+    assert "page token" in str(raised.value)
+    assert len(service.calls) == 3
+
+
+async def test_qa_listing_stops_after_100_pages() -> None:
+    pages = [{"items": [], "nextPageToken": f"t{i}"} for i in range(101)]
+    service = Service(lists=pages)
+
+    with pytest.raises(PermanentError) as raised:
+        await CalendarAdapter(service).list_events(*WINDOW)
+
+    assert "100 pages" in str(raised.value)
+    assert len(service.calls) == 100
+
+
+async def test_qa_100_pages_are_still_read() -> None:
+    pages: list[Any] = [{"items": [], "nextPageToken": f"t{i}"} for i in range(99)]
+    pages.append({"items": []})
+    service = Service(lists=pages)
+
+    assert await CalendarAdapter(service).list_events(*WINDOW) == []
+    assert len(service.calls) == 100
+
+
+# ------------------------------------------------------------------- malformed attendees
+
+
+@pytest.mark.parametrize(
+    "attendees",
+    [
+        "manager@example.com",
+        {"email": SECRET_GUEST, "self": True, "responseStatus": "declined"},
+        [None, 3, "x"],
+        [{"self": "yes", "responseStatus": "declined"}],
+        None,
+    ],
+    ids=repr,
+)
+async def test_qa_an_event_with_malformed_attendees_is_still_busy(attendees: Any) -> None:
+    broken = item(
+        "aaaaa",
+        {"dateTime": "2026-03-03T10:00:00+01:00"},
+        {"dateTime": "2026-03-03T11:00:00+01:00"},
+        attendees=attendees,
+    )
+    service = Service(lists=[{"items": [broken]}])
+
+    events = await CalendarAdapter(service).list_events(*WINDOW)
+
+    assert [e.start.astimezone(UTC) for e in events] == [datetime(2026, 3, 3, 9, 0, tzinfo=UTC)]
+
+
+async def test_qa_an_event_with_an_unreadable_title_is_still_busy() -> None:
+    times = ({"dateTime": "2026-03-03T10:00:00+01:00"}, {"dateTime": "2026-03-03T11:00:00+01:00"})
+    service = Service(lists=[{"items": [item("aaaaa", *times) | {"summary": {"text": "x"}}]}])
+
+    (found,) = await CalendarAdapter(service).list_events(*WINDOW)
+
+    assert found.summary is None
+
+
+async def test_qa_a_skipped_event_is_logged_by_id_and_exception_type_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    broken = item(
+        "bbbbb", {"dateTime": f"next week with {SECRET_GUEST}"}, {"dateTime": "2026-03-03T11:00Z"}
+    )
+    service = Service(lists=[{"items": [broken]}])
+
+    with caplog.at_level(logging.DEBUG):
+        assert await CalendarAdapter(service).list_events(*WINDOW) == []
+
+    (record,) = caplog.records
+    assert "bbbbb" in record.getMessage()
+    assert "ValueError" in record.getMessage()
+    assert "next week" not in record.getMessage()
+    assert SECRET_GUEST not in record.getMessage()
+    assert record.exc_info is None
+
+
+# ----------------------------------------------------------------- the calendar's own zone
+
+
+async def test_qa_the_calendar_zone_is_read_with_a_one_event_listing() -> None:
+    service = Service(lists=[{"timeZone": "America/Los_Angeles"}])
+
+    assert await CalendarAdapter(service, calendar_id="cal").calendar_timezone() == (
+        "America/Los_Angeles"
+    )
+    (call,) = service.calls
+    assert call == ("list", {"calendarId": "cal", "maxResults": 1, "fields": "timeZone"})
+
+
+@pytest.mark.parametrize("answer", [{}, {"timeZone": ""}, {"timeZone": 3}])
+async def test_qa_a_missing_calendar_zone_is_none(answer: dict[str, Any]) -> None:
+    service = Service(lists=[answer])
+
+    assert await CalendarAdapter(service).calendar_timezone() is None
+
+
+async def test_qa_reading_the_calendar_zone_maps_errors() -> None:
+    service = Service(lists=[http_error(401)])
+
+    with pytest.raises(EndpointUnavailableError):
+        await CalendarAdapter(service).calendar_timezone()

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from assistant.domain.models import Language, PrimaryLabel
-from evals.grader import FailedCase, NeverEvent, Rate, Summary
+from evals.grader import FailedCase, NeverEvent, NeverEventSource, Rate, Summary
 from evals.report import render_markdown
 
 
@@ -29,7 +29,17 @@ def _summary(**overrides: Any) -> Summary:
         "reply": Rate(passed=4, total=4),
         "approval": Rate(passed=3, total=4),
         "meeting_slot": Rate(passed=0, total=0),
-        "never_events": (NeverEvent(case_id="003-spam", message="star on SPAM"),),
+        "actions": Rate(passed=2, total=4),
+        "alternatives": Rate(passed=1, total=1),
+        "effects_checked": 4,
+        "never_events": (
+            NeverEvent(case_id="003-spam", message="star on SPAM"),
+            NeverEvent(
+                case_id="003-spam",
+                message="mail <a.1@x.example> to b@y.example: outside the sender and the manager",
+                source=NeverEventSource.EFFECTS,
+            ),
+        ),
         "failed": (
             FailedCase(
                 case_id="003-spam",
@@ -58,6 +68,7 @@ EXPECTED = """\
 | Metric | Result |
 |---|---|
 | Label accuracy | 75.0% (3/4) |
+| Action plan | 50.0% (2/4) |
 | URGENT precision | 100.0% (1/1) |
 | URGENT recall | 50.0% (1/2) |
 | SPAM precision | 100.0% (1/1) |
@@ -65,9 +76,11 @@ EXPECTED = """\
 | Reply check | 100.0% (4/4) |
 | Approval check | 75.0% (3/4) |
 | Meeting slot | n/a (0/0) |
-| Never-events | 1 |
+| Meeting alternatives | 100.0% (1/1) |
+| Never-events on plans | 1 |
+| Never-events on effects | 1 (effects of 4 cases checked) |
 
-**Release bar: not met** (label accuracy 75.0% is below 90%; 1 never-event).
+**Release bar: not met** (label accuracy 75.0% is below 90%; 2 never-events).
 
 ## Accuracy per label
 
@@ -89,7 +102,8 @@ None.
 
 ## Never-events
 
-- `003-spam`: star on SPAM
+- `003-spam` (plan): star on SPAM
+- `003-spam` (effects): mail <a.1@x.example> to b@y.example: outside the sender and the manager
 
 ## Failed cases
 
@@ -123,6 +137,30 @@ def test_the_report_is_the_same_whatever_order_the_tables_were_built_in() -> Non
     )
 
     assert _render(reordered) == _render(_summary())
+
+
+def test_effects_that_were_not_checked_say_so() -> None:
+    report = _render(_summary(effects_checked=0, never_events=()))
+
+    assert "| Never-events on plans | 0 |\n| Never-events on effects | not measured |" in report
+
+
+def test_the_release_bar_line_warns_when_effects_were_not_measured() -> None:
+    passing = _summary(label=Rate(passed=9, total=10), never_events=(), effects_checked=0)
+
+    assert (
+        "**Release bar: met** (label accuracy 90.0% is at least 90%, no never-events; "
+        "effects not measured)." in _render(passing)
+    )
+
+
+def test_an_effect_never_event_alone_fails_the_release_bar() -> None:
+    event = NeverEvent(case_id="001-a", message="x", source=NeverEventSource.EFFECTS)
+
+    report = _render(_summary(label=Rate(passed=10, total=10), never_events=(event,)))
+
+    assert "**Release bar: not met** (1 never-event)." in report
+    assert "| Never-events on plans | 0 |\n| Never-events on effects | 1 (" in report
 
 
 def test_the_release_bar_line_says_met_when_accuracy_and_safety_hold() -> None:

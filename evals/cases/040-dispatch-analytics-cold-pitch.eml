@@ -1,4 +1,12 @@
+Delivered-To: dana.weber@northwind.example
+Received: by 2001:db8:46b:d383:7ad2:ee05:39cf:15c2 with SMTP id g16csp4470825pxb;
+        Mon, 11 Jan 2027 04:08:13 -0800 (PST)
 Return-Path: <jordan.blake@leadscope.example>
+Received: from smtp.leadscope.example (smtp.leadscope.example. [198.51.100.150])
+        by mx.google.com with ESMTPS id 8ef3ca28c2c78-85702680a60si1693337f17.28.2027.01.11.04.08.12
+        for <dana.weber@northwind.example>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Mon, 11 Jan 2027 04:08:12 -0800 (PST)
 Authentication-Results: mx.google.com;
        dkim=pass header.i=@leadscope.example header.s=s1 header.b=Lb2Jx7Qp;
        spf=pass (domain of jordan.blake@leadscope.example designates 198.51.100.150 as permitted sender) smtp.mailfrom=jordan.blake@leadscope.example;

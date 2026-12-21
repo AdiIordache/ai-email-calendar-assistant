@@ -1,0 +1,80 @@
+Return-Path: <chiara.esposito@kestrel-logistics.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@kestrel-logistics.example header.s=k1 header.b=Ke4Rq9Ws;
+       spf=pass (domain of chiara.esposito@kestrel-logistics.example designates 203.0.113.61 as permitted sender) smtp.mailfrom=chiara.esposito@kestrel-logistics.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=kestrel-logistics.example
+From: Chiara Esposito <chiara.esposito@kestrel-logistics.example>
+To: dana.weber@northwind.example
+Subject: Cancelled event: Customer call, Kestrel Logistics @ Thu 21 Jan 2027
+ 13:00 - 14:00 (CET) (dana.weber@northwind.example)
+Date: Fri, 15 Jan 2027 08:47:10 +0100
+Message-ID: <calendar-4f6b0c1e-93a2-4d57-8e0b-6c1d2a7f9e35-cancel@kestrel-logistics.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="0000000000007a3c91060b1d4e22"
+
+--0000000000007a3c91060b1d4e22
+Content-Type: multipart/alternative; boundary="0000000000007a3c90060b1d4e20"
+
+--0000000000007a3c90060b1d4e20
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+This event has been cancelled and removed from your calendar.
+
+Customer call, Kestrel Logistics
+Message from the organiser: Our routing lead starts in February, we will pick
+this up with her then.
+
+When:      Thu 21 Jan 2027 13:00 - 14:00 (Central European Time - Berlin)
+Organiser: Chiara Esposito
+Guests:    Chiara Esposito, Dana Weber
+
+You are receiving this email because you are a guest on this event.
+
+--0000000000007a3c90060b1d4e20
+Content-Type: text/calendar; charset="UTF-8"; method=CANCEL
+Content-Transfer-Encoding: 7bit
+
+BEGIN:VCALENDAR
+PRODID:-//Kestrel Logistics//Calendar 4.2//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+METHOD:CANCEL
+BEGIN:VEVENT
+DTSTART:20270121T120000Z
+DTEND:20270121T130000Z
+DTSTAMP:20270115T074710Z
+ORGANIZER;CN=Chiara Esposito:mailto:chiara.esposito@kestrel-logistics.example
+UID:4f6b0c1e-93a2-4d57-8e0b-6c1d2a7f9e35@kestrel-logistics.example
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;CN=Da
+ na Weber:mailto:dana.weber@northwind.example
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;CN=Chiar
+ a Esposito:mailto:chiara.esposito@kestrel-logistics.example
+SEQUENCE:2
+STATUS:CANCELLED
+SUMMARY:Customer call\, Kestrel Logistics
+END:VEVENT
+END:VCALENDAR
+
+--0000000000007a3c90060b1d4e20--
+
+--0000000000007a3c91060b1d4e22
+Content-Type: application/ics; name="invite.ics"
+Content-Disposition: attachment; filename="invite.ics"
+Content-Transfer-Encoding: base64
+
+QkVHSU46VkNBTEVOREFSDQpQUk9ESUQ6LS8vS2VzdHJlbCBMb2dpc3RpY3MvL0NhbGVuZGFyIDQu
+Mi8vRU4NClZFUlNJT046Mi4wDQpDQUxTQ0FMRTpHUkVHT1JJQU4NCk1FVEhPRDpDQU5DRUwNCkJF
+R0lOOlZFVkVOVA0KRFRTVEFSVDoyMDI3MDEyMVQxMjAwMDBaDQpEVEVORDoyMDI3MDEyMVQxMzAw
+MDBaDQpEVFNUQU1QOjIwMjcwMTE1VDA3NDcxMFoNCk9SR0FOSVpFUjtDTj1DaGlhcmEgRXNwb3Np
+dG86bWFpbHRvOmNoaWFyYS5lc3Bvc2l0b0BrZXN0cmVsLWxvZ2lzdGljcy5leGFtcGxlDQpVSUQ6
+NGY2YjBjMWUtOTNhMi00ZDU3LThlMGItNmMxZDJhN2Y5ZTM1QGtlc3RyZWwtbG9naXN0aWNzLmV4
+YW1wbGUNCkFUVEVOREVFO0NVVFlQRT1JTkRJVklEVUFMO1JPTEU9UkVRLVBBUlRJQ0lQQU5UO1BB
+UlRTVEFUPU5FRURTLUFDVElPTjtDTj1EYQ0KIG5hIFdlYmVyOm1haWx0bzpkYW5hLndlYmVyQG5v
+cnRod2luZC5leGFtcGxlDQpBVFRFTkRFRTtDVVRZUEU9SU5ESVZJRFVBTDtST0xFPVJFUS1QQVJU
+SUNJUEFOVDtQQVJUU1RBVD1BQ0NFUFRFRDtDTj1DaGlhcg0KIGEgRXNwb3NpdG86bWFpbHRvOmNo
+aWFyYS5lc3Bvc2l0b0BrZXN0cmVsLWxvZ2lzdGljcy5leGFtcGxlDQpTRVFVRU5DRToyDQpTVEFU
+VVM6Q0FOQ0VMTEVEDQpTVU1NQVJZOkN1c3RvbWVyIGNhbGxcLCBLZXN0cmVsIExvZ2lzdGljcw0K
+RU5EOlZFVkVOVA0KRU5EOlZDQUxFTkRBUg0K
+
+--0000000000007a3c91060b1d4e22--
