@@ -9,9 +9,6 @@ the zone only when the sender states one). The scenario (manager, calendar) come
 
 from __future__ import annotations
 
-from typing import Any
-
-from assistant.config import Settings
 from assistant.domain.models import (
     Classification,
     Confidence,
@@ -20,8 +17,9 @@ from assistant.domain.models import (
     ReplyKind,
 )
 from evals.loader import EvalCase, EvalContext, Expected, ReplyExpectation
+from evals.runner import eval_settings as eval_settings  # shared by the pipeline tests
 
-from .support import CountingCalendar, make_settings, proposed
+from .support import CountingCalendar, proposed
 
 
 def _meeting(
@@ -200,21 +198,6 @@ def _reply_kind(label: PrimaryLabel, reply: ReplyExpectation) -> ReplyKind:
     return ReplyKind.NONE  # a sales decline follows from the label alone
 
 
-def eval_settings(context: EvalContext, **overrides: Any) -> Settings:
-    """Settings for the scenario: the manager's own address is the assistant's inbox."""
-    values: dict[str, Any] = {
-        "gmail_address": context.manager_email,
-        "manager_email": context.manager_email,
-        "manager_name": context.manager_name,
-        "manager_timezone": context.timezone,
-        "working_hours_start": context.working_hours_start,
-        "working_hours_end": context.working_hours_end,
-        "working_days": ",".join(str(day) for day in context.working_days),
-        "default_meeting_minutes": context.default_meeting_minutes,
-        "internal_domains": ",".join(context.internal_domains),
-    }
-    return make_settings(**(values | overrides))
-
-
 def eval_calendar(context: EvalContext) -> CountingCalendar:
+    """The runner's scenario calendar, recording the windows it was asked to list."""
     return CountingCalendar(context.events)

@@ -36,7 +36,7 @@ from assistant.domain.models import (
 from assistant.llm.schema import normalize_enum_case, strict_json_schema
 from assistant.ports import PermanentError
 
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 
 _WEEKDAYS_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -332,7 +332,9 @@ _LINK_REASONS = {
     "shortener": "URL shortener",
     "userinfo": "user name written before the host",
     "text_domain_mismatch": "visible text names another domain than the link target",
+    "dangerous_scheme": "link that runs code or opens a local file instead of a web page",
 }
+_HOSTLESS_REASONS = frozenset({"dangerous_scheme"})  # javascript:, data:, file: have no host
 
 _URL = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>\"']+")
 _QUOTE_HEADERS = (
@@ -436,7 +438,8 @@ def _sent_lines(sent: datetime, zone: ZoneInfo) -> list[str]:
 
 def _suspicious_link(finding: str) -> str:
     reason, _, url = finding.partition(":")
-    return f"{_LINK_REASONS.get(reason, _line(reason))}: {_host(url)}"
+    wording = _LINK_REASONS.get(reason, _line(reason))
+    return wording if reason in _HOSTLESS_REASONS else f"{wording}: {_host(url)}"
 
 
 # --------------------------------------------------------------------------- draft

@@ -10,13 +10,15 @@ It has no login: it is bound to localhost and reached through an SSH tunnel in t
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request
@@ -26,6 +28,7 @@ from prometheus_client import CONTENT_TYPE_LATEST
 from starlette.convertors import Convertor, register_url_convertor
 from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from assistant.config import Settings, get_settings
 from assistant.dashboard.metrics import MetricsCache, render_metrics
@@ -47,11 +50,11 @@ from assistant.dashboard.query import (
     ListQuery,
     parse_list_query,
 )
-from assistant.dashboard.security import SecurityHeaders, security_headers
+from assistant.dashboard.security import AllowedHosts, SecurityHeaders, security_headers
 from assistant.dashboard.totals import NO_LABEL, WINDOW, is_urgent, summarize
 from assistant.domain.models import ApprovalStatus, AuditEntry, Outcome
 from assistant.ports import PermanentError, Store, TransientError
-from assistant.store.postgres import PostgresStore, create_pool
+from assistant.store.postgres import PostgresStore, create_pool, require_key
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +67,12 @@ NEWEST_ON_OVERVIEW = 20
 _SCAN_CHUNK = 500
 # How long a request waits for a database connection before the page says unavailable.
 _POOL_TIMEOUT_SECONDS = 5.0
+# How long a health check waits for the store: a database that accepts connections but does
+# not answer must read as unhealthy before the container's 3-second probe gives up.
+_HEALTH_TIMEOUT_SECONDS = 2.0
 _READ = ["GET", "HEAD"]
+# Health checks that ran out of time and are still being cancelled.
+_abandoned: set[asyncio.Task[object]] = set()
 
 _ERROR_MESSAGES = {
     404: "There is nothing at this address.",
@@ -148,6 +156,11 @@ def _dashboard(request: Request) -> _Dashboard:
     return dashboard
 
 
+def _allowed_hosts(scope: Scope) -> frozenset[str] | None:
+    dashboard: _Dashboard | None = scope["app"].state.dashboard
+    return None if dashboard is None else dashboard.settings.dashboard_hosts()
+
+
 def _build_app(*, lifespan: Lifespan | None) -> FastAPI:
     app = FastAPI(
         title="Email assistant dashboard",
@@ -158,6 +171,8 @@ def _build_app(*, lifespan: Lifespan | None) -> FastAPI:
     )
     app.state.dashboard = None
     app.state.templates = _templates()
+    # Added first, so SecurityHeaders wraps it and a refusal carries the headers too.
+    app.add_middleware(AllowedHosts, allowed=_allowed_hosts)
     app.add_middleware(SecurityHeaders)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
@@ -257,10 +272,18 @@ async def _emails(request: Request) -> HTMLResponse:
     )
 
 
+def _storable_id(message_id: str) -> bool:
+    """Whether an entry could exist under this id; the store refuses any other id outright."""
+    try:
+        require_key(message_id=message_id)
+    except PermanentError:
+        return False
+    return True
+
+
 async def _email(request: Request, message_id: str) -> HTMLResponse:
     dashboard = _dashboard(request)
-    # NUL cannot be stored, so no entry has it; asking the store would only fail.
-    entry = None if "\x00" in message_id else await dashboard.store.get_audit(message_id)
+    entry = await dashboard.store.get_audit(message_id) if _storable_id(message_id) else None
     if entry is None:
         raise HTTPException(404, detail="No email with this id has been processed.")
     approvals = [
@@ -273,7 +296,7 @@ async def _email(request: Request, message_id: str) -> HTMLResponse:
         request,
         "email.html",
         {
-            "title": display(entry.subject, 80) or "Email",
+            "title": display(entry.subject, 80) if entry.subject.strip() else "Email",
             "nav": "emails",
             "zone": dashboard.zone,
             "entry": entry,
@@ -326,11 +349,31 @@ async def _list_page(store: Store, query: ListQuery) -> tuple[list[AuditEntry], 
 
 async def _health(request: Request) -> JSONResponse:
     try:
-        await _dashboard(request).store.get_cursor()
+        await _answer_in_time(_dashboard(request).store.get_cursor())
     except Exception as exc:  # any failure, expected or not, means not healthy
         logger.warning("health check failed: %s: %s", type(exc).__name__, exc)
         return JSONResponse({"status": "unavailable"}, status_code=503)
     return JSONResponse({"status": "ok"})
+
+
+async def _answer_in_time(call: Coroutine[Any, Any, object]) -> None:
+    """Await ``call`` for at most the health timeout. Not ``asyncio.timeout``: that waits for
+    the cancelled query to end, which on a stalled server takes psycopg ten seconds more."""
+    task = asyncio.create_task(call)
+    done, _ = await asyncio.wait({task}, timeout=_HEALTH_TIMEOUT_SECONDS)
+    if done:
+        task.result()
+        return
+    _abandoned.add(task)  # the event loop keeps only a weak reference
+    task.add_done_callback(_forget)
+    task.cancel()
+    raise TransientError(f"the store did not answer within {_HEALTH_TIMEOUT_SECONDS} seconds")
+
+
+def _forget(task: asyncio.Task[object]) -> None:
+    _abandoned.discard(task)
+    if not task.cancelled():
+        task.exception()  # read it, or asyncio logs it as never retrieved
 
 
 async def _metrics(request: Request) -> Response:

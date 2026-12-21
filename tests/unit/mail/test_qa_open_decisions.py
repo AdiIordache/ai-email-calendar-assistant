@@ -64,7 +64,6 @@ def test_a_second_dmarc_result_in_the_trusted_header_cannot_turn_fail_into_pass(
     assert signals_of(email).dmarc is AuthResult.FAIL
 
 
-@_decision("reply_to_mismatch should consider every Reply-To address")
 def test_an_off_domain_second_reply_to_address_is_a_mismatch() -> None:
     raw = b"From: anna@example.org\nReply-To: anna@example.org, collect@evil.test\n\nx"
     assert signals_of(parse(raw)).reply_to_mismatch
@@ -73,7 +72,6 @@ def test_an_off_domain_second_reply_to_address_is_a_mismatch() -> None:
 # --------------------------------------------------------------------------- links
 
 
-@_decision("link signals should see every link, not only the first 50 kept for the model")
 def test_a_link_after_fifty_harmless_ones_is_still_checked() -> None:
     padding = "".join(f'<a href="https://a.example/{i}"></a>' for i in range(50))
     email = parse(_html(f'{padding}<a href="{_IP}">Log in</a>'))
@@ -94,7 +92,6 @@ def test_markup_that_hides_a_link_only_from_html_parser(markup: str) -> None:
     assert f"ip_host:{_IP}" in signals_of(parse(_html(markup))).suspicious_links
 
 
-@_decision("clickable targets other than <a href> are not read as links")
 @pytest.mark.parametrize(
     "markup",
     [
@@ -110,7 +107,6 @@ def test_other_clickable_targets_are_checked(markup: str) -> None:
 # --------------------------------------------------------------------------- body
 
 
-@_decision("when the plain and HTML parts disagree, the model should read what people see")
 def test_the_model_reads_the_html_part_when_the_plain_part_says_something_else() -> None:
     raw = (
         b'From: it@example.org\nContent-Type: multipart/alternative; boundary="x"\n\n'

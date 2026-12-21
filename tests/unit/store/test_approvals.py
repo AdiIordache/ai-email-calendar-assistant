@@ -264,3 +264,24 @@ async def test_concurrent_saves_of_a_new_request_store_it_once(store: Store) -> 
 
     assert sorted(r.request_id for r in stored) == request_ids
     assert all(r == approval(r.request_id) for r in stored)
+
+
+async def test_a_limit_keeps_the_newest_requests_after_the_status_filter(store: Store) -> None:
+    for hours, request_id in enumerate(["req-a", "req-b", "req-c", "req-d"]):
+        await store.save_approval(approval(request_id, created_at=NOW + timedelta(hours=hours)))
+    await store.set_approval_status("req-d", ApprovalStatus.APPROVED, DECIDED_AT)
+
+    newest = await store.list_approvals(limit=2)
+    pending = await store.list_approvals(ApprovalStatus.PENDING, limit=2)
+
+    assert [r.request_id for r in newest] == ["req-d", "req-c"]
+    assert [r.request_id for r in pending] == ["req-c", "req-b"]
+    assert await store.list_approvals(limit=0) == []
+    assert len(await store.list_approvals(limit=2**63 - 1)) == 4
+    assert len(await store.list_approvals(limit=None)) == 4
+
+
+@pytest.mark.parametrize("limit", [-1, 2**63])
+async def test_a_limit_postgres_cannot_take_is_a_permanent_error(store: Store, limit: int) -> None:
+    with pytest.raises(PermanentError, match="list_approvals"):
+        await store.list_approvals(limit=limit)
