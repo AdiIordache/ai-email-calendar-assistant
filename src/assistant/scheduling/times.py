@@ -128,6 +128,12 @@ def resolve_proposed_times(
         except _Dropped as dropped:
             notes.append(str(dropped))
             continue
+        except OverflowError:  # the instant or its end lies outside what datetime can hold
+            notes.append(
+                f"{_quote(proposal.source_phrase)}: {_quote(proposal.start_local)} "
+                "is out of range, dropped"
+            )
+            continue
         unique.setdefault((slot.start.astimezone(UTC), slot.end.astimezone(UTC)), slot)
     return [unique[key] for key in sorted(unique)], notes
 

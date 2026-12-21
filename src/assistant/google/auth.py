@@ -91,6 +91,25 @@ class ConsentFlow(Protocol):
 FlowFactory = Callable[[dict[str, Any], Sequence[str]], ConsentFlow]
 
 
+def _consent_failure_help(error_name: str) -> str:
+    if error_name == "AccessDeniedError":
+        return (
+            "Sign-in was not completed: access was declined in the browser.\n"
+            "Run this step again and, in the browser:\n"
+            "  1. choose the mailbox account the assistant should work on;\n"
+            '  2. on the "Google hasn\'t verified this app" page click "Advanced", then '
+            '"Go to <app name> (unsafe)" (not "Back to safety");\n'
+            "  3. tick BOTH access boxes (Gmail and Calendar), then Continue.\n"
+            "If the account is not allowed to use the app, add it as a test user or publish "
+            "the consent screen to production."
+        )
+    return (
+        f"Sign-in did not complete ({error_name}). Check GOOGLE_CLIENT_ID and "
+        "GOOGLE_CLIENT_SECRET (a Desktop-app OAuth client), that the Gmail and Calendar APIs "
+        "are enabled in the project, and run this step again."
+    )
+
+
 def main(*, settings: Settings | None = None, flow_factory: FlowFactory | None = None) -> int:
     """Run the consent flow once and print ``GOOGLE_REFRESH_TOKEN=...``; 0 on success, else 1."""
     if settings is None:
@@ -116,7 +135,12 @@ def main(*, settings: Settings | None = None, flow_factory: FlowFactory | None =
     flow = flow_factory(client_config, list(SCOPES))
     # access_type=offline asks for a refresh token; prompt=consent makes Google issue a new
     # one even when this client was authorised before.
-    credentials = flow.run_local_server(port=0, access_type="offline", prompt="consent")
+    try:
+        credentials = flow.run_local_server(port=0, access_type="offline", prompt="consent")
+    except Exception as exc:  # the OAuth library raises many unrelated error classes here
+        # The error text can carry the authorisation response, so only its class is shown.
+        print(_consent_failure_help(type(exc).__name__), file=sys.stderr)
+        return 1
     if not credentials.refresh_token:
         print(
             "Google returned no refresh token. Remove the app's access at "
