@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import re
 import shutil
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -399,3 +400,68 @@ async def test_cli_missing_answer_file_exits_non_zero(
 
     assert await cli.run(argv) == 1
     assert "cannot read" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------- follow-ups
+
+
+@pytest.fixture
+def no_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A database address nothing listens on: the folder checks must come first."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused@127.0.0.1:1/none")
+
+
+@pytest.mark.usefixtures("no_database")
+def test_cli_answer_dir_on_a_missing_folder_exits_1(
+    cli: ModuleType, scratch: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = scratch / "no-such-folder"
+
+    assert cli.main(["answer-dir", "--dir", str(missing), "--model", "m"]) == 1
+
+    err = capsys.readouterr().err
+    assert "no-such-folder" in err
+    assert "not a folder" in err
+    assert "Traceback" not in err
+
+
+@pytest.mark.usefixtures("no_database")
+def test_cli_pending_into_an_existing_file_exits_1(
+    cli: ModuleType, scratch: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    existing = scratch / "a-file"
+    existing.write_text("keep me", encoding="utf-8")
+
+    assert cli.main(["pending", "--out", str(existing)]) == 1
+
+    err = capsys.readouterr().err
+    assert "a-file" in err
+    assert "not a folder" in err
+    assert "Traceback" not in err
+    assert existing.read_text(encoding="utf-8") == "keep me"
+
+
+@pytest.mark.postgres
+async def test_the_migration_hint_names_an_importable_module() -> None:
+    async with pg.schema_dsn(migrate=False) as bare_dsn:
+        with pytest.raises(PermanentError) as caught:
+            await _client(bare_dsn, Clock()).complete(make_request())
+
+    match = re.search(r"python -m ([\w.]+)", str(caught.value))
+    assert match, str(caught.value)
+    assert importlib.util.find_spec(match.group(1)) is not None
+
+
+async def test_database_error_text_is_one_short_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def refuse(*args: object, **kwargs: object) -> None:
+        raise psycopg.OperationalError("connection failed\n\tIs the server running?" + "x" * 900)
+
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", refuse)
+
+    with pytest.raises(TransientError) as caught:
+        await _client("postgresql://unused", Clock()).complete(make_request())
+
+    message = str(caught.value)
+    assert "\n" not in message
+    assert "\t" not in message
+    assert len(message.split(": ", 2)[-1]) <= 300
