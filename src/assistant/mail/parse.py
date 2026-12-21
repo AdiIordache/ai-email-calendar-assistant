@@ -161,7 +161,11 @@ def _header_addresses(name: str, raw: str) -> list[tuple[str, str]]:
         None,
     )
     if parsed is None:
-        return [(_decode_words(display_name), a) for display_name, a in getaddresses([raw])]
+        # The legacy parser recurses once per nested comment: deep nesting raises.
+        return _safely(
+            lambda: [(_decode_words(display_name), a) for display_name, a in getaddresses([raw])],
+            [],
+        )
     return parsed
 
 
@@ -257,13 +261,21 @@ def _decode_bytes(data: bytes, charset: str | None) -> str:
     """Decode with the declared charset; never fails.
 
     Unknown, missing and non-text charsets fall back to UTF-8, and so does ASCII, because
-    UTF-8 mislabelled as ASCII is common and UTF-8 is a superset of it.
+    UTF-8 mislabelled as ASCII is common and UTF-8 is a superset of it. So do Python's
+    own codecs that are no mail charset: a mail client shows those bytes as they are.
     """
     try:
         codec = codecs.lookup(charset or "utf-8").name
-        return data.decode("utf-8" if codec == "ascii" else codec, "replace")
+        if codec == "ascii" or codec in _NOT_MAIL_CHARSETS:
+            codec = "utf-8"
+        return data.decode(codec, "replace")
     except (LookupError, ValueError):  # unknown or non-text codec, or one without "replace"
         return data.decode("utf-8", "replace")
+
+
+# Text codecs Python accepts as a charset that no mail client decodes. Decoding them
+# would show the model other text than the reader sees, and punycode is quadratic.
+_NOT_MAIL_CHARSETS = frozenset({"punycode", "idna", "unicode-escape", "raw-unicode-escape"})
 
 
 def _normalise_plain(text: str) -> str:
@@ -294,14 +306,18 @@ def _bare_urls(text: str) -> list[str]:
 
 def _trim_url(url: str) -> str:
     """Drop punctuation that ends the sentence rather than the URL; a closing bracket stays
-    when the URL also contains its opener, as in .../Foo_(bar)."""
-    while url:
-        last = url[-1]
-        unbalanced = last in _OPENERS and url.count(last) > url.count(_OPENERS[last])
-        if last not in _SENTENCE_PUNCTUATION and not unbalanced:
+    when the URL also contains its opener, as in .../Foo_(bar). Linear in the length."""
+    closers = {closer: url.count(closer) for closer in _OPENERS}
+    openers = {closer: url.count(opener) for closer, opener in _OPENERS.items()}
+    end = len(url)
+    while end:
+        last = url[end - 1]
+        if last in _OPENERS and closers[last] > openers[last]:
+            closers[last] -= 1
+        elif last not in _SENTENCE_PUNCTUATION:
             break
-        url = url[:-1]
-    return url
+        end -= 1
+    return url[:end]
 
 
 def _unique(links: list[Link]) -> list[Link]:
@@ -412,9 +428,11 @@ def _anchor_link(href: str, chunks: list[str]) -> list[Link]:
 
 # A line that opens quoted history: "On ... wrote:", "Am ... schrieb ...:" or an Outlook
 # separator. "On" and "Am" are matched case-sensitively so ordinary sentences don't match.
+# The atomic group settles on the first "schrieb": trying every later one as well made
+# hostile lines quadratic, and the outcome is the same.
 _QUOTE_HEADER = re.compile(
     r"(?:On\s.+\swrote:"
-    r"|Am\s.+\sschrieb\b.*:"
+    r"|Am\s(?>.+?\sschrieb\b).*:"
     r"|-{2,}\s*(?i:original message|ursprüngliche nachricht)\s*-{2,})\s*"
 )
 # Mail clients wrap long attribution lines; such a line starts like this.
