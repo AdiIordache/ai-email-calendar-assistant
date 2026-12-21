@@ -13,9 +13,23 @@ from assistant.domain.models import Language, TemplateId
 
 # Control, invisible-format (zero-width, bidi, tag) and lone-surrogate characters.
 _INVISIBLE = frozenset({"Cc", "Cf", "Cs"})
-_REPLY_PREFIXES = re.compile(r"^(?:(?:re|aw|antw)\s*:\s*)+", re.IGNORECASE)
+# Fillers that render blank but are not whitespace: Hangul fillers and the blank braille cell.
+_BLANK_LOOKING = frozenset("\u115f\u1160\u2800\u3164\uffa0")
+# Re:, Re[2]:, AW: (German), Antw:/Antwort: (Dutch, German), SV: (Nordic) and the
+# full-width "Re" with a full-width colon (East Asian clients); any case, spaces allowed
+# before the colon.
+_REPLY_PREFIX = re.compile(
+    r"(?:re(?:\[\d+\])?|aw|antw(?:ort)?|sv|\uff52\uff45)\s*[:\uff1a]", re.IGNORECASE
+)
 _NAME_MAX_CHARS = 64
 _NAME_PUNCTUATION = "'-\u2019"
+
+# Defanging: written so that applying it twice changes nothing.
+_HTTP_SCHEME = re.compile(r"http(s?)://", re.IGNORECASE)
+_WWW = re.compile(r"(www)\.", re.IGNORECASE)
+# A dot (or an IDNA full stop) between two letters, digits or hyphens: every dot inside a
+# host name or path, so nothing that reads as "label.label" stays clickable.
+_HOST_DOT = re.compile(r"(?<=[^\W_]|-)[.\u3002\uff0e\uff61](?=[^\W_]|-)")
 
 _GREETING = {Language.EN: "Hello", Language.DE: "Guten Tag"}
 _CLOSING = {Language.EN: "Best regards,", Language.DE: "Freundliche Grüße"}
@@ -61,15 +75,32 @@ def single_line(text: str) -> str:
     kept = (
         " " if ch.isspace() else ch
         for ch in text
-        if ch.isspace() or unicodedata.category(ch) not in _INVISIBLE
+        if ch.isspace() or (unicodedata.category(ch) not in _INVISIBLE and ch not in _BLANK_LOOKING)
     )
     return " ".join("".join(kept).split())
 
 
+def defang_links(text: str, *, strict: bool) -> str:
+    """The text with its links made unclickable for mail clients that linkify plain text.
+
+    Always: "http://" becomes "hxxp[:]//", "https://" becomes "hxxps[:]//", any other
+    "://" becomes "[:]//", and "www." becomes "www[.]". With ``strict`` (the message shows
+    phishing signs) every dot between two letters, digits or hyphens also becomes "[.]",
+    so bare host names such as "evil.example/login" are defanged as well.
+    """
+    text = _HTTP_SCHEME.sub(r"hxxp\1://", text).replace("://", "[:]//")
+    text = _WWW.sub(r"\1[.]", text)
+    return _HOST_DOT.sub("[.]", text) if strict else text
+
+
 def reply_subject(original_subject: str) -> str:
-    """The subject of a reply: one line, with exactly one "Re: " in front."""
-    rest = _REPLY_PREFIXES.sub("", single_line(original_subject), count=1)
-    return f"Re: {rest}" if rest else "Re:"
+    """The subject of a reply, on one line: kept as it is when it already starts with a
+    reply prefix, otherwise with "Re: " in front. Forward prefixes (Fwd:, WG:) do not count.
+    """
+    subject = single_line(original_subject)
+    if _REPLY_PREFIX.match(subject):
+        return subject
+    return f"Re: {subject}".rstrip()
 
 
 def render_template(

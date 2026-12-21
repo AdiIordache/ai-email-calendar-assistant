@@ -58,7 +58,9 @@ def test_only_the_greeting_depends_on_the_sender(
 def test_the_subject_is_one_clean_header_line(subject: str) -> None:
     result = reply_subject(subject)
 
-    assert result.startswith("Re:")
+    # Changed on purpose: an existing reply prefix (RE:, AW:, SV: ...) is kept as written,
+    # so the result starts with some reply prefix and gets no second one.
+    assert reply_subject(result) == result
     assert len(result) == len(result.strip())
     assert not any(unicodedata.category(ch) in {"Cc", "Cf", "Cs", "Zl", "Zp"} for ch in result)
     assert not any(ch.isspace() and ch != " " for ch in result)

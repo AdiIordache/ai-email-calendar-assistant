@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 
 import pytest
@@ -9,7 +10,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from assistant.domain.models import Language, TemplateId
-from assistant.domain.templates import render_template, reply_subject, single_line
+from assistant.domain.templates import defang_links, render_template, reply_subject, single_line
 
 MANAGER = "Max Mustermann"
 
@@ -46,6 +47,23 @@ def test_single_line_drops_control_and_invisible_format_characters() -> None:
     assert single_line("Pay\x00 now\u200b\u202e\ufeff\U000e0041") == "Pay now"
 
 
+BLANK_LOOKING = "\u3164\u2800\u115f\u1160\uffa0"
+
+
+def test_single_line_drops_characters_that_render_blank_but_are_not_whitespace() -> None:
+    assert single_line(f"Pay{BLANK_LOOKING} now\u3164") == "Pay now"
+    assert single_line(BLANK_LOOKING) == ""
+
+
+def test_a_blank_looking_character_cannot_hide_a_reply_prefix() -> None:
+    assert reply_subject("\u3164Re: Your offer") == "Re: Your offer"
+
+
+@given(st.text(alphabet=st.sampled_from([*BLANK_LOOKING, "a", " ", "\n"])))
+def test_single_line_never_keeps_a_blank_looking_character(text: str) -> None:
+    assert not set(BLANK_LOOKING) & set(single_line(text))
+
+
 @given(st.text())
 def test_single_line_never_contains_line_breaks_or_control_characters(text: str) -> None:
     result = single_line(text)
@@ -56,35 +74,125 @@ def test_single_line_never_contains_line_breaks_or_control_characters(text: str)
     assert "  " not in result
 
 
+# --------------------------------------------------------------------------- defanging
+
+# A host name with an optional path: two or more labels, the last of at least two letters.
+HOST_LIKE = re.compile(r"(?:[^\W_]|-)+(?:\.(?:[^\W_]|-)+)*\.[^\W\d_]{2,}")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("see https://evil.test/a", "see hxxps[:]//evil.test/a"),
+        ("HTTP://Evil.test", "hxxp[:]//Evil.test"),
+        ("hTtPs://x.test", "hxxps[:]//x.test"),
+        ("ftp://files.test", "ftp[:]//files.test"),
+        ("www.evil.test", "www[.]evil.test"),
+        ("WWW.Evil.test", "WWW[.]Evil.test"),
+        ("Meeting on Monday. See you", "Meeting on Monday. See you"),
+    ],
+)
+def test_links_are_always_defanged(text: str, expected: str) -> None:
+    assert defang_links(text, strict=False) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("log in at evil.test/login now", "log in at evil[.]test/login now"),
+        ("www.evil.test", "www[.]evil[.]test"),
+        (
+            "https://a.b-c.example.co.uk/x.html",
+            "hxxps[:]//a[.]b-c[.]example[.]co[.]uk/x[.]html",
+        ),
+        ("jane@evil.test", "jane@evil[.]test"),
+        ("bücher.de", "bücher[.]de"),
+        ("evil\u3002test and evil\uff0etest", "evil[.]test and evil[.]test"),
+        ("Monday. See you", "Monday. See you"),
+    ],
+)
+def test_with_a_security_reason_every_host_dot_is_defanged(text: str, expected: str) -> None:
+    assert defang_links(text, strict=True) == expected
+
+
+url_ish = st.lists(
+    st.one_of(
+        st.characters(),
+        st.sampled_from([*"ab.-/:w \u3002", "https://", "HTTP://", "www.", ".com", "[.]", "[:]//"]),
+    ),
+    max_size=40,
+).map("".join)
+
+
+@given(url_ish, st.booleans())
+def test_defanged_text_has_no_scheme_separator_and_is_stable(text: str, strict: bool) -> None:
+    result = defang_links(text, strict=strict)
+
+    assert "://" not in result
+    assert "www." not in result.lower()
+    assert defang_links(result, strict=strict) == result
+
+
+@given(url_ish)
+def test_strictly_defanged_text_has_no_host_with_a_bare_dot(text: str) -> None:
+    assert HOST_LIKE.search(defang_links(text, strict=True)) is None
+
+
 # --------------------------------------------------------------------------- subjects
+
+
+@pytest.mark.parametrize(
+    "original",
+    [
+        "Re: Your offer",
+        "RE: Your offer",
+        "re:Your offer",
+        "Re : Your offer",
+        "Re[2]: Your offer",
+        "RE[12]: Your offer",
+        "AW: Ihr Angebot",
+        "Aw : Ihr Angebot",
+        "Antwort: Ihr Angebot",
+        "Antw: Ihr Angebot",
+        "SV: Tilbud",
+        "\uff32\uff45\uff1a Angebot",  # full-width Re and colon
+        "\uff52\uff45\uff1aAngebot",  # full-width, lower case
+        "Re: AW: RE : Your offer",
+        "Re:",
+    ],
+)
+def test_a_subject_with_a_reply_prefix_is_kept_as_it_is(original: str) -> None:
+    assert reply_subject(original) == original
 
 
 @pytest.mark.parametrize(
     ("original", "expected"),
     [
         ("Your offer", "Re: Your offer"),
-        ("Re: Your offer", "Re: Your offer"),
-        ("RE: Your offer", "Re: Your offer"),
-        ("re:Your offer", "Re: Your offer"),
-        ("AW: Ihr Angebot", "Re: Ihr Angebot"),
-        ("Antw: Ihr Angebot", "Re: Ihr Angebot"),
-        ("Re: AW: RE : Your offer", "Re: Your offer"),
-        ("Reason: unknown", "Re: Reason: unknown"),
         ("Fwd: Your offer", "Re: Fwd: Your offer"),
+        ("Fw: Your offer", "Re: Fw: Your offer"),
+        ("WG: Ihr Angebot", "Re: WG: Ihr Angebot"),
+        ("Reason: unknown", "Re: Reason: unknown"),
+        ("Rex: unknown", "Re: Rex: unknown"),
+        ("Re Your offer", "Re: Re Your offer"),
         ("  Your\n offer\t now ", "Re: Your offer now"),
         ("", "Re:"),
-        ("Re:", "Re:"),
     ],
 )
-def test_reply_subject_prefixes_re_exactly_once(original: str, expected: str) -> None:
+def test_any_other_subject_gets_re_in_front(original: str, expected: str) -> None:
     assert reply_subject(original) == expected
 
 
-@given(st.text())
-def test_reply_subject_is_idempotent_and_single_line(original: str) -> None:
-    subject = reply_subject(original)
+def test_a_kept_prefix_still_gets_its_whitespace_collapsed() -> None:
+    assert reply_subject("  RE:\r\n  Your   offer ") == "RE: Your offer"
 
-    assert subject.startswith("Re:")
+
+@given(st.text())
+def test_reply_subject_never_stacks_prefixes_and_is_single_line(original: str) -> None:
+    subject = reply_subject(original)
+    clean = single_line(original)
+
+    assert subject in {clean, f"Re: {clean}".rstrip()}
     assert reply_subject(subject) == subject
     assert len(subject.splitlines()) == 1
 
