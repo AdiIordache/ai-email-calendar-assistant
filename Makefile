@@ -39,3 +39,6 @@ test: ## Run the test suite (store tests need TEST_DATABASE_URL, see test-db-up)
 	TEST_DATABASE_URL=$(TEST_DATABASE_URL) uv run pytest
 
 check: lint typecheck test ## Lint, type check and test
+
+# Cloud deployment targets (deploy, destroy, tunnel, ...) live next to the Terraform code.
+-include deploy/gcp/gcp.mk
