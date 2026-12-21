@@ -466,8 +466,8 @@ class FailoverLLM(LLMClient):
     may recover, so neither a request only the fallback rejects nor the fallback's open
     circuit may end or delay the retries. With both circuits open neither was asked, and the
     wait is the shorter one: either may be tried again then. After refused content only the
-    fallback can help, so then it is the other way round. ``on_failover`` receives a ``FailoverReason`` for each
-    request passed on, and cannot break the call.
+    fallback can help, so then it is the other way round. ``on_failover`` receives a
+    ``FailoverReason`` for each request passed on, and cannot break the call.
     """
 
     def __init__(

@@ -29,8 +29,9 @@ fails or its circuit is open, breaker `llm_fallback`, fallback endpoint. If both
 attempt fails with the primary's error, the fallback's as its cause, and Temporal tries again
 after the primary's wait: neither a request that only the fallback rejects nor the fallback's
 open circuit ends or delays the retries. With both circuits open the wait is the shorter of the
-two, because either endpoint may be tried again then. The exception is content the primary refused: then
-only the fallback can help, so its error counts, and when both refuse the step ends.
+two, because either endpoint may be tried again then. The exception is content the primary
+refused: then only the fallback can help, so its error counts, and when both refuse the step
+ends.
 
 ### Choosing the fallback
 
