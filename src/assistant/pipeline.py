@@ -10,27 +10,37 @@ by code in one place.
 
 from __future__ import annotations
 
-from datetime import datetime
+import json
+import re
+from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel
 
 from assistant.config import SchedulingConfig, Settings
+from assistant.domain import ids
+from assistant.domain.approval import render_approval_request, render_manager_notification
 from assistant.domain.guardrails import apply_guardrails
 from assistant.domain.models import (
+    Action,
     ActionPlan,
     ActionType,
+    ApprovalRequest,
+    CalendarEvent,
     Classification,
     Decision,
     DraftPurpose,
     Email,
     MeetingDetails,
     ModelUsage,
+    OutgoingEmail,
     ReplyDraft,
     Signals,
     SlotProposal,
+    TemplateId,
     TimeSlot,
 )
 from assistant.domain.policy import build_plan, refine_meeting_plan
+from assistant.domain.templates import render_template, reply_subject, single_line
 from assistant.llm.prompts import (
     build_classify_request,
     build_draft_request,
@@ -42,6 +52,18 @@ from assistant.scheduling.slots import propose_slot, search_window
 from assistant.scheduling.times import resolve_proposed_times
 
 NO_MEETING_DETAILS_NOTE = "no meeting details were extracted from the email"
+EVENT_SUMMARY_CHARS = 120
+EVENT_LOCATION_CHARS = 200
+
+# One address: no spaces, separators, brackets, quotes or second "@" (Gmail refuses the
+# rest anyway; refusing here keeps the error next to the decision).
+_ADDRESS = re.compile(r"[^\s@<>,;:\"()\[\]\\]+@[^\s@<>,;:\"()\[\]\\]+")
+# RFC 5322 msg-id with dot-atom-text on both sides of the "@".
+_ATOM = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
+_MESSAGE_ID = re.compile(rf"<{_ATOM}(?:\.{_ATOM})*@{_ATOM}(?:\.{_ATOM})*>")
+# "=?" opens an RFC 2047 encoded word, which mail software decodes inside any header, even
+# inside angle brackets: text copied from an email could otherwise carry an encoded CR/LF.
+_ENCODED_WORD = "=?"
 
 # --------------------------------------------------------------------------- results
 
@@ -169,6 +191,242 @@ async def draft(
     return Drafted(draft=parse_draft(response), usage=response.usage)
 
 
+# --------------------------------------------------------------------------- outgoing mail
+#
+# Recipients come from two places only: the parsed sender (``email.from_address``, never
+# Reply-To or an address in the text) and the configured manager. Subjects are one line,
+# reply headers carry only well-formed message ids, and every Message-ID is derived from
+# the email and the action, so a retried send is recognisable as a duplicate.
+
+
+def template_reply(
+    email: Email, decision: Decision, template: TemplateId, *, settings: Settings
+) -> OutgoingEmail:
+    """A fixed-text reply to the sender, in the sender's thread, marked as automatic."""
+    subject, body = _template_text(email, decision, template, settings)
+    return _reply(email, subject, body, "template_reply", auto_submitted=True, settings=settings)
+
+
+def drafted_reply(email: Email, reply: ReplyDraft, *, settings: Settings) -> OutgoingEmail:
+    """The approved model-written reply to the sender, in the sender's thread.
+
+    The model's subject is ignored (a reply in a thread keeps the thread's subject); the
+    body is sent as approved, with only its line endings normalised.
+    """
+    subject, body = _draft_text(email, reply)
+    return _reply(email, subject, body, "drafted_reply", auto_submitted=False, settings=settings)
+
+
+def manager_notification(email: Email, decision: Decision, *, settings: Settings) -> OutgoingEmail:
+    """The note telling the manager an urgent email arrived, in a new thread."""
+    subject, body = render_manager_notification(email, decision)
+    return _to_manager(email, subject, body, "notify_manager", settings=settings)
+
+
+def approval_request_mail(
+    request: ApprovalRequest,
+    email: Email,
+    decision: Decision,
+    proposal: SlotProposal | None,
+    *,
+    settings: Settings,
+) -> OutgoingEmail:
+    """The approval request for the manager, in a new thread, with the token in the subject."""
+    subject, body = render_approval_request(
+        request, email, decision, proposal, timezone=settings.manager_timezone
+    )
+    action = f"approval_request:{request.request_id}"
+    return _to_manager(email, subject, body, action, settings=settings)
+
+
+def _reply(
+    email: Email,
+    subject: str,
+    body: str,
+    action: str,
+    *,
+    auto_submitted: bool,
+    settings: Settings,
+) -> OutgoingEmail:
+    parent = email.rfc822_message_id if _is_message_id(email.rfc822_message_id) else None
+    references = [ref for ref in email.references if _is_message_id(ref)]
+    if parent is not None:
+        references.append(parent)
+    return OutgoingEmail(
+        to=_sender(email),
+        subject=subject,
+        body_text=body,
+        message_id=_message_id(email, action, settings),
+        thread_id=email.thread_id,
+        in_reply_to=parent,
+        references=list(dict.fromkeys(references)),
+        auto_submitted=auto_submitted,
+    )
+
+
+def _to_manager(
+    email: Email, subject: str, body: str, action: str, *, settings: Settings
+) -> OutgoingEmail:
+    manager = settings.manager_address
+    if not manager:
+        raise PermanentError("no manager address configured (MANAGER_EMAIL or GMAIL_ADDRESS)")
+    return OutgoingEmail(
+        to=manager,
+        subject=_header_text(subject),
+        body_text=body,
+        message_id=_message_id(email, action, settings),
+        auto_submitted=True,
+    )
+
+
+def _template_text(
+    email: Email, decision: Decision, template: TemplateId, settings: Settings
+) -> tuple[str, str]:
+    subject, body = render_template(
+        template,
+        decision.language,
+        sender_name=email.from_name,
+        manager_name=settings.manager_name,
+        original_subject=email.subject,
+    )
+    return _header_text(subject), body
+
+
+def _draft_text(email: Email, reply: ReplyDraft) -> tuple[str, str]:
+    body = reply.body.replace("\r\n", "\n").replace("\r", "\n")
+    return _header_text(reply_subject(email.subject)), body
+
+
+def _header_text(text: str) -> str:
+    """Header text that mail software cannot decode into something else (see _ENCODED_WORD).
+
+    Inserting a space cannot form a new "=?", so the result is safe and changing it again
+    leaves it as it is.
+    """
+    return text.replace(_ENCODED_WORD, "= ?")
+
+
+def _sender(email: Email) -> str:
+    """The parsed sender, the only outside address the system writes to or invites."""
+    address = email.from_address
+    if not address.isprintable() or _ENCODED_WORD in address or _ADDRESS.fullmatch(address) is None:
+        raise PermanentError("the sender address is not a single address that can be answered")
+    return address
+
+
+def _message_id(email: Email, action: str, settings: Settings) -> str:
+    local, at, domain = settings.gmail_address.rpartition("@")
+    try:
+        if not (local and at):
+            raise ValueError("no local part")
+        return ids.outgoing_message_id(email.message_id, action, domain)
+    except ValueError as err:
+        raise PermanentError("GMAIL_ADDRESS is not an address to build a Message-ID with") from err
+
+
+def _is_message_id(value: str | None) -> bool:
+    """A well-formed id that is safe in In-Reply-To and References."""
+    return (
+        value is not None
+        and _ENCODED_WORD not in value
+        and _MESSAGE_ID.fullmatch(value) is not None
+    )
+
+
+# --------------------------------------------------------------------------- approval
+
+
+def calendar_event(
+    email: Email, decision: Decision, slot: TimeSlot, *, settings: Settings
+) -> CalendarEvent:
+    """The event to create for ``slot``, inviting the sender and nobody else.
+
+    The id is derived from the message and the slot's start in UTC: a retry of the same
+    slot gets the same id (Calendar answers 409, which counts as success), while a slot
+    proposed again after a conflict gets a new one.
+    """
+    _require_aware(slot.start, "the slot start")
+    _require_aware(slot.end, "the slot end")
+    meeting = decision.meeting
+    key = json.dumps([email.message_id, slot.start.astimezone(UTC).isoformat()])
+    topic = _one_line(meeting.topic if meeting else "", EVENT_SUMMARY_CHARS)
+    location = _one_line(meeting.location or "" if meeting else "", EVENT_LOCATION_CHARS)
+    return CalendarEvent(
+        event_id=ids.calendar_event_id(key),
+        summary=topic or _one_line(email.subject, EVENT_SUMMARY_CHARS) or "Meeting",
+        start=slot.start,
+        end=slot.end,
+        timezone=settings.manager_timezone,
+        attendees=[_sender(email)],
+        location=location or None,
+    )
+
+
+def build_approval_request(
+    email: Email,
+    decided: Decided,
+    drafted: Drafted | None,
+    *,
+    request_id: str,
+    token: str,
+    workflow_id: str,
+    now: datetime,
+    settings: Settings,
+) -> ApprovalRequest:
+    """The request for the plan's gated actions, holding exactly what will be done.
+
+    The reply text is the text that will be sent (the reply subject, not the model's;
+    for a gated template, the rendered template), and the event is the one that will be
+    created. PermanentError when there is nothing to approve or a piece is missing.
+    """
+    _require_aware(now, "now")
+    gated = decided.plan.gated()
+    if not gated:
+        raise PermanentError("the plan has nothing that needs approval")
+    subject, body = _gated_reply_text(email, decided, drafted, gated, settings)
+    return ApprovalRequest(
+        request_id=request_id,
+        token=token,
+        message_id=email.message_id,
+        workflow_id=workflow_id,
+        summary=decided.decision.summary,
+        actions=gated,
+        draft_subject=subject,
+        draft_body=body,
+        event=_gated_event(email, decided, gated, settings),
+        created_at=now,
+        expires_at=now + timedelta(hours=settings.approval_expiry_hours),
+    )
+
+
+def _gated_reply_text(
+    email: Email,
+    decided: Decided,
+    drafted: Drafted | None,
+    gated: list[Action],
+    settings: Settings,
+) -> tuple[str | None, str | None]:
+    for action in gated:
+        if action.type is ActionType.SEND_DRAFTED_REPLY:
+            if drafted is None:
+                raise PermanentError("the plan sends a drafted reply but no draft was written")
+            return _draft_text(email, drafted.draft)
+        if action.type is ActionType.SEND_TEMPLATE_REPLY and action.template is not None:
+            return _template_text(email, decided.decision, action.template, settings)
+    return None, None
+
+
+def _gated_event(
+    email: Email, decided: Decided, gated: list[Action], settings: Settings
+) -> CalendarEvent | None:
+    if all(action.type is not ActionType.CREATE_CALENDAR_EVENT for action in gated):
+        return None
+    slot = decided.proposal.slot if decided.proposal else None
+    if slot is None:
+        raise PermanentError("the plan creates a calendar event but no free slot was found")
+    return calendar_event(email, decided.decision, slot, settings=settings)
+
+
 # --------------------------------------------------------------------------- helpers
 
 
@@ -176,3 +434,9 @@ def _require_aware(value: datetime, name: str) -> None:
     """A naive datetime is a caller's bug that no retry can fix."""
     if value.utcoffset() is None:
         raise PermanentError(f"{name} must be timezone-aware")
+
+
+def _one_line(text: str, limit: int) -> str:
+    """Outside text on one line, invisible characters removed, at most ``limit`` long."""
+    flat = single_line(text)
+    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "\u2026"
