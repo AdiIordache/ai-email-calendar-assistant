@@ -17,13 +17,25 @@ from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletion
 
 from assistant.domain.models import LLMRequest, LLMResponse, ModelUsage
-from assistant.llm.schema import (
-    is_transient_status,
-    output_token_ceiling,
-    parse_json_object,
-    provider_text,
+from assistant.llm.errors import QUOTA, status_error
+from assistant.llm.schema import output_token_ceiling, parse_json_object, provider_text
+from assistant.ports import ContentRefusedError, PermanentError, TransientError
+
+# 429 codes (or types) that mean the money or quota is used up, not a passing rate limit.
+QUOTA_CODES = frozenset(
+    {
+        "insufficient_quota",
+        "billing_hard_limit_reached",
+        "credit_balance_exhausted",
+        "organization_spend_limit_exceeded",
+        "project_spend_limit_exceeded",
+        "api_key_spend_limit_exceeded",
+        "organization_usage_limit_exceeded",
+    }
 )
-from assistant.ports import PermanentError, TransientError
+# Azure answers a prompt its content filter blocks with 400, code content_filter.
+AZURE_FILTER_CODE = "content_filter"
+AZURE_FILTER_INNER_CODE = "ResponsibleAIPolicyViolation"
 
 
 class OpenAILLMClient:
@@ -67,9 +79,13 @@ class OpenAILLMClient:
                 f"{provider}: {type(exc).__name__}: {provider_text(exc.message)}"
             ) from exc
         except openai.APIStatusError as exc:
-            error = TransientError if is_transient_status(exc.status_code) else PermanentError
-            raise error(
-                f"{provider}: HTTP {exc.status_code}: {provider_text(exc.message)}"
+            raise status_error(
+                provider,
+                exc.status_code,
+                exc.message,
+                exc.response.headers,
+                problem=_problem(exc),
+                refused=_filtered(exc),
             ) from exc
         except openai.OpenAIError as exc:
             raise PermanentError(f"{provider}: {type(exc).__name__}: {provider_text(exc)}") from exc
@@ -91,20 +107,35 @@ class OpenAILLMClient:
         )
 
 
+def _problem(exc: openai.APIStatusError) -> str | None:
+    """An exhausted quota or spend limit, which only a person can lift."""
+    if exc.status_code == 429 and (exc.code in QUOTA_CODES or exc.type in QUOTA_CODES):
+        return QUOTA
+    return None
+
+
+def _filtered(exc: openai.APIStatusError) -> bool:
+    if exc.status_code != 400:
+        return False
+    inner = exc.body.get("innererror") if isinstance(exc.body, dict) else None
+    inner_code = inner.get("code") if isinstance(inner, dict) else None
+    return exc.code == AZURE_FILTER_CODE or inner_code == AZURE_FILTER_INNER_CODE
+
+
 def _answer(completion: ChatCompletion, provider: str) -> dict[str, Any]:
     """The JSON answer; only a completion that stopped normally is parsed."""
     if not completion.choices:
         raise PermanentError(f"{provider}: the answer has no choices")
     choice = completion.choices[0]
     if choice.message.refusal:
-        raise PermanentError(f"{provider}: the model refused to answer")
+        raise ContentRefusedError(f"{provider}: the model refused to answer")
     match choice.finish_reason:
         case "stop":
             pass
         case "length":
             raise PermanentError(f"{provider}: the answer was truncated at the output limit")
         case "content_filter":
-            raise PermanentError(f"{provider}: the answer was blocked by the content filter")
+            raise ContentRefusedError(f"{provider}: the answer was blocked by the content filter")
         case other:
             raise PermanentError(f"{provider}: unexpected finish reason {other!r}")
     if choice.message.content is None:
