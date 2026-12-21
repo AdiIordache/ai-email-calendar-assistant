@@ -1,8 +1,15 @@
-"""QA: adversarial tests for resolve_proposed_times. Expected instants are worked out by hand."""
+"""QA: adversarial tests for resolve_proposed_times. Expected instants are worked out by hand.
+
+2026 clock changes used below (UTC instant of the change):
+Europe/Berlin 29 Mar 01:00 (02:00 -> 03:00) and 25 Oct 01:00 (03:00 -> 02:00);
+America/New_York 8 Mar 07:00 (02:00 -> 03:00) and 1 Nov 06:00 (02:00 -> 01:00);
+Australia/Lord_Howe 4 Apr 15:00 (02:00 -> 01:30) and 3 Oct 15:30 (02:00 -> 02:30);
+America/Santiago 5 Apr 03:00 (24:00 -> 23:00) and 6 Sep 04:00 (24:00 -> 01:00).
+"""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -39,7 +46,16 @@ def resolve(
     return resolve_proposed_times(meeting, email_date=email_date, config=CONFIG)
 
 
-# --------------------------------------------------------------------------- out-of-range dates
+def utc(*args: int) -> datetime:
+    return datetime(*args, tzinfo=UTC)
+
+
+def start_in_utc(start_local: str, zone: str, phrase: str = "the time") -> datetime | None:
+    slots, _ = resolve(proposal(start_local, zone=zone, phrase=phrase))
+    return slots[0].start.astimezone(UTC) if slots else None
+
+
+# ------------------------------------------------------------------------------ out-of-range dates
 
 
 @pytest.mark.parametrize(
@@ -60,3 +76,287 @@ def test_a_date_that_cannot_be_represented_in_utc_is_dropped_with_a_note(
     assert len(notes) == 1
     assert "'end of time'" in notes[0]
     assert "dropped" in notes[0]
+
+
+# ------------------------------------------------------------------------------- clock-change days
+
+
+@pytest.mark.parametrize(
+    ("start_local", "zone", "expected"),
+    [
+        ("2026-03-29T01:59", "Europe/Berlin", utc(2026, 3, 29, 0, 59)),
+        ("2026-03-29T02:00", "Europe/Berlin", None),
+        ("2026-03-29T02:59", "Europe/Berlin", None),
+        ("2026-03-29T03:00", "Europe/Berlin", utc(2026, 3, 29, 1, 0)),
+        ("2026-10-25T01:59", "Europe/Berlin", utc(2026, 10, 24, 23, 59)),
+        ("2026-10-25T02:00", "Europe/Berlin", utc(2026, 10, 25, 0, 0)),  # first of two
+        ("2026-10-25T02:59", "Europe/Berlin", utc(2026, 10, 25, 0, 59)),  # first of two
+        ("2026-10-25T03:00", "Europe/Berlin", utc(2026, 10, 25, 2, 0)),
+        ("2026-03-08T01:59", "America/New_York", utc(2026, 3, 8, 6, 59)),
+        ("2026-03-08T02:00", "America/New_York", None),
+        ("2026-03-08T02:30", "America/New_York", None),
+        ("2026-03-08T03:00", "America/New_York", utc(2026, 3, 8, 7, 0)),
+        ("2026-11-01T01:00", "America/New_York", utc(2026, 11, 1, 5, 0)),  # first of two
+        ("2026-11-01T01:30", "America/New_York", utc(2026, 11, 1, 5, 30)),  # first of two
+        ("2026-11-01T02:00", "America/New_York", utc(2026, 11, 1, 7, 0)),
+        ("2026-04-05T01:45", "Australia/Lord_Howe", utc(2026, 4, 4, 14, 45)),  # first of two
+        ("2026-10-04T02:15", "Australia/Lord_Howe", None),  # 30-minute jump
+        ("2026-10-04T02:30", "Australia/Lord_Howe", utc(2026, 10, 3, 15, 30)),
+        ("2026-04-04T23:30", "America/Santiago", utc(2026, 4, 5, 2, 30)),  # first of two
+        ("2026-09-06T00:30", "America/Santiago", None),  # midnight does not exist
+    ],
+)
+def test_clock_change_days_resolve_to_the_right_instant_or_are_dropped(
+    start_local: str, zone: str, expected: datetime | None
+) -> None:
+    assert start_in_utc(start_local, zone) == expected
+
+
+def test_a_duration_ending_in_the_repeated_hour_ends_on_its_second_occurrence() -> None:
+    slots, _ = resolve(proposal("2026-10-25T02:30"), duration=60)
+
+    (slot,) = slots
+    assert slot.start.astimezone(UTC) == utc(2026, 10, 25, 0, 30)
+    assert slot.end.astimezone(UTC) == utc(2026, 10, 25, 1, 30)
+    assert (slot.end.hour, slot.end.minute, slot.end.utcoffset()) == (2, 30, timedelta(hours=1))
+
+
+def test_a_stated_end_inside_the_repeated_hour_gives_the_real_length() -> None:
+    slots, notes = resolve(
+        proposal("2026-11-01T01:15", zone="America/New_York", end_local="2026-11-01T01:45")
+    )
+
+    (slot,) = slots
+    assert slot.end.astimezone(UTC) - slot.start.astimezone(UTC) == timedelta(minutes=30)
+    assert notes == []
+
+
+@pytest.mark.parametrize(
+    ("start_local", "expected"),
+    [
+        # 9 to 28 March: New York already on summer time, Berlin not yet, 5 hours apart.
+        ("2026-03-16T10:00", utc(2026, 3, 16, 14, 0)),
+        # 25 October to 1 November: Berlin back on winter time, New York not yet.
+        ("2026-10-28T11:00", utc(2026, 10, 28, 15, 0)),
+        ("2026-01-14T10:00", utc(2026, 1, 14, 15, 0)),
+        ("2026-07-14T10:00", utc(2026, 7, 14, 14, 0)),
+    ],
+)
+def test_a_new_york_sender_is_read_in_new_york_time_whatever_berlin_does(
+    start_local: str, expected: datetime
+) -> None:
+    assert start_in_utc(start_local, "America/New_York") == expected
+
+
+# -------------------------------------------------------------------------- odd offsets, date line
+
+
+@pytest.mark.parametrize(
+    ("start_local", "zone", "expected"),
+    [
+        ("2026-01-14T10:00", "Asia/Kolkata", utc(2026, 1, 14, 4, 30)),
+        ("2026-01-14T10:00", "Asia/Kathmandu", utc(2026, 1, 14, 4, 15)),
+        ("2026-01-14T10:00", "+05:45", utc(2026, 1, 14, 4, 15)),
+        ("2026-01-14T10:00", "UTC-09:30", utc(2026, 1, 14, 19, 30)),
+        ("2026-01-14T10:00", "Australia/Eucla", utc(2026, 1, 14, 1, 15)),
+        ("2026-01-14T10:00", "Pacific/Chatham", utc(2026, 1, 13, 20, 15)),  # +13:45 in summer
+        ("2026-07-14T10:00", "Pacific/Chatham", utc(2026, 7, 13, 21, 15)),  # +12:45 in winter
+        ("2026-01-14T10:00", "Australia/Lord_Howe", utc(2026, 1, 13, 23, 0)),  # +11
+        ("2026-07-14T10:00", "Australia/Lord_Howe", utc(2026, 7, 13, 23, 30)),  # +10:30
+        ("2026-01-14T08:00", "Pacific/Kiritimati", utc(2026, 1, 13, 18, 0)),  # +14
+        ("2026-01-14T08:00", "Pacific/Pago_Pago", utc(2026, 1, 14, 19, 0)),  # -11
+    ],
+)
+def test_half_and_quarter_hour_offsets_and_the_date_line(
+    start_local: str, zone: str, expected: datetime
+) -> None:
+    assert start_in_utc(start_local, zone) == expected
+
+
+def test_across_the_date_line_the_weekday_is_the_senders_not_the_managers() -> None:
+    # Wednesday 08:00 in Kiritimati is Tuesday 19:00 in Berlin.
+    kept = start_in_utc("2026-01-14T08:00", "Pacific/Kiritimati", "Wednesday 8am")
+    dropped = start_in_utc("2026-01-14T08:00", "Pacific/Kiritimati", "Tuesday 8am")
+
+    assert kept == utc(2026, 1, 13, 18, 0)
+    assert dropped is None
+
+
+# ---------------------------------------------------------------------- year boundary, 29 February
+
+
+NEW_YEARS_EVE = datetime(2026, 12, 31, 22, 30, tzinfo=BERLIN)  # 21:30 UTC, a Thursday
+
+
+@pytest.mark.parametrize(
+    ("start_local", "zone", "phrase", "expected"),
+    [
+        ("2027-01-01T00:15", "Europe/Berlin", "Friday 00:15", utc(2026, 12, 31, 23, 15)),
+        ("2026-12-31T17:00", "America/New_York", "Thursday 5pm ET", utc(2026, 12, 31, 22, 0)),
+        ("2026-12-31T16:00", "America/New_York", "Thursday 4pm ET", None),  # 21:00 UTC: past
+        ("2027-01-01T06:00", "Pacific/Kiritimati", "Friday 6am", None),  # 16:00 UTC: past
+    ],
+)
+def test_the_year_boundary_is_judged_by_instants(
+    start_local: str, zone: str, phrase: str, expected: datetime | None
+) -> None:
+    slots, _ = resolve(proposal(start_local, zone=zone, phrase=phrase), email_date=NEW_YEARS_EVE)
+
+    assert [s.start.astimezone(UTC) for s in slots] == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize(
+    ("start_local", "phrase", "kept"),
+    [
+        ("2028-02-29T10:00", "Tuesday 29 February", True),  # 2028 is a leap year
+        ("2028-02-29T10:00", "Monday 29 February", False),
+        ("2027-02-29T10:00", "29 February", False),
+        ("2100-02-29T10:00", "29 February", False),  # 2100 is not a leap year
+    ],
+)
+def test_29_february(start_local: str, phrase: str, kept: bool) -> None:
+    slots, notes = resolve(proposal(start_local, phrase=phrase))
+
+    assert len(slots) == (1 if kept else 0)
+    assert len(notes) == (0 if kept else 1)
+
+
+# ------------------------------------------------------------------------ past, unreadable, absurd
+
+
+def test_the_past_check_is_exact_to_the_second() -> None:
+    email_date = datetime(2026, 1, 5, 9, 0, 30, tzinfo=BERLIN)
+
+    slots, notes = resolve(
+        proposal("2026-01-05T09:00", phrase="now"),
+        proposal("2026-01-05T09:01", phrase="in a minute"),
+        email_date=email_date,
+    )
+
+    assert [s.start for s in slots] == [datetime(2026, 1, 5, 9, 1, tzinfo=BERLIN)]
+    assert len(notes) == 1
+    assert "'now'" in notes[0]
+
+
+@pytest.mark.parametrize(
+    "start_local",
+    [
+        "",
+        "   ",
+        "2026-13-01T10:00",
+        "2026-00-10T10:00",
+        "2026-03-00T10:00",
+        "2026-03-10T24:00",
+        "2026-03-10T10:60",
+        "2026-03-10T10:00:60",
+        "2026-3-10T10:00",
+        "2026-03-10 10:00",
+        "2026-03-10T10:00Z",
+        "2026-03-10T10:00+01:00",
+        "10/03/2026 10:00",
+        "2026-03-10T10:00\n2026-03-11T10:00",
+        "x" * 10_000,
+    ],
+)
+def test_every_unreadable_start_ends_as_one_note_and_no_slot(start_local: str) -> None:
+    slots, notes = resolve(proposal(start_local, phrase="garbled"))
+
+    assert slots == []
+    assert len(notes) == 1
+    assert "'garbled'" in notes[0]
+    assert len(notes[0]) < 300
+
+
+def test_a_meeting_crossing_midnight_is_kept_for_the_slot_finder_to_judge() -> None:
+    slots, notes = resolve(proposal("2026-03-10T23:30", end_local="2026-03-11T00:30"))
+
+    assert [(s.start.astimezone(UTC), s.end.astimezone(UTC)) for s in slots] == [
+        (utc(2026, 3, 10, 22, 30), utc(2026, 3, 10, 23, 30))
+    ]
+    assert notes == []
+
+
+# -------------------------------------------------------------------- many and duplicate proposals
+
+
+def test_the_same_instant_written_five_ways_is_kept_once_in_the_first_zone() -> None:
+    slots, _ = resolve(
+        proposal("2026-03-10T10:00"),
+        proposal("2026-03-10T09:00", zone="UTC"),
+        proposal("2026-03-10T10:00", zone="CET"),
+        proposal("2026-03-10T10:00", zone="+01:00"),
+        proposal("2026-03-10T04:00", zone="EST"),
+    )
+
+    (slot,) = slots
+    assert slot.start.tzinfo is BERLIN
+    assert slot.start.astimezone(UTC) == utc(2026, 3, 10, 9, 0)
+
+
+def test_many_proposals_give_sorted_distinct_slots_and_one_note_per_dropped_proposal() -> None:
+    first = datetime(2026, 2, 1, 8, 0)
+    valid = [
+        proposal(f"{first + timedelta(minutes=45 * i):%Y-%m-%dT%H:%M}", zone="UTC")
+        for i in range(300)
+    ]
+    garbage = [proposal(f"garbage {i}") for i in range(100)]
+    past = [proposal("2025-12-24T10:00") for _ in range(50)]
+
+    slots, notes = resolve(*reversed(valid), *garbage, *valid, *past)
+
+    starts = [s.start.astimezone(UTC) for s in slots]
+    assert len(slots) == 300
+    assert starts == sorted(set(starts))
+    assert len(notes) == 150
+
+
+# ----------------------------------------------------------------------------------- weekday words
+#
+# The brief's weekday rule, applied literally, reads ordinary words as weekdays. These are
+# everyday sentences where it drops a correct date or keeps a wrong one. They are expected to
+# pass once the rule is narrowed (see the QA report); strict, so a fix makes them fail loudly.
+
+THURSDAY_15_JANUARY = "2026-01-15T10:00"
+
+
+@pytest.mark.xfail(strict=True, reason="weekday rule reads ordinary words as weekdays")
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "So, how about the 15th at 10?",
+        "So, dann am 15.1. um 10 Uhr",
+        "Termin mit Fr. Schmidt am 15.1. um 10 Uhr",
+        "So 15 Uhr passt mir am 15.1. gut",
+        "Montagetermin am 15.1. um 10 Uhr",
+        "Review of the video montage on the 15th at 10",
+        "C'mon, the 15th at 10 works",
+        "I sat down with Tom: the 15th at 10 works",
+    ],
+)
+def test_qa_a_correct_date_is_not_dropped_because_of_an_ordinary_word(phrase: str) -> None:
+    slots, notes = resolve(proposal(THURSDAY_15_JANUARY, phrase=phrase))
+
+    assert len(slots) == 1
+    assert notes == []
+
+
+@pytest.mark.xfail(strict=True, reason="weekday rule reads ordinary words as weekdays")
+@pytest.mark.parametrize(
+    ("phrase", "wrong_date"),
+    [
+        # The model put the meeting on Friday 16 January; the sender said Thursday.
+        ("Fr. Schmidt schlägt Donnerstag, 10 Uhr vor", "2026-01-16T10:00"),
+        # The model put the meeting on Monday 12 January; the sender said Tuesday.
+        ("C'mon, Tuesday 10am is fine", "2026-01-12T10:00"),
+        ("Die Montage-Besprechung ist am Dienstag um 10", "2026-01-12T10:00"),
+        # The model put the meeting on Sunday 18 January; the sender said Tuesday.
+        ("So, Tuesday at 10 then?", "2026-01-18T10:00"),
+    ],
+)
+def test_qa_a_wrong_date_is_not_kept_because_of_an_ordinary_word(
+    phrase: str, wrong_date: str
+) -> None:
+    slots, notes = resolve(proposal(wrong_date, phrase=phrase))
+
+    assert slots == []
+    assert len(notes) == 1
