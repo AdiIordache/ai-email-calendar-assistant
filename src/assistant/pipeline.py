@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel
@@ -82,6 +84,9 @@ KEPT_HEADERS = frozenset(
 BODY_CUT_MARKER = "\n[the rest of this message was cut by the assistant]"
 # Bounds for the trimmed copy; together they keep it far below Temporal's payload limit.
 _HEADER_CHARS = 2000  # per kept header, all its instances together
+# The receiving server's own Authentication-Results grows with the number of signatures the
+# sender adds, and the DMARC result comes last, so it gets more room than any other header.
+_AUTH_RESULTS_CHARS = 32000
 _SUBJECT_CHARS = 1000
 _NAME_CHARS = 200  # display name, each attachment name
 _URL_CHARS = 1000
@@ -135,13 +140,14 @@ async def classify(
     email: Email, signals: Signals, *, llm: LLMClient, settings: Settings
 ) -> Classified:
     """Model call 1. Errors from the model propagate unchanged (the caller retries)."""
-    request = build_classify_request(
-        email,
-        signals,
-        manager_name=settings.manager_name,
-        manager_timezone=settings.manager_timezone,
-        working_hours=(settings.working_hours_start, settings.working_hours_end),
-    )
+    with _dates_in_range():
+        request = build_classify_request(
+            email,
+            signals,
+            manager_name=settings.manager_name,
+            manager_timezone=settings.manager_timezone,
+            working_hours=(settings.working_hours_start, settings.working_hours_end),
+        )
     response = await llm.complete(request)
     return Classified(classification=parse_classification(response), usage=response.usage)
 
@@ -200,11 +206,15 @@ async def _find_slot(
     _require_aware(email.date, "the email date")
     candidates: list[TimeSlot] = []
     notes = [NO_MEETING_DETAILS_NOTE]
-    if meeting is not None:
-        candidates, notes = resolve_proposed_times(meeting, email_date=email.date, config=config)
-    start, end = search_window(candidates, now=now, config=config)
+    with _dates_in_range():
+        if meeting is not None:
+            candidates, notes = resolve_proposed_times(
+                meeting, email_date=email.date, config=config
+            )
+        start, end = search_window(candidates, now=now, config=config)
     busy = await calendar.list_events(start, end)
-    proposal = propose_slot(candidates, busy, now=now, config=config)
+    with _dates_in_range():
+        proposal = propose_slot(candidates, busy, now=now, config=config)
     return proposal.model_copy(update={"notes": [*notes, *proposal.notes]})
 
 
@@ -218,14 +228,15 @@ async def draft(
     settings: Settings,
 ) -> Drafted:
     """Model call 2, only for an approval-gated reply. Errors propagate unchanged."""
-    request = build_draft_request(
-        email,
-        decision,
-        purpose,
-        proposal=proposal,
-        manager_name=settings.manager_name,
-        manager_timezone=settings.manager_timezone,
-    )
+    with _dates_in_range():
+        request = build_draft_request(
+            email,
+            decision,
+            purpose,
+            proposal=proposal,
+            manager_name=settings.manager_name,
+            manager_timezone=settings.manager_timezone,
+        )
     response = await llm.complete(request)
     return Drafted(draft=parse_draft(response), usage=response.usage)
 
@@ -423,6 +434,10 @@ def build_approval_request(
     gated = decided.plan.gated()
     if not gated:
         raise PermanentError("the plan has nothing that needs approval")
+    try:
+        expires_at = now + timedelta(hours=settings.approval_expiry_hours)
+    except (OverflowError, ValueError) as err:
+        raise PermanentError("APPROVAL_EXPIRY_HOURS is not a usable duration") from err
     subject, body = _gated_reply_text(email, decided, drafted, gated, settings)
     return ApprovalRequest(
         request_id=request_id,
@@ -435,7 +450,7 @@ def build_approval_request(
         draft_body=body,
         event=_gated_event(email, decided, gated, settings),
         created_at=now,
-        expires_at=now + timedelta(hours=settings.approval_expiry_hours),
+        expires_at=expires_at,
     )
 
 
@@ -504,8 +519,8 @@ def audit_entry(
 
 
 def _audit_labels(decided: Decided) -> list[str]:
-    """The label names, without the prefix, including NeedsReview when the policy handed
-    the message to the manager (the plan's label action carries it, the decision not)."""
+    """The label names the plan applies, without the prefix. NeedsReview is read from the
+    plan: the policy also adds it when it hands a message to the manager, and never to spam."""
     applied = [
         label
         for action in decided.plan.actions
@@ -513,10 +528,8 @@ def _audit_labels(decided: Decided) -> list[str]:
         for label in action.add_labels
     ]
     # Label names may carry the configured prefix, so match on the ending.
-    handed_off = any(label.endswith(NEEDS_REVIEW_LABEL) for label in applied)
-    decision = decided.decision
-    needs_review = decision.needs_review or handed_off
-    return label_names(decision.model_copy(update={"needs_review": needs_review}))
+    needs_review = any(label.endswith(NEEDS_REVIEW_LABEL) for label in applied)
+    return label_names(decided.decision.model_copy(update={"needs_review": needs_review}))
 
 
 # --------------------------------------------------------------------------- trimmed copy
@@ -553,7 +566,7 @@ def trim_email(email: Email, *, body_chars: int = 20000, max_links: int = 50) ->
                 name[:_NAME_CHARS] for name in email.attachment_names[:_MAX_ATTACHMENTS]
             ],
             "headers": {
-                name: _trimmed_header(value)
+                name: _trimmed_header(name, value)
                 for name, value in email.headers.items()
                 if name in KEPT_HEADERS
             },
@@ -593,20 +606,23 @@ def _trimmed_addresses(addresses: list[str]) -> list[str]:
     return [address for address in addresses if len(address) <= _ADDRESS_CHARS][:_MAX_RECIPIENTS]
 
 
-def _trimmed_header(value: str) -> str:
+def _trimmed_header(name: str, value: str) -> str:
     """Whole header instances (one per line, in order) while they fit the budget.
 
-    The receiving server's own instance comes first, so it is kept whole; only instances
-    below it, which the sender could have written anyway, are dropped.
+    The receiving server's own instance comes first, so it is kept (whole up to a larger
+    bound for Authentication-Results); only instances below it, which the sender could have
+    written anyway, are dropped.
     """
-    kept: list[str] = []
-    size = 0
-    for line in value.split("\n"):
-        size += len(line) + (1 if kept else 0)
+    first, *others = value.split("\n")
+    cap = _AUTH_RESULTS_CHARS if name == "authentication-results" else _HEADER_CHARS
+    kept = [first[:cap]]
+    size = len(kept[0])
+    for line in others:
+        size += len(line) + 1
         if size > _HEADER_CHARS:
             break
         kept.append(line)
-    return "\n".join(kept) if kept else value[:_HEADER_CHARS]
+    return "\n".join(kept)
 
 
 # --------------------------------------------------------------------------- helpers
@@ -616,6 +632,16 @@ def _require_aware(value: datetime, name: str) -> None:
     """A naive datetime is a caller's bug that no retry can fix."""
     if value.utcoffset() is None:
         raise PermanentError(f"{name} must be timezone-aware")
+
+
+@contextmanager
+def _dates_in_range() -> Iterator[None]:
+    """A date at the edge of what datetime can hold (the sender writes the Date header and
+    the proposed times) fails for good: retrying the step would never help."""
+    try:
+        yield
+    except OverflowError as err:
+        raise PermanentError("a date in the email is out of range") from err
 
 
 def _one_line(text: str, limit: int) -> str:
