@@ -1,0 +1,77 @@
+INFO:     Started server process [50764]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:63894 (Press CTRL+C to quit)
+INFO:     127.0.0.1:51049 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "HEAD / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /emails HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /emails?page=2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /emails?outcome=failed HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /emails?label=URGENT HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /emails?outcome=completed&label=INFO_ONLY HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /emails/18c2f0a1b2c3d401 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /emails/18c2f0a1b2c3d402 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /emails/18c2f0a1b2c3d403 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /emails/18c2f0a1b2c3d404 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /emails/odd%252Fid%20with%20space%2Fand%3Fquery%23frag HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /emails/line%0Abreak-id HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /emails/unknown-id HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:51049 - "GET /emails/%3Cscript%3Ealert%289%29%3C%2Fscript%3E HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:51049 - "GET /emails?page=0 HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:51049 - "GET /emails?label=%3Cscript%3E HTTP/1.1" 400 Bad Request
+INFO:     127.0.0.1:51049 - "GET /approvals HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /readyz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /static/dashboard.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /docs HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:51049 - "GET /openapi.json HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:51049 - "POST / HTTP/1.1" 405 Method Not Allowed
+INFO:     127.0.0.1:51049 - "DELETE /emails/18c2f0a1b2c3d401 HTTP/1.1" 405 Method Not Allowed
+INFO:     127.0.0.1:51049 - "OPTIONS /approvals HTTP/1.1" 405 Method Not Allowed
+INFO:     127.0.0.1:51052 - "HEAD / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /emails/18c2f0a1b2c3d404 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51049 - "GET /metrics HTTP/1.1" 200 OK
+error connecting in 'pool-1': connection failed: connection to server at "127.0.0.1", port 63893 failed: server closed the connection unexpectedly
+	This probably means the server terminated abnormally
+	before or while processing the request.
+error connecting in 'pool-1': connection failed: connection to server at "127.0.0.1", port 63893 failed: server closed the connection unexpectedly
+	This probably means the server terminated abnormally
+	before or while processing the request.
+error connecting in 'pool-1': connection failed: connection to server at "127.0.0.1", port 63893 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+error connecting in 'pool-1': connection failed: connection to server at "127.0.0.1", port 63893 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+error connecting in 'pool-1': connection failed: connection to server at "127.0.0.1", port 63893 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+error connecting in 'pool-1': connection failed: connection to server at "127.0.0.1", port 63893 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+health check failed: TransientError: get_cursor failed: PoolTimeout: couldn't get a connection after 5.00 sec
+INFO:     127.0.0.1:51157 - "GET /healthz HTTP/1.1" 503 Service Unavailable
+error connecting in 'pool-1': connection failed: connection to server at "127.0.0.1", port 63893 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+error connecting in 'pool-1': connection failed: connection to server at "127.0.0.1", port 63893 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+store unavailable for GET '/': TransientError: list_audit failed: PoolTimeout: couldn't get a connection after 5.00 sec
+INFO:     127.0.0.1:51157 - "GET / HTTP/1.1" 503 Service Unavailable
+error connecting in 'pool-1': connection failed: connection to server at "127.0.0.1", port 63893 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+store unavailable for GET '/emails/18c2f0a1b2c3d401': TransientError: get_audit failed: PoolTimeout: couldn't get a connection after 5.00 sec
+INFO:     127.0.0.1:51157 - "GET /emails/18c2f0a1b2c3d401 HTTP/1.1" 503 Service Unavailable
+error connecting in 'pool-1': connection failed: connection to server at "127.0.0.1", port 63893 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+store unavailable for GET '/approvals': TransientError: list_approvals failed: PoolTimeout: couldn't get a connection after 5.00 sec
+INFO:     127.0.0.1:51157 - "GET /approvals HTTP/1.1" 503 Service Unavailable
+health check failed: TransientError: get_cursor failed: PoolTimeout: couldn't get a connection after 5.00 sec
+INFO:     127.0.0.1:52327 - "GET /healthz HTTP/1.1" 503 Service Unavailable
+INFO:     127.0.0.1:52327 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52327 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53631 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53631 - "GET /static/dashboard.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53631 - "GET /favicon.ico HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:54798 - "GET /emails HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54798 - "GET /favicon.ico HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:54798 - "GET /emails/18c2f0a1b2c3d404 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54798 - "GET /favicon.ico HTTP/1.1" 404 Not Found

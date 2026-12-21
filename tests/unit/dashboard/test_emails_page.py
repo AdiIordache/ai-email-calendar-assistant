@@ -87,14 +87,15 @@ def test_each_row_shows_the_columns_of_one_email() -> None:
     assert find(cells[6], "a")["href"] == "/emails/msg-1"
 
 
-def test_an_email_without_subject_or_actions_says_so() -> None:
+def test_an_email_without_subject_labels_or_actions_says_so() -> None:
     store = MemoryStore()
-    seed(store, [audit_entry("msg-1", subject="", actions=[])])
+    seed(store, [audit_entry("msg-1", subject="", labels=[], actions=[])])
 
     (row,) = email_rows(html(make_client(store).get("/emails")))
 
     cells = row.find_all("td")
     assert text(cells[2]) == "(no subject)"
+    assert text(cells[3]) == "none"
     assert text(cells[4]) == "none"
 
 
