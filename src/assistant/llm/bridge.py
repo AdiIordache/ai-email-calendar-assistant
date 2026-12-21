@@ -23,6 +23,7 @@ from psycopg.types.json import Jsonb
 
 from assistant.domain.models import LLMRequest, LLMResponse, ModelUsage
 from assistant.llm.prompts import validate_response
+from assistant.llm.schema import provider_text
 from assistant.ports import PermanentError, TransientError
 
 PROVIDER = "bridge"
@@ -213,4 +214,4 @@ def _database_errors() -> Iterator[None]:
 
 
 def _primary(exc: psycopg.Error) -> str:
-    return exc.diag.message_primary or str(exc)
+    return provider_text(exc.diag.message_primary or str(exc))

@@ -9,7 +9,7 @@ import pytest
 from openai import AsyncOpenAI
 
 from assistant.llm.openai_client import OpenAILLMClient
-from assistant.ports import PermanentError
+from assistant.ports import ContentRefusedError, PermanentError
 from tests.unit.llm import sdk_fakes as f
 from tests.unit.llm.builders import make_request
 
@@ -53,9 +53,9 @@ async def test_missing_usage_counts_as_zero_tokens() -> None:
     assert (usage.input_tokens, usage.output_tokens) == (0, 0)
 
 
-async def test_content_filter_is_permanent() -> None:
+async def test_content_filter_is_content_refused() -> None:
     client, _ = _client(f.openai_completion(None, finish_reason="content_filter"))
-    with pytest.raises(PermanentError, match="content filter"):
+    with pytest.raises(ContentRefusedError, match="content filter"):
         await client.complete(make_request())
 
 

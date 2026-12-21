@@ -25,7 +25,13 @@ from assistant.domain.models import (
     LedgerState,
 )
 from assistant.ports import PermanentError, Store
-from assistant.store.postgres import encode_json, require_aware, require_text
+from assistant.store.postgres import (
+    as_utc,
+    encode_json,
+    require_aware,
+    require_page,
+    require_text,
+)
 
 _DIGITS = re.compile(r"[0-9]+")
 
@@ -168,6 +174,12 @@ class MemoryStore(Store):
 
     async def upsert_audit(self, entry: AuditEntry) -> None:
         require_aware(received_at=entry.received_at, updated_at=entry.updated_at)
+        entry = entry.model_copy(
+            update={
+                "received_at": as_utc(entry.received_at),
+                "updated_at": as_utc(entry.updated_at),
+            }
+        )
         text = encode_json(entry.model_dump(mode="json"), what="audit entry")
         self._audit[entry.message_id] = text
 
@@ -177,8 +189,7 @@ class MemoryStore(Store):
         return None if text is None else AuditEntry.model_validate_json(text)
 
     async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
-        if limit < 0 or offset < 0:
-            raise PermanentError("list_audit: limit and offset must not be negative")
+        require_page(limit, offset)
         entries = [AuditEntry.model_validate_json(text) for text in self._audit.values()]
         # Same order as PostgresStore: update time, then message id in byte order.
         entries.sort(key=lambda e: (e.updated_at, e.message_id), reverse=True)
@@ -196,7 +207,7 @@ class MemoryStore(Store):
         key = address.lower()
         current = self._auto_replies.get(key)
         if current is None or at > current:
-            self._auto_replies[key] = at
+            self._auto_replies[key] = as_utc(at)
 
 
 def _approval_json(request: ApprovalRequest) -> str:
@@ -205,7 +216,14 @@ def _approval_json(request: ApprovalRequest) -> str:
         expires_at=request.expires_at,
         decided_at=request.decided_at,
     )
-    return encode_json(request.model_dump(mode="json"), what="approval request")
+    in_utc = request.model_copy(
+        update={
+            "created_at": as_utc(request.created_at),
+            "expires_at": as_utc(request.expires_at),
+            "decided_at": None if request.decided_at is None else as_utc(request.decided_at),
+        }
+    )
+    return encode_json(in_utc.model_dump(mode="json"), what="approval request")
 
 
 def _newest_order(request: ApprovalRequest) -> tuple[datetime, str]:

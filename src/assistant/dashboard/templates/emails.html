@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "_macros.html" import email_table with context %}
+{% block content %}
+<h1>Emails</h1>
+<p class="lead">Newest first, by last update. Times in {{ zone.key }}.</p>
+
+<nav class="filters" aria-label="Filters">
+<p><span class="filter-name">Outcome</span>
+<a href="{{ query.with_outcome(none).href() }}"{% if query.outcome is none %} aria-current="true"{% endif %}>all</a>
+{% for outcome in outcomes %}
+<a href="{{ query.with_outcome(outcome).href() }}"{% if query.outcome == outcome %} aria-current="true"{% endif %}>{{ status_text(outcome) }}</a>
+{% endfor %}
+</p>
+<p><span class="filter-name">Label</span>
+<a href="{{ query.with_label(none).href() }}"{% if query.label is none %} aria-current="true"{% endif %}>all</a>
+{% for label in labels %}
+<a href="{{ query.with_label(label).href() }}"{% if query.label == label %} aria-current="true"{% endif %}>{{ label }}</a>
+{% endfor %}
+</p>
+</nav>
+
+{% if entries %}
+{{ email_table(entries) }}
+{% elif query.page > 1 %}
+<p class="empty">This page is past the end of the list. <a href="{{ query.href(page=1) }}">Go to the first page</a>.</p>
+{% elif query.unfiltered %}
+<p class="empty">No emails have been processed yet. They appear here once the assistant has handled them.</p>
+{% else %}
+<p class="empty">No emails match these filters.</p>
+{% endif %}
+
+<nav class="pager" aria-label="Pages">
+{% if newer %}<a rel="prev" href="{{ newer }}">Newer</a>{% endif %}
+<span class="page-number">Page {{ query.page }}</span>
+{% if older %}<a rel="next" href="{{ older }}">Older</a>{% endif %}
+</nav>
+{% endblock %}

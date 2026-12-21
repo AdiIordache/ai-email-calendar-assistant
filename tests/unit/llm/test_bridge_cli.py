@@ -86,7 +86,7 @@ async def test_pending_writes_one_file_per_request_and_prints_the_count(
     assert exported["id"] == first
     assert exported["user"] == "first"
     assert set(exported) == {"id", "purpose", "schema_name", "system", "user", "json_schema"}
-    assert "2" in capsys.readouterr().out
+    assert capsys.readouterr().out == f"2 pending request(s) written to {out}\n"
 
 
 @pytest.mark.postgres

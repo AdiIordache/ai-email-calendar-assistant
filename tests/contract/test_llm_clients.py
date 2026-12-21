@@ -17,7 +17,13 @@ from openai import AsyncOpenAI
 
 from assistant.llm.anthropic_client import AnthropicLLMClient
 from assistant.llm.openai_client import OpenAILLMClient
-from assistant.ports import LLMClient, PermanentError, TransientError
+from assistant.ports import (
+    ContentRefusedError,
+    EndpointUnavailableError,
+    LLMClient,
+    PermanentError,
+    TransientError,
+)
 from tests.unit.llm import sdk_fakes as f
 from tests.unit.llm.builders import make_request
 
@@ -135,17 +141,28 @@ async def test_rate_limits_and_server_errors_are_transient(h: Harness, status: i
 
 
 @HARNESSES
-@pytest.mark.parametrize("status", [400, 401, 403, 404, 413, 422])
+@pytest.mark.parametrize("status", [400, 413, 422])
 async def test_other_client_errors_are_permanent(h: Harness, status: int) -> None:
     client, _ = _client(h, h.status_error(status))
-    with pytest.raises(PermanentError, match=str(status)):
+    with pytest.raises(PermanentError, match=str(status)) as caught:
+        await client.complete(make_request())
+    assert type(caught.value) is PermanentError
+
+
+@HARNESSES
+@pytest.mark.parametrize("status", [401, 402, 403, 404])
+async def test_key_billing_permission_and_model_errors_need_a_person(
+    h: Harness, status: int
+) -> None:
+    client, _ = _client(h, h.status_error(status))
+    with pytest.raises(EndpointUnavailableError, match=str(status)):
         await client.complete(make_request())
 
 
 @HARNESSES
-async def test_refusal_is_permanent(h: Harness) -> None:
+async def test_refusal_is_content_refused(h: Harness) -> None:
     client, _ = _client(h, h.refusal())
-    with pytest.raises(PermanentError, match="refused"):
+    with pytest.raises(ContentRefusedError, match="refused"):
         await client.complete(make_request())
 
 
