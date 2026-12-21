@@ -1,0 +1,189 @@
+"""audit_entry: one structured record per message, never holding the email's body."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from assistant.domain.models import (
+    NEEDS_REVIEW_LABEL,
+    ActionRecord,
+    ActionStatus,
+    ActionType,
+    ApprovalMode,
+    AuditEntry,
+    Classification,
+    Email,
+    Outcome,
+)
+from assistant.pipeline import Decided, audit_entry, decide
+from assistant.ports import PermanentError
+
+from .support import (
+    CountingCalendar,
+    make_classification,
+    make_email,
+    make_meeting,
+    make_settings,
+    make_signals,
+    proposed,
+    usage,
+)
+
+BERLIN = ZoneInfo("Europe/Berlin")
+NOW = datetime(2027, 1, 11, 9, 7, tzinfo=BERLIN)
+BODY_SECRET = "IBAN DE00 1234 5678 9012 3456 78, password hunter2"
+ACTIONS = [
+    ActionRecord(type=ActionType.APPLY_LABELS, mode=ApprovalMode.AUTO, status=ActionStatus.DONE),
+    ActionRecord(
+        type=ActionType.SEND_DRAFTED_REPLY,
+        mode=ApprovalMode.APPROVAL,
+        status=ActionStatus.PENDING_APPROVAL,
+    ),
+]
+
+
+async def _decided(classification: Classification, **signals: Any) -> Decided:
+    return await decide(
+        make_email(),
+        make_signals(**signals),
+        classification,
+        recently_auto_replied=False,
+        calendar=CountingCalendar(),
+        now=NOW,
+        settings=make_settings(label_prefix="AI/"),
+    )
+
+
+def _entry(email: Email, decided: Decided | None, **overrides: Any) -> AuditEntry:
+    values: dict[str, Any] = {
+        "workflow_id": "email-18c2f0a1b2c3",
+        "actions": ACTIONS,
+        "usage": [usage("classify"), usage("draft")],
+        "outcome": Outcome.AWAITING_APPROVAL,
+        "error": None,
+        "now": NOW,
+    }
+    return audit_entry(email, decided, **(values | overrides))
+
+
+async def test_the_entry_records_the_message_the_decision_and_what_was_done() -> None:
+    email = make_email(body_text=BODY_SECRET)
+    decided = await _decided(
+        make_classification(primary_label="TASK", urgent=True, summary="Asks for sign-off."),
+        sender_is_internal=True,
+    )
+
+    entry = _entry(email, decided)
+
+    assert entry == AuditEntry(
+        message_id=email.message_id,
+        thread_id=email.thread_id,
+        workflow_id="email-18c2f0a1b2c3",
+        from_address=email.from_address,
+        subject=email.subject,
+        received_at=email.date,
+        labels=["TASK", "URGENT"],
+        urgent=True,
+        actions=ACTIONS,
+        outcome=Outcome.AWAITING_APPROVAL,
+        model_usage=[usage("classify"), usage("draft")],
+        summary="Asks for sign-off.",
+        error=None,
+        updated_at=NOW,
+    )
+
+
+@pytest.mark.parametrize(
+    ("classification", "labels"),
+    [
+        (make_classification(primary_label="SPAM", urgent=True), ["SPAM"]),
+        (
+            make_classification(primary_label="INFO_ONLY", is_financial_document=True),
+            ["INFO_ONLY", "Finance"],
+        ),
+        (
+            make_classification(primary_label="MARKETING", confidence="low"),
+            ["MARKETING", "NeedsReview"],
+        ),
+    ],
+    ids=["spam", "invoice", "low-confidence"],
+)
+async def test_labels_are_the_label_names_without_the_prefix(
+    classification: Classification, labels: list[str]
+) -> None:
+    entry = _entry(make_email(), await _decided(classification))
+
+    assert entry.labels == labels
+
+
+async def test_a_meeting_handed_to_the_manager_records_the_needs_review_label() -> None:
+    meeting = make_meeting(proposed("2027-01-13T10:00", "Wed at 10", timezone="Europe/Berlin"))
+    decided = await _decided(
+        make_classification(primary_label="MEETING_REQUEST", meeting=meeting),
+        reply_to_mismatch=True,
+    )
+
+    entry = _entry(make_email(), decided, outcome=Outcome.COMPLETED)
+
+    assert entry.labels == ["MEETING_REQUEST", NEEDS_REVIEW_LABEL]
+    assert f"AI/{NEEDS_REVIEW_LABEL}" in decided.plan.actions[0].add_labels
+
+
+def test_without_a_decision_the_entry_still_records_the_message_and_the_error() -> None:
+    email = make_email(body_text=BODY_SECRET)
+
+    entry = _entry(
+        email,
+        None,
+        actions=[],
+        usage=[],
+        outcome=Outcome.FAILED,
+        error="PermanentError: answer does not match Classification",
+    )
+
+    assert entry.labels == []
+    assert entry.urgent is False
+    assert entry.summary == ""
+    assert entry.outcome is Outcome.FAILED
+    assert entry.error == "PermanentError: answer does not match Classification"
+    assert entry.received_at == email.date
+
+
+def test_the_error_is_one_line_of_at_most_500_characters() -> None:
+    error = "Traceback (most recent call last):\n  File x\r\n" + "boom " * 300
+
+    entry = _entry(make_email(), None, outcome=Outcome.FAILED, error=error)
+
+    assert entry.error is not None
+    assert entry.error.startswith("Traceback (most recent call last): File x boom boom")
+    assert "\n" not in entry.error
+    assert "\r" not in entry.error
+    assert len(entry.error) <= 500
+
+
+async def test_the_summary_is_one_line_of_at_most_500_characters() -> None:
+    decided = await _decided(make_classification(summary="Line one\nline two " + "z" * 900))
+
+    entry = _entry(make_email(), decided)
+
+    assert entry.summary.startswith("Line one line two zzz")
+    assert len(entry.summary) <= 500
+
+
+async def test_the_entry_never_holds_the_body_text() -> None:
+    email = make_email(body_text=BODY_SECRET)
+    decided = await _decided(make_classification())
+
+    serialised = _entry(email, decided).model_dump_json()
+
+    assert "hunter2" not in serialised
+    assert "IBAN" not in serialised
+
+
+def test_a_naive_now_is_refused() -> None:
+    with pytest.raises(PermanentError, match="now"):
+        _entry(make_email(), None, outcome=Outcome.FAILED, now=datetime(2027, 1, 11, 9, 7))
