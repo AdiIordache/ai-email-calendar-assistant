@@ -552,5 +552,104 @@
     "language": "de",
     "tags": [],
     "notes": "A German cold offer for rented coffee machines gets the template decline."
+  },
+  "049-product-updates-newsletter": {
+    "primary_label": "MARKETING",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["newsletter", "bulk", "html"],
+    "notes": "A vendor's product newsletter with list headers is archived as marketing without a reply."
+  },
+  "050-weekly-ops-digest": {
+    "primary_label": "MARKETING",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["newsletter", "bulk", "html"],
+    "notes": "An industry digest sent to a mailing list is marketing and is archived."
+  },
+  "051-monitor-arms-promo": {
+    "primary_label": "MARKETING",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["bulk", "html"],
+    "notes": "A bulk discount promotion from a shop is marketing and is archived."
+  },
+  "052-fleet-electrification-webinar": {
+    "primary_label": "MARKETING",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["webinar", "bulk", "html"],
+    "notes": "A mass webinar invitation names a date but is promotion, not a meeting request, so no event and no reply."
+  },
+  "053-ends-tonight-annual-plans": {
+    "primary_label": "MARKETING",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["false_urgency", "bulk", "html"],
+    "notes": "Marketing urgency (\"ends tonight\") is not a deadline for the manager, so the mail is not urgent."
+  },
+  "054-lagerwelt-newsletter-kw2": {
+    "primary_label": "MARKETING",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "de",
+    "tags": ["newsletter", "bulk", "html"],
+    "notes": "A German trade newsletter with list headers is marketing and is archived."
+  },
+  "055-papercraft-personal-offer": {
+    "primary_label": "MARKETING",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "template",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["known_supplier"],
+    "notes": "A known supplier's account manager writes one-to-one with a promotional offer, which earns the template acknowledgement."
+  },
+  "056-business-travel-winter-rates": {
+    "primary_label": "MARKETING",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["bulk", "html"],
+    "notes": "A travel platform's bulk promotion is marketing and is archived."
+  },
+  "057-winterschlussverkauf-buerotechnik": {
+    "primary_label": "MARKETING",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "de",
+    "tags": ["bulk", "html"],
+    "notes": "A German shop's bulk sale announcement is marketing and is archived."
   }
 }

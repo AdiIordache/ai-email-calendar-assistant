@@ -1,0 +1,39 @@
+Return-Path: <promo-bounce@mail.deskbound.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@deskbound.example header.s=promo header.b=Dp4Hy8Ma;
+       spf=pass (domain of promo-bounce@mail.deskbound.example designates 203.0.113.34 as permitted sender) smtp.mailfrom=promo-bounce@mail.deskbound.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=deskbound.example
+From: Deskbound Deals <deals@deskbound.example>
+To: dana.weber@northwind.example
+Subject: 20% off all monitor arms this week
+Date: Fri, 15 Jan 2027 10:00:00 +0100
+Message-ID: <deals-2703.dana@mail.deskbound.example>
+List-Unsubscribe: <https://mail.deskbound.example/optout/2703>
+List-Id: Deskbound deals <deals.deskbound.example>
+Precedence: bulk
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_db_deals_2703"
+
+--=_db_deals_2703
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+This week only: 20% off all monitor arms and laptop stands.
+Use code ARMS20 at checkout until Sunday.
+
+Shop now: https://www.deskbound.example/monitor-arms
+
+Unsubscribe: https://mail.deskbound.example/optout/2703
+
+--=_db_deals_2703
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+<html><body style="font-family: Verdana, sans-serif; text-align: center;">
+<h1 style="color: #e4572e;">20% off all monitor arms</h1>
+<p>This week only. Use code <strong>ARMS20</strong> at checkout until Sunday.</p>
+<p><a href="https://www.deskbound.example/monitor-arms" style="background:#e4572e; color:#fff; padding:12px 24px; text-decoration:none;">Shop now</a></p>
+<p style="font-size: 10px; color: #999;"><a href="https://mail.deskbound.example/optout/2703">Unsubscribe</a></p>
+</body></html>
+
+--=_db_deals_2703--

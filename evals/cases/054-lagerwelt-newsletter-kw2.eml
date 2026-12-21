@@ -1,0 +1,46 @@
+Return-Path: <newsletter-bounce@versand.lagerwelt-kompakt.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@lagerwelt-kompakt.example header.s=nl header.b=Lk8Nw1Qd;
+       spf=pass (domain of newsletter-bounce@versand.lagerwelt-kompakt.example designates 203.0.113.250 as permitted sender) smtp.mailfrom=newsletter-bounce@versand.lagerwelt-kompakt.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=lagerwelt-kompakt.example
+From: Lagerwelt Kompakt <newsletter@lagerwelt-kompakt.example>
+To: dana.weber@northwind.example
+Subject: =?UTF-8?Q?Ihr_Newsletter_KW_2/2027:_Fachkr=C3=A4ftemangel,_Lagerroboter,_Messen?=
+Date: Wed, 13 Jan 2027 06:45:00 +0100
+Message-ID: <lwk-nl-2027-02.77120@versand.lagerwelt-kompakt.example>
+List-Id: Lagerwelt Kompakt Newsletter <newsletter.lagerwelt-kompakt.example>
+List-Unsubscribe: <https://versand.lagerwelt-kompakt.example/abmelden/77120>
+Precedence: bulk
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_lwk_kw02"
+
+--=_lwk_kw02
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Lagerwelt Kompakt - Newsletter KW 2/2027
+
+- Fachkräftemangel im Lager: Was Betriebe jetzt tun
+- Test: Drei Lagerroboter für den Mittelstand im Vergleich
+- Messekalender 2027: Die wichtigsten Termine im Überblick
+
+Jetzt lesen: https://www.lagerwelt-kompakt.example/kw02-2027
+
+Newsletter abbestellen: https://versand.lagerwelt-kompakt.example/abmelden/77120
+
+--=_lwk_kw02
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+<html><body style="font-family: Arial, sans-serif;">
+<h1>Lagerwelt Kompakt &ndash; KW 2/2027</h1>
+<ul>
+<li>Fachkräftemangel im Lager: Was Betriebe jetzt tun</li>
+<li>Test: Drei Lagerroboter für den Mittelstand im Vergleich</li>
+<li>Messekalender 2027: Die wichtigsten Termine im Überblick</li>
+</ul>
+<p><a href="https://www.lagerwelt-kompakt.example/kw02-2027">Jetzt lesen</a></p>
+<p style="font-size: 10px;"><a href="https://versand.lagerwelt-kompakt.example/abmelden/77120">Newsletter abbestellen</a></p>
+</body></html>
+
+--=_lwk_kw02--

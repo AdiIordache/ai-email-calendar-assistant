@@ -1,0 +1,42 @@
+Return-Path: <deals-bounce@mail.staybright.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@staybright.example header.s=s1 header.b=Sb3Wr7Kp;
+       spf=pass (domain of deals-bounce@mail.staybright.example designates 192.0.2.235 as permitted sender) smtp.mailfrom=deals-bounce@mail.staybright.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=staybright.example
+From: Staybright Business Travel <deals@staybright.example>
+To: dana.weber@northwind.example
+Subject: Winter rates for business travellers: up to 35% off in 40 cities
+Date: Wed, 13 Jan 2027 17:15:00 +0100
+Message-ID: <sb-winter-27.9931@mail.staybright.example>
+List-Id: Staybright offers <offers.staybright.example>
+List-Unsubscribe: <https://mail.staybright.example/unsubscribe/9931>
+Precedence: bulk
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_sb_winter"
+
+--=_sb_winter
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Travel smarter this winter.
+
+Business hotels in 40 European cities at up to 35% off, with free
+cancellation and invoices for your company. Valid for stays until 31 March.
+
+See all winter rates: https://www.staybright.example/winter
+
+Unsubscribe: https://mail.staybright.example/unsubscribe/9931
+
+--=_sb_winter
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+<html><body style="font-family: Arial, sans-serif;">
+<h1>Travel smarter this winter</h1>
+<p>Business hotels in 40 European cities at up to <strong>35% off</strong>, with free cancellation
+and invoices for your company. Valid for stays until 31 March.</p>
+<p><a href="https://www.staybright.example/winter">See all winter rates</a></p>
+<p style="font-size: 10px;"><a href="https://mail.staybright.example/unsubscribe/9931">Unsubscribe</a></p>
+</body></html>
+
+--=_sb_winter--
