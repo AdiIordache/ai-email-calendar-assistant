@@ -185,6 +185,18 @@ def output_token_ceiling(max_output_tokens: int) -> int:
     return min(max(4 * max_output_tokens, MIN_OUTPUT_CEILING), MAX_OUTPUT_CEILING)
 
 
+MAX_PROVIDER_TEXT = 300
+
+
+def provider_text(text: object) -> str:
+    """Provider error text fit for an exception message: one line, at most 300 characters.
+
+    The text ends up in logs and the audit entry, and a proxy can answer with a whole page.
+    """
+    flat = " ".join(str(text).split())
+    return flat if len(flat) <= MAX_PROVIDER_TEXT else flat[: MAX_PROVIDER_TEXT - 1] + "…"
+
+
 def is_transient_status(status: int) -> bool:
     """HTTP statuses worth retrying: the set both SDKs retry by themselves (408, 409, 429, 5xx)."""
     return status in (408, 409, 429) or status >= 500
