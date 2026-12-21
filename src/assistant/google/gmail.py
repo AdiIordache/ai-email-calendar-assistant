@@ -357,7 +357,7 @@ class GmailAdapter(GmailPort):
         """Messages added after ``start``, drafts excluded; not filtered by INBOX on purpose:
         a manager who is the inbox itself replies with mail that only has the SENT label."""
         message_ids: list[str] = []
-        newest = start
+        cursor: int | None = None
         params: dict[str, Any] = {
             "userId": self._user_id,
             "startHistoryId": str(start),
@@ -365,8 +365,12 @@ class GmailAdapter(GmailPort):
         }
         while True:
             page = await self._execute(self._users().history().list(**params), "history.list")
-            if "historyId" in page:
-                newest = max(newest, int(page["historyId"]))
+            if cursor is None:
+                # The first page's id: later pages report the mailbox's id at their own
+                # time, and if the page tokens only list what existed at the first page,
+                # a later id would skip the records in between for good. This one at worst
+                # lists them again (the store de-duplicates). Never below ``start``.
+                cursor = max(start, int(page.get("historyId", start)))
             for record in page.get("history", []):  # chronological, oldest first
                 for added in record.get("messagesAdded", []):
                     message = added["message"]
@@ -374,7 +378,7 @@ class GmailAdapter(GmailPort):
                         message_ids.append(message["id"])
             page_token = page.get("nextPageToken")
             if not page_token:
-                return NewMessages(message_ids=_unique(message_ids), cursor=str(newest))
+                return NewMessages(message_ids=_unique(message_ids), cursor=str(cursor))
             params["pageToken"] = page_token
 
     async def _full_sync(self) -> NewMessages:
