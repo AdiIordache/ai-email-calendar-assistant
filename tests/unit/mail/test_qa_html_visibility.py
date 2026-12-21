@@ -76,3 +76,12 @@ def test_an_inline_display_overrides_the_hidden_attribute() -> None:
 @pytest.mark.parametrize("style", ["", "color:red", "display:none", "visibility:visible"])
 def test_the_hidden_attribute_hides_unless_display_is_set(style: str) -> None:
     assert _html(f'<p>Visible</p><p hidden style="{style}">Injected</p>').body_text == "Visible"
+
+
+@pytest.mark.parametrize(
+    "style", ["dis play:none", "dis/**/play:none", "display:no ne", "font-size:0 px"]
+)
+def test_an_invalid_declaration_hides_nothing(style: str) -> None:
+    # Browsers drop invalid declarations, so the element and its links stay visible.
+    email = _html(f'<p>Visible</p><div style="{style}">Shown <a href="{_IP}">here</a></div>')
+    assert email.body_text == "Visible\nShown here"
