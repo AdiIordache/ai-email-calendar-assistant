@@ -102,13 +102,14 @@ def parse_rfc822(
 ) -> Email:
     """Parse a raw message (Gmail ``format=raw``) into an Email.
 
-    ``internal_date`` (Gmail's receive time) is used when the Date header is missing or
-    unparseable; with neither, PermanentError is raised. Nothing else raises.
+    ``internal_date`` (Gmail's receive time) becomes the date of the Email. The sender writes
+    the Date header, and could shift what "tomorrow" means with it, so it is only used
+    without an internal date; with neither, PermanentError is raised. Nothing else raises.
     """
     if internal_date is not None and internal_date.utcoffset() is None:
         raise ValueError("internal_date must be timezone-aware")
     msg = _parse_message(raw)
-    date = _header_date(msg) or internal_date
+    date = internal_date or _header_date(msg)
     if date is None:
         raise PermanentError("message has no usable Date header and no internal date")
     senders = _addresses(msg, "From")

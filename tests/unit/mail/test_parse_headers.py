@@ -102,7 +102,9 @@ def test_date_header_is_timezone_aware() -> None:
 
 
 def test_date_with_unknown_zone_is_taken_as_utc() -> None:
-    email = parse(b"From: a@example.com\nDate: Tue, 03 Dec 2024 18:12:40 -0000\n\nx", internal_date=None)
+    email = parse(
+        b"From: a@example.com\nDate: Tue, 03 Dec 2024 18:12:40 -0000\n\nx", internal_date=None
+    )
     assert email.date == datetime(2024, 12, 3, 18, 12, 40, tzinfo=UTC)
 
 
