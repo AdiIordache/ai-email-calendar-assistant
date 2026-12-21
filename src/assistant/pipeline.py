@@ -52,6 +52,7 @@ from assistant.llm.prompts import (
     parse_classification,
     parse_draft,
 )
+from assistant.mail.signals import compute_signals
 from assistant.ports import CalendarPort, LLMClient, PermanentError
 from assistant.scheduling.slots import propose_slot, search_window
 from assistant.scheduling.times import resolve_proposed_times
@@ -85,6 +86,7 @@ _SUBJECT_CHARS = 1000
 _NAME_CHARS = 200  # display name, each attachment name
 _URL_CHARS = 1000
 _LINK_TEXT_CHARS = 200
+_MAX_LATE_SUSPICIOUS_LINKS = 10  # flagged links kept beyond max_links
 _MAX_ATTACHMENTS = 20
 _MAX_RECIPIENTS = 20  # each of To and Cc
 _ADDRESS_CHARS = 254  # the longest address SMTP can deliver to (RFC 5321)
@@ -231,8 +233,9 @@ async def draft(
 #
 # Recipients come from two places only: the parsed sender (``email.from_address``, never
 # Reply-To or an address in the text) and the configured manager. Subjects are one line,
-# reply headers carry only well-formed message ids, and every Message-ID is derived from
-# the email and the action, so a retried send is recognisable as a duplicate.
+# reply headers carry only well-formed message ids (always the other side's: Gmail
+# replaces the Message-ID of what we send), and ``OutgoingEmail.message_id`` is derived
+# from the email and the action, so a retried send carries the same idempotency key.
 
 
 def template_reply(
@@ -499,6 +502,22 @@ def audit_entry(
     )
 
 
+def _audit_labels(decided: Decided) -> list[str]:
+    """The label names, without the prefix, including NeedsReview when the policy handed
+    the message to the manager (the plan's label action carries it, the decision not)."""
+    applied = [
+        label
+        for action in decided.plan.actions
+        if action.type is ActionType.APPLY_LABELS
+        for label in action.add_labels
+    ]
+    # Label names may carry the configured prefix, so match on the ending.
+    handed_off = any(label.endswith(NEEDS_REVIEW_LABEL) for label in applied)
+    decision = decided.decision
+    needs_review = decision.needs_review or handed_off
+    return label_names(decision.model_copy(update={"needs_review": needs_review}))
+
+
 # --------------------------------------------------------------------------- trimmed copy
 
 
@@ -506,7 +525,8 @@ def trim_email(email: Email, *, body_chars: int = 20000, max_links: int = 50) ->
     """The bounded copy of ``email`` that travels through workflow history.
 
     The body is cut to ``body_chars`` (marker included), lists and sender-written fields
-    are capped, and only the headers some step reads are kept. The sender and Reply-To
+    are capped (links the signals flag outlive the link cap, within a bound), and only the
+    headers some step reads are kept. The sender and Reply-To
     are never altered: replies and the reply-to check depend on their exact value.
     Trimming a trimmed copy changes nothing.
     """
@@ -527,10 +547,7 @@ def trim_email(email: Email, *, body_chars: int = 20000, max_links: int = 50) ->
             "cc": _trimmed_addresses(email.cc),
             "subject": email.subject[:_SUBJECT_CHARS],
             "body_text": body,
-            "links": [
-                Link(url=link.url[:_URL_CHARS], text=link.text[:_LINK_TEXT_CHARS])
-                for link in email.links[:max_links]
-            ],
+            "links": _trimmed_links(email, max_links),
             "attachment_names": [
                 name[:_NAME_CHARS] for name in email.attachment_names[:_MAX_ATTACHMENTS]
             ],
@@ -542,6 +559,24 @@ def trim_email(email: Email, *, body_chars: int = 20000, max_links: int = 50) ->
         },
         deep=True,
     )
+
+
+def _trimmed_links(email: Email, max_links: int) -> list[Link]:
+    """The first ``max_links`` links, then the later ones the signals flag (up to a bound),
+    in their order: harmless links in front must not push a phishing link out of sight."""
+    late = email.links[max_links:]
+    flagged: set[str] = set()
+    if late:
+        signals = compute_signals(
+            email.model_copy(update={"links": late}), internal_domains=[], own_address=""
+        )
+        # A finding is "<reason>:<url>"; reasons hold no colon.
+        flagged = {finding.partition(":")[2] for finding in signals.suspicious_links}
+    kept = (
+        email.links[:max_links]
+        + [link for link in late if link.url in flagged][:_MAX_LATE_SUSPICIOUS_LINKS]
+    )
+    return [Link(url=link.url[:_URL_CHARS], text=link.text[:_LINK_TEXT_CHARS]) for link in kept]
 
 
 def _trimmed_references(references: list[str]) -> list[str]:
@@ -571,22 +606,6 @@ def _trimmed_header(value: str) -> str:
             break
         kept.append(line)
     return "\n".join(kept) if kept else value[:_HEADER_CHARS]
-
-
-def _audit_labels(decided: Decided) -> list[str]:
-    """The label names, without the prefix, including NeedsReview when the policy handed
-    the message to the manager (the plan's label action carries it, the decision not)."""
-    applied = [
-        label
-        for action in decided.plan.actions
-        if action.type is ActionType.APPLY_LABELS
-        for label in action.add_labels
-    ]
-    # Label names may carry the configured prefix, so match on the ending.
-    handed_off = any(label.endswith(NEEDS_REVIEW_LABEL) for label in applied)
-    decision = decided.decision
-    needs_review = decision.needs_review or handed_off
-    return label_names(decision.model_copy(update={"needs_review": needs_review}))
 
 
 # --------------------------------------------------------------------------- helpers
