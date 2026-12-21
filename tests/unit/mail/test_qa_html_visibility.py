@@ -79,7 +79,15 @@ def test_the_hidden_attribute_hides_unless_display_is_set(style: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "style", ["dis play:none", "dis/**/play:none", "display:no ne", "font-size:0 px"]
+    "style",
+    [
+        "dis play:none",
+        "dis/**/play:none",
+        "display:no ne",
+        "font-size:0 px",
+        "font-size:0foo",
+        "opacity:0px",
+    ],
 )
 def test_an_invalid_declaration_hides_nothing(style: str) -> None:
     # Browsers drop invalid declarations, so the element and its links stay visible.
