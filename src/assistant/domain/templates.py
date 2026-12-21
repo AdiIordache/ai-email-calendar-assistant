@@ -13,7 +13,12 @@ from assistant.domain.models import Language, TemplateId
 
 # Control, invisible-format (zero-width, bidi, tag) and lone-surrogate characters.
 _INVISIBLE = frozenset({"Cc", "Cf", "Cs"})
-_REPLY_PREFIXES = re.compile(r"^(?:(?:re|aw|antw)\s*:\s*)+", re.IGNORECASE)
+# Re:, Re[2]:, AW: (German), Antw:/Antwort: (Dutch, German), SV: (Nordic) and the
+# full-width "Re" with a full-width colon (East Asian clients); any case, spaces allowed
+# before the colon.
+_REPLY_PREFIX = re.compile(
+    r"(?:re(?:\[\d+\])?|aw|antw(?:ort)?|sv|\uff52\uff45)\s*[:\uff1a]", re.IGNORECASE
+)
 _NAME_MAX_CHARS = 64
 _NAME_PUNCTUATION = "'-\u2019"
 
@@ -67,9 +72,13 @@ def single_line(text: str) -> str:
 
 
 def reply_subject(original_subject: str) -> str:
-    """The subject of a reply: one line, with exactly one "Re: " in front."""
-    rest = _REPLY_PREFIXES.sub("", single_line(original_subject), count=1)
-    return f"Re: {rest}" if rest else "Re:"
+    """The subject of a reply, on one line: kept as it is when it already starts with a
+    reply prefix, otherwise with "Re: " in front. Forward prefixes (Fwd:, WG:) do not count.
+    """
+    subject = single_line(original_subject)
+    if _REPLY_PREFIX.match(subject):
+        return subject
+    return f"Re: {subject}".rstrip()
 
 
 def render_template(
