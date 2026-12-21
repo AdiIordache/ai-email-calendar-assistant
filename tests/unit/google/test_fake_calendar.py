@@ -254,3 +254,18 @@ async def test_busy_time_added_later_shows_up_in_the_next_listing() -> None:
     calendar.add_busy(at(3, 9), at(3, 10))
 
     assert len(await calendar.list_events(*window)) == 1
+
+
+async def test_the_repeated_hour_in_autumn_is_told_apart() -> None:
+    # On 25 October 2026 Berlin runs 02:00 to 03:00 twice; fold=1 is the second time.
+    calendar = FakeCalendar()
+    calendar.add_busy(
+        datetime(2026, 10, 25, 2, 0, fold=1, tzinfo=BERLIN),
+        datetime(2026, 10, 25, 2, 30, fold=1, tzinfo=BERLIN),
+    )
+
+    first_time_round = await calendar.list_events(
+        datetime(2026, 10, 25, 2, 15, tzinfo=BERLIN), datetime(2026, 10, 25, 2, 45, tzinfo=BERLIN)
+    )
+
+    assert first_time_round == []
