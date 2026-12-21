@@ -12,8 +12,10 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 from temporalio import activity
@@ -22,13 +24,31 @@ from temporalio.exceptions import ApplicationError
 
 from assistant import pipeline
 from assistant.config import LLMProvider, Settings
+from assistant.domain import ids
+from assistant.domain.approval import approval_subject
 from assistant.domain.models import (
+    NEEDS_REVIEW_LABEL,
+    Action,
+    ActionRecord,
+    ActionType,
+    ApprovalRequest,
+    ApprovalStatus,
+    CalendarEvent,
     Classification,
     Decision,
     DraftPurpose,
     Email,
+    LedgerState,
+    ModelUsage,
+    Outcome,
+    OutgoingEmail,
+    ReplyDraft,
+    SentMessage,
     Signals,
     SlotProposal,
+    SlotStatus,
+    TemplateId,
+    TimeSlot,
 )
 from assistant.google.transport import DEFAULT_TIMEOUT_SECONDS as GOOGLE_CALL_TIMEOUT_SECONDS
 from assistant.mail.signals import compute_signals
@@ -41,6 +61,8 @@ from assistant.ports import (
     TransientError,
 )
 from assistant.resilience import CircuitOpenError, activity_retry_budget, activity_retry_policy
+from assistant.scheduling.slots import propose_slot, search_window
+from assistant.store.postgres import as_utc, require_aware
 
 if TYPE_CHECKING:
     from assistant.workflows.deps import Deps
@@ -53,6 +75,15 @@ _TIMEOUT_MARGIN_SECONDS = 30
 _BRIDGE_WAIT_SECONDS = 1800
 _BRIDGE_HEARTBEAT = timedelta(minutes=2)
 _ERROR_CHARS = 500
+# How long a mail that may have gone out gets to show up in the sent mail before it is sent
+# again (at most the retry policy's maximum interval).
+RESEND_WAIT_SECONDS = 30.0
+
+_ACTION_WORDS = {
+    ActionType.CREATE_CALENDAR_EVENT: "create the calendar event",
+    ActionType.SEND_DRAFTED_REPLY: "send the reply",
+    ActionType.SEND_TEMPLATE_REPLY: "send the reply",
+}
 
 
 # --------------------------------------------------------------------------- payloads
@@ -83,6 +114,36 @@ class Fetched(BaseModel):
 
     email: Email
     signals: Signals
+
+
+class Booking(BaseModel):
+    """Whether the approved event is in the calendar; if not, why its slot is not usable."""
+
+    booked: bool
+    detail: str | None = None
+
+
+class NoticeKind(StrEnum):
+    """A short mail to the manager about an approval request; also its ledger name."""
+
+    REMINDER = "approval_reminder"
+    EXPIRED = "approval_expired"
+    SLOT_TAKEN = "approval_slot_taken"
+    NOT_CARRIED_OUT = "approval_not_carried_out"
+
+
+class AuditInput(BaseModel):
+    """What the run knows about the message when it writes the audit entry."""
+
+    message_id: str
+    email: Email | None = None  # None when it could not be read
+    decided: Decided | None = None
+    actions: list[ActionRecord] = Field(default_factory=list)
+    usage: list[ModelUsage] = Field(default_factory=list)
+    outcome: Outcome
+    error: str | None = None
+    note: str | None = None  # the summary of a message that never got a decision
+    marked: bool = False  # the failure path applied the NeedsReview label
 
 
 # --------------------------------------------------------------------------- activities
@@ -171,21 +232,303 @@ class Activities:
                 raise PermanentError("the model wrote an empty reply")
             return drafted
 
+    # ----------------------------------------------------------------- automatic actions
+
+    @activity.defn
+    async def change_labels(self, message_id: str, action: Action) -> None:
+        """Labels, archive, spam and star: idempotent in Gmail, so in flight means again."""
+        async with self._step("change_labels", message_id, action=action.type.value):
+            await self._change_labels(
+                message_id, action.type.value, add=action.add_labels, remove=action.remove_labels
+            )
+
+    @activity.defn
+    async def mark_needs_review(self, message_id: str) -> None:
+        """The label that hands a message the run could not finish to the manager."""
+        async with self._step("mark_needs_review", message_id):
+            label = self._settings.label_prefix + NEEDS_REVIEW_LABEL
+            await self._change_labels(message_id, "needs_review", add=[label], remove=[])
+
+    @activity.defn
+    async def send_template_reply(
+        self, email: Email, decision: Decision, template: TemplateId
+    ) -> None:
+        """The automatic fixed-text reply; it starts the sender's auto-reply window."""
+        async with self._step("send_template_reply", email.message_id, action=template.value):
+            mail = pipeline.template_reply(email, decision, template, settings=self._settings)
+            await self._send_once(email.message_id, "template_reply", mail)
+            await self._deps.store.record_auto_reply(mail.to, self._deps.clock())
+
+    @activity.defn
+    async def notify_manager(self, email: Email, decision: Decision) -> None:
+        """The note that an urgent email arrived."""
+        async with self._step("notify_manager", email.message_id):
+            mail = pipeline.manager_notification(email, decision, settings=self._settings)
+            await self._send_once(email.message_id, "notify_manager", mail)
+
+    # ----------------------------------------------------------------- approval
+
+    @activity.defn
+    async def prepare_approval(
+        self, email: Email, decided: Decided, drafted: Drafted | None, request_id: str
+    ) -> ApprovalRequest:
+        """The request with a fresh secret token. No side effect: the result is recorded in
+        history before anything is saved or sent, so every later step uses one token."""
+        async with self._step("prepare_approval", email.message_id):
+            return pipeline.build_approval_request(
+                email,
+                decided,
+                drafted,
+                request_id=request_id,
+                token=ids.new_approval_token(),
+                workflow_id=ids.workflow_id(email.message_id),
+                now=self._deps.clock(),
+                settings=self._settings,
+            )
+
+    @activity.defn
+    async def send_approval_request(
+        self, request: ApprovalRequest, email: Email, decided: Decided
+    ) -> None:
+        """Save the request, mail it to the manager, remember the thread the answer comes in."""
+        async with self._step("send_approval_request", email.message_id):
+            mail = pipeline.approval_request_mail(
+                request, email, decided.decision, decided.proposal, settings=self._settings
+            )
+            await self._deps.store.save_approval(request)
+            sent = await self._send_once(email.message_id, _request_action(request), mail)
+            await self._deps.store.set_approval_thread(request.request_id, sent.thread_id)
+
+    @activity.defn
+    async def record_decision(
+        self, request_id: str, status: ApprovalStatus, decided_at: datetime
+    ) -> ApprovalStatus:
+        """Close the request; returns the stored status, since the first decision stands."""
+        async with self._step("record_decision", action=status.value):
+            await self._deps.store.set_approval_status(request_id, status, decided_at)
+            return (await self._request(request_id)).status
+
+    @activity.defn
+    async def book_event(self, request_id: str) -> Booking:
+        """Create the approved event if its slot is still usable.
+
+        The slot is checked in the same attempt as the insert, so retries that take an hour
+        cannot book over something new. An event this run already created is recognised
+        first: it must not count as a conflict with itself.
+        """
+        async with self._step("book_event") as fields:
+            request = await self._approved(request_id)
+            fields["message_id"] = request.message_id
+            event = request.event
+            if event is None:
+                raise PermanentError("the approved request has no calendar event")
+            store, calendar = self._deps.store, self._deps.calendar
+            action = ActionType.CREATE_CALENDAR_EVENT.value
+            key = ids.ledger_key(request.message_id, action)
+            entry = await store.ledger_get(key)
+            if entry is not None and entry.state is LedgerState.DONE:
+                return Booking(booked=True)
+            if entry is None or not await calendar.event_exists(event.event_id):
+                problem = await self._slot_problem(event)
+                if problem is not None:
+                    return Booking(booked=False, detail=problem)
+                await store.ledger_begin(key, action)
+                await calendar.create_event(event)
+            await store.ledger_complete(key, {"event_id": event.event_id})
+            return Booking(booked=True)
+
+    @activity.defn
+    async def send_approved_reply(self, request_id: str, email: Email, decided: Decided) -> None:
+        """The reply to the sender, with the text stored in the request the manager approved."""
+        async with self._step("send_approved_reply", email.message_id):
+            request = await self._approved(request_id)
+            if request.draft_subject is None or request.draft_body is None:
+                raise PermanentError("the approved request has no reply text")
+            template = next((a.template for a in request.actions if a.template is not None), None)
+            if template is None:
+                reply = ReplyDraft(subject=request.draft_subject, body=request.draft_body)
+                mail = pipeline.drafted_reply(email, reply, settings=self._settings)
+                await self._send_once(email.message_id, "drafted_reply", mail)
+                return
+            mail = pipeline.template_reply(
+                email, decided.decision, template, settings=self._settings
+            )
+            # The settings may have changed while the manager decided: send what was shown.
+            mail = mail.model_copy(update={"body_text": request.draft_body})
+            await self._send_once(email.message_id, "template_reply", mail)
+            await self._deps.store.record_auto_reply(mail.to, self._deps.clock())
+
+    @activity.defn
+    async def send_notice(
+        self, request_id: str, email: Email, kind: NoticeKind, actions: list[ActionRecord]
+    ) -> None:
+        """A short mail to the manager in the thread of the approval request, where an answer
+        is recognised. ``actions`` are listed with their result."""
+        async with self._step("send_notice", email.message_id, action=kind.value):
+            request = await self._request(request_id)
+            mail = await self._notice(request, email, kind, actions)
+            await self._send_once(email.message_id, f"{kind.value}:{request_id}", mail)
+
+    # ----------------------------------------------------------------- audit
+
+    @activity.defn
+    async def write_audit(self, entry: AuditInput) -> None:
+        """Replace the message's audit entry; a later entry always has a later time."""
+        async with self._step(
+            "write_audit",
+            entry.message_id,
+            result=entry.outcome.value,
+            actions={a.type.value: a.status.value for a in entry.actions},
+        ) as fields:
+            now = self._deps.clock()
+            previous = await self._deps.store.get_audit(entry.message_id)
+            if previous is not None:
+                now = max(now, previous.updated_at + timedelta(microseconds=1))
+            email = entry.email or Email(
+                message_id=entry.message_id, thread_id="", from_address="", date=now
+            )
+            audit = pipeline.audit_entry(
+                email,
+                entry.decided,
+                workflow_id=ids.workflow_id(entry.message_id),
+                actions=entry.actions,
+                usage=entry.usage,
+                outcome=entry.outcome,
+                error=entry.error,
+                now=now,
+            )
+            update: dict[str, Any] = {"received_at": _storable(email.date, now)}
+            if entry.note is not None:
+                update["summary"] = entry.note
+            if entry.marked and NEEDS_REVIEW_LABEL not in audit.labels:
+                update["labels"] = [*audit.labels, NEEDS_REVIEW_LABEL]
+            audit = audit.model_copy(update=update)
+            fields["labels"] = audit.labels
+            await self._deps.store.upsert_audit(audit)
+
+    # ----------------------------------------------------------------- side effects, once
+
+    async def _change_labels(
+        self, message_id: str, action: str, *, add: list[str], remove: list[str]
+    ) -> None:
+        key = ids.ledger_key(message_id, action)
+        entry = await self._deps.store.ledger_begin(key, "labels")
+        if entry.state is LedgerState.DONE:
+            return
+        await self._deps.gmail.modify_labels(message_id, add, remove)
+        await self._deps.store.ledger_complete(key, {"add": add, "remove": remove})
+
+    async def _send_once(self, message_id: str, action: str, mail: OutgoingEmail) -> SentMessage:
+        """Send ``mail`` unless the ledger, or Gmail itself, shows that it already went out."""
+        store, gmail = self._deps.store, self._deps.gmail
+        key = ids.ledger_key(message_id, action)
+        entry = await store.ledger_begin(key, "send")
+        if entry.state is LedgerState.DONE:
+            return SentMessage.model_validate(entry.result)
+        sent = None
+        if entry.state is LedgerState.IN_FLIGHT:
+            sent = await gmail.find_sent(mail.message_id, thread_id=mail.thread_id)
+            if sent is None and not await self._may_resend(key):
+                raise TransientError(
+                    "an earlier attempt may have sent this mail and it is not in the sent mail "
+                    "yet: looking once more before sending it again",
+                    retry_after_seconds=RESEND_WAIT_SECONDS,
+                )
+        if sent is None:
+            sent = await gmail.send(mail)
+        await store.ledger_complete(key, sent.model_dump(mode="json"))
+        return sent
+
+    async def _may_resend(self, key: str) -> bool:
+        """Whether an earlier attempt already found the mail missing since the last send.
+
+        Each send that may have gone out needs its own second look. The looks and the
+        repeated sends are ledger rows, so this holds across crashes and workers.
+        """
+        number = 0
+        while True:
+            number += 1
+            look = await self._deps.store.ledger_begin(f"{key}:absent:{number}", "absent")
+            if look.state is LedgerState.NEW:
+                return False
+            resend = await self._deps.store.ledger_begin(f"{key}:resend:{number}", "resend")
+            if resend.state is LedgerState.NEW:
+                return True
+
+    # ----------------------------------------------------------------- approval helpers
+
+    async def _request(self, request_id: str) -> ApprovalRequest:
+        request = await self._deps.store.get_approval(request_id)
+        if request is None:
+            raise PermanentError(f"approval request {request_id} is not in the store")
+        return request
+
+    async def _approved(self, request_id: str) -> ApprovalRequest:
+        """The stored request, only if the manager approved it: the last check before a
+        gated side effect, independent of the workflow's own bookkeeping."""
+        request = await self._request(request_id)
+        if request.status is not ApprovalStatus.APPROVED:
+            raise PermanentError(f"approval request {request_id} is not approved")
+        return request
+
+    async def _slot_problem(self, event: CalendarEvent) -> str | None:
+        """Why the event's time cannot be booked any more, or None (the pipeline's slot rules)."""
+        now, config = self._deps.clock(), self._settings.scheduling()
+        slots = [TimeSlot(start=event.start, end=event.end)]
+        start, end = search_window(slots, now=now, config=config)
+        busy = await self._deps.calendar.list_events(start, end)
+        proposal = propose_slot(slots, busy, now=now, config=config)
+        return None if proposal.status is SlotStatus.PROPOSED_FREE else proposal.notes[0]
+
+    async def _notice(
+        self, request: ApprovalRequest, email: Email, kind: NoticeKind, actions: list[ActionRecord]
+    ) -> OutgoingEmail:
+        asked = await self._approval_mail(request)
+        parent = asked.rfc822_message_id if asked else None
+        subject = asked.subject if asked else approval_subject(request.token, email.subject)
+        _, _, domain = self._settings.gmail_address.rpartition("@")
+        return OutgoingEmail(
+            to=self._settings.manager_address,
+            subject=f"Re: {subject}",
+            body_text=_notice_text(kind, request, actions, self._settings),
+            message_id=ids.outgoing_message_id(
+                email.message_id, f"{kind.value}:{request.request_id}", domain
+            ),
+            thread_id=asked.thread_id if asked else None,
+            in_reply_to=parent,
+            references=[parent] if parent else [],
+            auto_submitted=True,
+        )
+
+    async def _approval_mail(self, request: ApprovalRequest) -> Email | None:
+        """The approval mail as Gmail stored it, or None when it cannot be found any more."""
+        key = ids.ledger_key(request.message_id, _request_action(request))
+        entry = await self._deps.store.ledger_get(key)
+        if entry is None or entry.result is None:
+            return None
+        sent = SentMessage.model_validate(entry.result)
+        try:
+            return await self._deps.gmail.get_message(sent.message_id)
+        except NotFoundError:
+            return None
+
     # ----------------------------------------------------------------- one step
 
     @asynccontextmanager
     async def _step(
         self, event: str, message_id: str | None = None, **fields: Any
-    ) -> AsyncIterator[None]:
+    ) -> AsyncIterator[dict[str, Any]]:
         """Log one line for the attempt and turn every error into an ``ApplicationError``.
+        Yields the fields of the line, for facts only known later.
 
         The original error stays out of history (``from None``): its cause or traceback may
         quote text that does not belong there.
         """
         started = time.monotonic()
         outcome = "cancelled"
+        fields["message_id"] = message_id
         try:
-            yield
+            yield fields
             outcome = "ok"
         except Exception as error:
             failure = self._failure(error)
@@ -195,7 +538,6 @@ class Activities:
         finally:
             line = {
                 "event": event,
-                "message_id": message_id,
                 **fields,
                 "attempt": activity.info().attempt,
                 "duration_ms": round((time.monotonic() - started) * 1000),
@@ -249,6 +591,57 @@ def _error_type(error: Exception) -> tuple[str, bool]:
             return "EndpointUnavailable", False
         case _:
             return "Transient", False
+
+
+def _request_action(request: ApprovalRequest) -> str:
+    """The ledger action of the approval mail."""
+    return f"approval_request:{request.request_id}"
+
+
+def _storable(moment: datetime, fallback: datetime) -> datetime:
+    """``moment``, or ``fallback`` when the database cannot hold it: the sender writes the
+    Date header, and a nonsense date must not cost the message its audit entry."""
+    try:
+        require_aware(received_at=moment)
+        as_utc(moment)
+    except (PermanentError, OverflowError):
+        return fallback
+    return moment
+
+
+def _notice_text(
+    kind: NoticeKind, request: ApprovalRequest, actions: list[ActionRecord], settings: Settings
+) -> str:
+    """Fixed words, times and action names only: no text from the email or the model."""
+    expires = request.expires_at.astimezone(ZoneInfo(settings.manager_timezone))
+    until = f"{expires:%Y-%m-%d %H:%M %Z}"
+    listing = [f"- {_ACTION_WORDS.get(a.type, a.type.value)}: {a.status.value}" for a in actions]
+    match kind:
+        case NoticeKind.REMINDER:
+            lines = [
+                "Reminder: this approval request is still waiting for your answer.",
+                "Reply APPROVE to proceed or REJECT to cancel.",
+                f"It expires on {until}.",
+            ]
+        case NoticeKind.EXPIRED:
+            lines = [
+                f"This approval request expired on {until} without an answer.",
+                "Nothing was sent to the sender and nothing was added to your calendar.",
+            ]
+        case NoticeKind.SLOT_TAKEN:
+            lines = [
+                "You approved this meeting, but its time can no longer be booked:",
+                *[a.detail for a in actions if a.detail],
+                "Nothing was added to your calendar and nothing was sent to the sender.",
+                "Please answer the sender yourself.",
+            ]
+        case NoticeKind.NOT_CARRIED_OUT:
+            lines = [
+                "The assistant could not carry out everything you approved:",
+                *listing,
+                "Please handle the email yourself.",
+            ]
+    return "\n".join(lines)
 
 
 def _run_options(settings: Settings) -> RunOptions:
