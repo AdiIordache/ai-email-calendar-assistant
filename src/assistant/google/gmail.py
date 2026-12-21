@@ -11,9 +11,9 @@ import asyncio
 import base64
 import email
 import email.policy
+import http.client
 import json
 import re
-import ssl
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.headerregistry import Address
@@ -37,10 +37,12 @@ _MAX_PAGE_SIZE: Final = 500  # Gmail's limit for maxResults
 _RATE_LIMIT_REASONS: Final = frozenset(
     {"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"}
 )
+# OSError covers TimeoutError, ConnectionError and ssl.SSLError, and also the errors
+# googleapiclient re-raises unchanged (ENETUNREACH, EHOSTUNREACH); http.client errors
+# (IncompleteRead, BadStatusLine) also reach the caller when httplib2 gives up.
 _NETWORK_ERRORS: Final = (
-    TimeoutError,
-    ConnectionError,
-    ssl.SSLError,
+    OSError,
+    http.client.HTTPException,
     ServerNotFoundError,
     TransportError,
 )
