@@ -215,7 +215,9 @@ def test_the_year_boundary_is_judged_by_instants(
     ],
 )
 def test_29_february(start_local: str, phrase: str, kept: bool) -> None:
-    slots, notes = resolve(proposal(start_local, phrase=phrase))
+    email_date = datetime(2028, 1, 10, 9, 0, tzinfo=BERLIN)  # within the 365-day horizon
+
+    slots, notes = resolve(proposal(start_local, phrase=phrase), email_date=email_date)
 
     assert len(slots) == (1 if kept else 0)
     assert len(notes) == (0 if kept else 1)

@@ -18,6 +18,7 @@ from assistant.domain.models import MeetingDetails, ProposedTime, TimeSlot
 
 MIN_DURATION_MINUTES = 5
 MAX_DURATION_MINUTES = 480
+HORIZON = timedelta(days=365)  # later starts are more likely a misread year than a plan
 NOTE_PHRASE_LIMIT = 80
 
 _LOCAL_TIME = re.compile(r"\s*(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?\s*")
@@ -118,9 +119,10 @@ def resolve_proposed_times(
     """Validated slots for the proposed times, sorted by start, plus notes for the manager.
 
     Dropped: unreadable starts, local times skipped by a clock change, starts not after
-    ``email_date``, and times whose phrase names a weekday that disagrees with the date.
-    Noted but kept: an assumed time zone and an unusable end. Duplicates (same instants)
-    are kept once.
+    ``email_date`` or more than ``HORIZON`` after it, and times whose phrase names one
+    weekday that disagrees with the date. Noted but kept: an assumed time zone, several
+    weekdays named, and an unusable end (not after the start, or not 5 to 480 minutes).
+    Duplicates (same instants) are kept once.
     """
     require_aware(email_date, "email_date")
     context = _Context(
@@ -168,6 +170,10 @@ def _resolve_one(proposal: ProposedTime, context: _Context, notes: list[str]) ->
             f"{phrase} ({start:%Y-%m-%d %H:%M} {_zone_label(zone)}) is not after the email "
             "date, dropped"
         )
+    if start.astimezone(UTC) - context.email_date > HORIZON:
+        raise _Dropped(
+            f"{phrase} ({start:%Y-%m-%d}) is more than {HORIZON.days} days after the email, dropped"
+        )
     named = _named_weekdays(proposal.source_phrase)
     if len(named) > 1:  # a range or a choice ("Mon-Fri", "Monday or Tuesday")
         days = ", ".join(WEEKDAY_NAMES[d] for d in sorted(named))
@@ -202,6 +208,12 @@ def _end(
             )
         elif end.astimezone(UTC) <= start.astimezone(UTC):
             notes.append(f"the end of {phrase} is not after its start, used {minutes} minutes")
+        elif not _plausible(end.astimezone(UTC) - start.astimezone(UTC)):
+            stated = int((end.astimezone(UTC) - start.astimezone(UTC)).total_seconds() // 60)
+            notes.append(
+                f"the end of {phrase} gives {stated} minutes, not {MIN_DURATION_MINUTES} to "
+                f"{MAX_DURATION_MINUTES} minutes, used {minutes} minutes"
+            )
         else:
             return end
     return (start.astimezone(UTC) + timedelta(minutes=minutes)).astimezone(zone)
@@ -213,6 +225,12 @@ def _named_weekdays(phrase: str) -> set[int]:
     named |= {_SHORT_WEEKDAY_FORMS[m] for m in _SHORT_WEEKDAY_RE.findall(phrase)}
     named |= {_GERMAN_TWO_LETTER[m] for m in _GERMAN_TWO_LETTER_RE.findall(phrase)}
     return named
+
+
+def _plausible(length: timedelta) -> bool:
+    return (
+        timedelta(minutes=MIN_DURATION_MINUTES) <= length <= timedelta(minutes=MAX_DURATION_MINUTES)
+    )
 
 
 def _duration_minutes(meeting: MeetingDetails, config: SchedulingConfig) -> int:
