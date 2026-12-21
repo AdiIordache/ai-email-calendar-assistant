@@ -378,6 +378,18 @@ def test_a_naive_now_is_rejected() -> None:
         propose([slot(3, 10)], [], now=datetime(2026, 3, 2, 8, 0))
 
 
+def test_naive_candidates_and_events_are_rejected() -> None:
+    naive_slot = TimeSlot(start=datetime(2026, 3, 3, 10), end=datetime(2026, 3, 3, 10, 30))
+    naive_event = busy(datetime(2026, 3, 3, 9), datetime(2026, 3, 3, 11))
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        propose([naive_slot], [])
+    with pytest.raises(ValueError, match="timezone-aware"):
+        propose([slot(3, 10)], [naive_event])
+    with pytest.raises(ValueError, match="timezone-aware"):
+        is_free(slot(3, 10), [naive_event], CONFIG)
+
+
 # --------------------------------------------------------------------------- search_window
 
 
