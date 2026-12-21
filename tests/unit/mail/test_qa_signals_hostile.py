@@ -117,3 +117,20 @@ def test_link_text_that_reads_as_another_domain_is_suspicious(text: str) -> None
 )
 def test_link_text_naming_the_same_domain_or_none_is_fine(url: str, text: str) -> None:
     assert signals_of(make_email(links=[Link(url=url, text=text)])).suspicious_links == []
+
+
+# --------------------------------------------------------------------------- link targets
+
+
+@pytest.mark.parametrize(
+    "url", ["\\\\198.51.100.7\\login", "/\\198.51.100.7/login", "\\/198.51.100.7"]
+)
+def test_leading_backslashes_reach_a_host_as_slashes_do(url: str) -> None:
+    # Resolved against a web mail page (an http base), browsers read "\" as "/".
+    findings = signals_of(make_email(links=[Link(url=url)])).suspicious_links
+    assert findings == [f"ip_host:{url}"]
+
+
+@pytest.mark.parametrize("url", ["/login", "\\login", "./x", "?q=1"])
+def test_relative_paths_have_no_host(url: str) -> None:
+    assert signals_of(make_email(links=[Link(url=url)])).suspicious_links == []
