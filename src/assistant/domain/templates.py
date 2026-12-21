@@ -1,0 +1,118 @@
+"""Fixed reply texts, the only replies the system sends without the manager reading them.
+
+The wording is fixed in code. The only text taken from the incoming email is the sender's
+name in the greeting, reduced to letters so it can carry neither a link nor an address.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+from assistant.domain.models import Language, TemplateId
+
+# Control, invisible-format (zero-width, bidi, tag) and lone-surrogate characters.
+_INVISIBLE = frozenset({"Cc", "Cf", "Cs"})
+_REPLY_PREFIXES = re.compile(r"^(?:(?:re|aw|antw)\s*:\s*)+", re.IGNORECASE)
+_NAME_MAX_CHARS = 64
+_NAME_PUNCTUATION = "'-\u2019"
+
+_GREETING = {Language.EN: "Hello", Language.DE: "Guten Tag"}
+_CLOSING = {Language.EN: "Best regards,", Language.DE: "Freundliche Grüße"}
+_SIGNATURE = {
+    Language.EN: "The automated assistant",
+    Language.DE: "Der automatische Assistent",
+}
+_OF = {Language.EN: "of", Language.DE: "von"}
+_AUTOMATED = {
+    Language.EN: "This is an automated reply.",
+    Language.DE: "Dies ist eine automatische Antwort.",
+}
+_TEXT = {
+    (TemplateId.SALES_DECLINE, Language.EN): (
+        "Thank you for reaching out and for your interest. Your offer is not a fit for us "
+        "at the moment. If that changes, we will get in touch with you."
+    ),
+    (TemplateId.SALES_DECLINE, Language.DE): (
+        "vielen Dank für Ihre Nachricht und Ihr Interesse. Ihr Angebot passt im Moment "
+        "nicht zu uns. Sollte sich das ändern, melden wir uns bei Ihnen."
+    ),
+    (TemplateId.ACKNOWLEDGE, Language.EN): (
+        "Thank you for your message. This is a short confirmation that we have received it."
+    ),
+    (TemplateId.ACKNOWLEDGE, Language.DE): (
+        "vielen Dank für Ihre Nachricht. Hiermit bestätigen wir, dass sie bei uns eingegangen ist."
+    ),
+    (TemplateId.THANK_YOU, Language.EN): (
+        "Thank you for your message and for keeping us informed."
+    ),
+    (TemplateId.THANK_YOU, Language.DE): (
+        "vielen Dank für Ihre Nachricht und dafür, dass Sie uns auf dem Laufenden halten."
+    ),
+}
+
+
+def single_line(text: str) -> str:
+    """The text on one line: whitespace runs become one space, invisible characters go.
+
+    Used wherever outside text is shown inside our own text, so it can never start a
+    line of its own or hide characters from the reader.
+    """
+    kept = (
+        " " if ch.isspace() else ch
+        for ch in text
+        if ch.isspace() or unicodedata.category(ch) not in _INVISIBLE
+    )
+    return " ".join("".join(kept).split())
+
+
+def reply_subject(original_subject: str) -> str:
+    """The subject of a reply: one line, with exactly one "Re: " in front."""
+    rest = _REPLY_PREFIXES.sub("", single_line(original_subject), count=1)
+    return f"Re: {rest}" if rest else "Re:"
+
+
+def render_template(
+    template: TemplateId,
+    language: Language,
+    *,
+    sender_name: str | None,
+    manager_name: str,
+    original_subject: str,
+) -> tuple[str, str]:
+    """The (subject, body) of a template reply. Languages other than German get English."""
+    lang = Language.DE if language is Language.DE else Language.EN
+    name = _greeting_name(sender_name)
+    greeting = f"{_GREETING[lang]} {name}," if name else f"{_GREETING[lang]},"
+    manager = single_line(manager_name)
+    signature = f"{_SIGNATURE[lang]} {_OF[lang]} {manager}" if manager else _SIGNATURE[lang]
+    body = "\n".join(
+        [
+            greeting,
+            "",
+            _TEXT[template, lang],
+            "",
+            _CLOSING[lang],
+            signature,
+            "",
+            _AUTOMATED[lang],
+        ]
+    )
+    return reply_subject(original_subject), body
+
+
+def _greeting_name(sender_name: str | None) -> str | None:
+    """The sender's display name reduced to letters, spaces, apostrophes and hyphens.
+
+    Dots, slashes, digits and symbols become spaces, so a name like "evil.example/login"
+    cannot turn into a link in the reply. A name holding an address is not used at all.
+    """
+    if sender_name is None or "@" in sender_name:
+        return None
+    letters = "".join(ch if _is_name_char(ch) else " " for ch in sender_name)
+    name = " ".join(letters.split())[:_NAME_MAX_CHARS].strip(" " + _NAME_PUNCTUATION)
+    return name if any(ch.isalpha() for ch in name) else None
+
+
+def _is_name_char(ch: str) -> bool:
+    return ch.isalpha() or unicodedata.category(ch).startswith("M") or ch in _NAME_PUNCTUATION
