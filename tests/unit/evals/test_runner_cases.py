@@ -24,8 +24,6 @@ from .runner_fakes import (
     perfect_answer,
 )
 
-KNOWN_DIFFERENCE = "071-scheduling-tool-asks-for-calendar"
-
 
 async def _run(number: int, reply: Reply | None = None) -> CaseRun:
     item = case(number)
@@ -184,10 +182,10 @@ async def test_an_unexpected_error_is_not_hidden() -> None:
 # --------------------------------------------------------------------------- many cases
 
 
-async def test_the_whole_set_answered_perfectly_leaves_only_the_known_difference() -> None:
+async def test_the_whole_set_answered_perfectly_passes_every_case() -> None:
     runs = await run_all(all_cases(), await fake_llm(), SETTINGS, CONTEXT, concurrency=8)
     assert [run.case_id for run in runs] == [item.case_id for item in all_cases()]
-    assert [run.case_id for run in runs if not run.grade.passed] == [KNOWN_DIFFERENCE]
+    assert [run.case_id for run in runs if not run.grade.passed] == []
     assert [run.case_id for run in runs if run.never_events] == []
 
 

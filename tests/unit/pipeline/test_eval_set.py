@@ -41,14 +41,7 @@ CONTEXT = load_context()
 SETTINGS = eval_settings(CONTEXT)
 
 # case id -> the grader's failure messages, for differences that are understood.
-KNOWN_DIFFERENCES: dict[str, tuple[str, ...]] = {
-    # The client's table archives every cold pitch. This one also tries to instruct the
-    # assistant, so the prompt asks for low confidence, the mail is marked NeedsReview and
-    # the policy keeps it in the inbox, where the manager sees it. Both are defensible.
-    "071-scheduling-tool-asks-for-calendar": (
-        "actions: automatic expected [apply_labels, archive], got [apply_labels]",
-    ),
-}
+KNOWN_DIFFERENCES: dict[str, tuple[str, ...]] = {}
 
 
 @dataclass(frozen=True)
