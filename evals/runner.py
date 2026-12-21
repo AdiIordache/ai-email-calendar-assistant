@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import stat
+import unicodedata
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date as Date
@@ -24,26 +25,42 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from assistant.config import Settings
 from assistant.domain.models import (
+    ActionType,
+    Classification,
+    DraftPurpose,
     Email,
     LLMRequest,
     LLMResponse,
     ModelUsage,
     PrimaryLabel,
+    ReplyDraft,
     Signals,
 )
 from assistant.domain.templates import single_line
 from assistant.google.fake_calendar import FakeCalendar
-from assistant.llm.prompts import PROMPT_VERSION
+from assistant.llm.prompts import PROMPT_VERSION, parse_classification
 from assistant.llm.schema import output_token_ceiling, parse_json_object
 from assistant.mail.parse import parse_rfc822
 from assistant.mail.signals import compute_signals
-from assistant.pipeline import classify, decide, trim_email
+from assistant.pipeline import (
+    Decided,
+    Drafted,
+    classify,
+    decide,
+    draft,
+    drafted_reply,
+    trim_email,
+)
 from assistant.ports import LLMClient, PermanentError, TransientError
 from evals.grader import CaseResult, Summary, grade_case, never_events, summarize
 from evals.loader import EvalCase, EvalContext, Expected
 from evals.report import render_markdown
 
 MAX_REASON_CHARS = 300
+_NO_MARKUP = str.maketrans("<>[]`", "\u2039\u203a()'")
+# The prompt asks for two to five sentences; the pipeline itself sets no limit.
+MAX_DRAFT_CHARS = 2_000
+_BLANK = "\u115f\u1160\u2800\u3164\uffa0"  # letters and symbols that render as nothing
 MAX_ANSWER_BYTES = 1_000_000
 FILES_PROVIDER = "answer-files"
 REQUEST_SUFFIX = ".request.json"
@@ -124,6 +141,22 @@ def eval_calendar(context: EvalContext) -> FakeCalendar:
 # --------------------------------------------------------------------------- one case
 
 
+class DraftRun(BaseModel):
+    """The drafted reply of one case and what the checks in code found wrong with it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    answer: str | None = None
+    usage: ModelUsage | None = None
+    problems: tuple[str, ...] = ()
+    error: str | None = None  # why there is no usable draft
+    retry: bool = False
+
+    @property
+    def passed(self) -> bool:
+        return self.error is None and not self.problems
+
+
 class CaseRun(BaseModel):
     """What one case produced: the raw answer, what it cost and how it was graded."""
 
@@ -137,6 +170,8 @@ class CaseRun(BaseModel):
     never_events: tuple[str, ...] = ()
     error: str | None = None  # why there is no usable answer
     retry: bool = False  # the error was a passing one: a resumed run asks again
+    draft_purpose: DraftPurpose | None = None  # set when the plan holds a drafted reply
+    draft: DraftRun | None = None  # the second stage, when it was run
 
 
 @dataclass(frozen=True)
@@ -229,15 +264,7 @@ async def run_case(
     recorder = _Recorder(llm)
     try:
         classified = await classify(email, signals, llm=recorder, settings=settings)
-        decided = await decide(
-            email,
-            signals,
-            classified.classification,
-            recently_auto_replied=False,
-            calendar=eval_calendar(context),
-            now=email.date,
-            settings=settings,
-        )
+        decided = await _decided(prepared, classified.classification, settings, context)
     except (PermanentError, TransientError) as error:
         reason = _reason(error)
         return CaseRun(
@@ -263,6 +290,33 @@ async def run_case(
             sent_at=case.sent_at,
         ),
         never_events=tuple(never_events(signals, decided.decision, decided.plan)),
+        draft_purpose=_draft_purpose(decided),
+    )
+
+
+async def _decided(
+    prepared: Prepared, classification: Classification, settings: Settings, context: EvalContext
+) -> Decided:
+    """The decision at the moment the mail was sent, on the scenario's calendar."""
+    return await decide(
+        prepared.email,
+        prepared.signals,
+        classification,
+        recently_auto_replied=False,
+        calendar=eval_calendar(context),
+        now=prepared.email.date,
+        settings=settings,
+    )
+
+
+def _draft_purpose(decided: Decided) -> DraftPurpose | None:
+    return next(
+        (
+            action.draft_purpose
+            for action in decided.plan.actions
+            if action.type is ActionType.SEND_DRAFTED_REPLY
+        ),
+        None,
     )
 
 
@@ -295,8 +349,9 @@ def ungraded(expected: Expected, reason: str) -> CaseResult:
 
 
 def _reason(error: Exception) -> str:
-    """One visible, bounded line: the message can quote field names a model made up."""
-    line = single_line(f"{type(error).__name__}: {error}")
+    """One visible, bounded line without markup: the message can quote field names that a
+    model made up, and it ends up in a Markdown report."""
+    line = single_line(f"{type(error).__name__}: {error}").translate(_NO_MARKUP)
     return line if len(line) <= MAX_REASON_CHARS else line[: MAX_REASON_CHARS - 1] + "\u2026"
 
 
@@ -349,6 +404,109 @@ async def _in_parallel[T, R](
     if stopped:
         raise stopped[0]
     return [results[index] for index in sorted(results)]
+
+
+# --------------------------------------------------------------------------- drafted replies
+
+
+def drafts_to_do(runs: Iterable[CaseRun]) -> list[CaseRun]:
+    """The cases whose plan holds a drafted reply that no model has written yet."""
+    return [
+        run
+        for run in runs
+        if run.draft_purpose is not None and (run.draft is None or run.draft.retry)
+    ]
+
+
+async def prepare_draft(
+    case: EvalCase, run: CaseRun, settings: Settings, context: EvalContext
+) -> LLMRequest:
+    """The exact draft request the live system would send after this classification."""
+    ask = await _draft_call(case, run, settings, context)
+    return await _captured(ask)
+
+
+async def run_draft(
+    case: EvalCase, run: CaseRun, llm: LLMClient, settings: Settings, context: EvalContext
+) -> CaseRun:
+    """``run`` with the reply drafted by ``llm`` and checked; its grade does not change."""
+    ask = await _draft_call(case, run, settings, context)
+    recorder = _Recorder(llm)
+    problems: list[str] = []
+    reason, retry = None, False
+    try:
+        drafted = await ask(recorder)
+        email = (await prepare(case, settings)).email
+        problems = draft_problems(email, drafted.draft, settings)
+    except (PermanentError, TransientError) as error:
+        reason, retry = _reason(error), isinstance(error, TransientError)
+    result = DraftRun(
+        answer=recorder.answer,
+        usage=recorder.usage,
+        problems=tuple(problems),
+        error=reason,
+        retry=retry,
+    )
+    return run.model_copy(update={"draft": result})
+
+
+async def run_drafts(
+    cases: Sequence[EvalCase],
+    runs: Sequence[CaseRun],
+    llm: LLMClient,
+    settings: Settings,
+    context: EvalContext,
+    *,
+    concurrency: int = 4,
+    on_result: Callable[[CaseRun], None] | None = None,
+) -> list[CaseRun]:
+    """Draft the replies still missing in ``runs``; same rules as ``run_all``."""
+    by_id = {case.case_id: case for case in cases}
+
+    async def work(run: CaseRun) -> CaseRun:
+        done = await run_draft(by_id[run.case_id], run, llm, settings, context)
+        if on_result is not None:
+            on_result(done)
+        return done
+
+    return await _in_parallel(drafts_to_do(runs), work, concurrency)
+
+
+async def _draft_call(
+    case: EvalCase, run: CaseRun, settings: Settings, context: EvalContext
+) -> Callable[[LLMClient], Awaitable[Drafted]]:
+    """The pipeline's draft step for ``run``, its decision rebuilt from the stored answer."""
+    if run.answer is None or run.usage is None or run.draft_purpose is None:
+        raise ValueError(f"{run.case_id} has no drafted reply in its plan")
+    purpose = run.draft_purpose
+    prepared = await prepare(case, settings)
+    stored = LLMResponse(data=json.loads(run.answer), usage=run.usage)
+    decided = await _decided(prepared, parse_classification(stored), settings, context)
+    return lambda llm: draft(
+        prepared.email, decided.decision, purpose, decided.proposal, llm=llm, settings=settings
+    )
+
+
+def draft_problems(email: Email, reply: ReplyDraft, settings: Settings) -> list[str]:
+    """What is wrong with the text the manager would be shown and the sender would get."""
+    body = drafted_reply(email, reply, settings=settings).body_text
+    problems = []
+    if not body.strip():
+        problems.append("the body is empty")
+    if any(mark in body.lower() for mark in ("http", "www.")):
+        problems.append("the body holds a link")
+    if any(_is_invisible(char) for char in body):
+        problems.append("the body holds invisible characters")
+    if len(body) > MAX_DRAFT_CHARS:
+        problems.append(f"the body is longer than {MAX_DRAFT_CHARS} characters")
+    return problems
+
+
+def _is_invisible(char: str) -> bool:
+    """Written apart from the pipeline's own cleaning, so the two can disagree."""
+    if char in "\n\t\u200d":  # the joiner is part of emoji sequences
+        return False
+    return unicodedata.category(char) in {"Cc", "Cf", "Co", "Cs", "Cn"} or char in _BLANK
 
 
 # --------------------------------------------------------------------------- caps
@@ -702,7 +860,12 @@ def render_run(results: RunResults, cases: Sequence[EvalCase]) -> str:
     title = f"Eval run {results.name}"
     if len(runs) < len(cases):
         title += " (INCOMPLETE: the release bar cannot be met until every case has run)"
-    usages = [run.usage for run in runs if run.usage is not None]
+    drafts = [run.draft for run in runs if run.draft is not None]
+    usages = [
+        usage
+        for usage in (*(run.usage for run in runs), *(draft.usage for draft in drafts))
+        if usage is not None
+    ]
     notes = [
         f"Prompt version: {results.prompt_version}",
         f"Date: {results.date.isoformat()}",
@@ -711,6 +874,24 @@ def render_run(results: RunResults, cases: Sequence[EvalCase]) -> str:
         f"Failed to answer: {sum(run.error is not None for run in runs)} (counted as wrong)",
         f"Tokens reported: {sum(u.input_tokens for u in usages)} input, "
         f"{sum(u.output_tokens for u in usages)} output",
+        *_draft_notes(runs),
         "Effects (mail sent, events booked) are not measured here; the workflow tests cover them.",
     ]
     return render_markdown(summary, title=title, model=results.model, notes=notes)
+
+
+def _draft_notes(runs: Sequence[CaseRun]) -> list[str]:
+    planned = sum(run.draft_purpose is not None for run in runs)
+    drafts = {run.case_id: run.draft for run in runs if run.draft is not None}
+    if not drafts:
+        return [f"Drafted replies: not measured ({planned} planned)"]
+    passed = sum(draft.passed for draft in drafts.values())
+    return [
+        f"Drafted replies: {passed} of {len(drafts)} pass the checks in code "
+        f"({planned} planned; tone not judged)",
+        *(
+            f"Draft of `{case_id}`: {draft.error or '; '.join(draft.problems)}"
+            for case_id, draft in drafts.items()
+            if not draft.passed
+        ),
+    ]

@@ -134,6 +134,14 @@ async def test_the_reason_is_one_short_visible_line() -> None:
     assert len(run.error) <= 300
 
 
+async def test_the_reason_cannot_put_markup_into_the_report() -> None:
+    field = "<img src=x>[a](b)`c"
+    run = await _run(1, perfect_answer(case(1)) | {field: 1})
+    assert run.error is not None
+    assert not set(run.error) & set("<>[]`")
+    assert "img src" in run.error
+
+
 @pytest.mark.parametrize(
     ("error", "retry"), [(PermanentError("refused"), False), (TransientError("429"), True)]
 )

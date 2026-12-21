@@ -42,10 +42,10 @@ async def _drafted(reply: Reply, number: int = 1) -> CaseRun:
 
 
 async def test_the_planned_draft_is_noted_on_the_case() -> None:
-    meeting, clash, spam = await _classified(1, 2, 20)
+    meeting, clash, pitch = await _classified(1, 2, 71)
     assert meeting.draft_purpose is DraftPurpose.MEETING_CONFIRM
     assert clash.draft_purpose is DraftPurpose.MEETING_COUNTER
-    assert spam.draft_purpose is None
+    assert pitch.draft_purpose is None
 
 
 async def test_the_draft_request_is_the_one_the_pipeline_sends() -> None:
@@ -100,13 +100,13 @@ async def test_only_a_transient_failure_is_asked_again(error: Exception, again: 
 
 async def test_drafts_already_written_or_not_planned_are_not_to_do() -> None:
     done = await _drafted(GOOD)
-    planned, unplanned = await _classified(2, 20)
+    planned, unplanned = await _classified(2, 71)
     assert drafts_to_do([done, planned, unplanned]) == [planned]
 
 
 async def test_drafts_run_for_the_cases_that_need_them() -> None:
-    items = cases(1, 2, 20)
-    runs = await _classified(1, 2, 20)
+    items = cases(1, 2, 71)
+    runs = await _classified(1, 2, 71)
     saved: list[CaseRun] = []
     llm = await fake_llm(draft=lambda request: GOOD)
     await run_drafts(items, runs, llm, SETTINGS, CONTEXT, on_result=saved.append)
