@@ -1,0 +1,29 @@
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@shop.example header.s=news header.b=QwErTy;
+       spf=pass smtp.mailfrom=bounces@shop.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=shop.example
+From: "Example Shop News" <news@shop.example>
+To: manager@example.com
+Subject: =?UTF-8?Q?Winter_sale_=E2=80=93_up_to_50=25_off?=
+Date: Mon, 02 Dec 2024 07:00:00 +0000
+Message-ID: <newsletter-2024-12@shop.example>
+List-Unsubscribe: <https://shop.example/unsubscribe?u=123>, <mailto:unsubscribe@shop.example>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+List-Id: Example Shop News <news.shop.example>
+Precedence: bulk
+MIME-Version: 1.0
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html>
+<html><head><title>Winter sale</title><style>.btn { color: #ffffff; }</style></head>
+<body>
+<h1>Winter sale =E2=80=93 up to 50% off</h1>
+<p>Dear customer,<br>our   winter sale starts&nbsp;today.</p>
+<table><tr><td>Coats</td><td>-50%</td></tr><tr><td>Boots</td><td>-30%</td></tr></table>
+<p><a class=3D"btn" href=3D"https://shop.example/sale?utm=3Dnl">Shop the sale</a></p>
+<p><a href=3D"https://shop.example/sale?utm=3Dnl">Shop the sale</a></p>
+<p>Questions? <a href=3D"mailto:help@shop.example">Write to us</a></p>
+<p><a name=3D"footer">Example Shop</a> &middot; <a href=3D"https://shop.example/u=
+nsubscribe?u=3D123">Unsubscribe</a></p>
+</body></html>
