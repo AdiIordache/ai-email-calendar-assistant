@@ -1,0 +1,25 @@
+Return-Path: <k.albers@druckerei-albers.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@druckerei-albers.example header.s=dkim header.b=Da7Ku3Zp;
+       spf=pass (domain of k.albers@druckerei-albers.example designates 198.51.100.44 as permitted sender) smtp.mailfrom=k.albers@druckerei-albers.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=druckerei-albers.example
+From: Klaus Albers <k.albers@druckerei-albers.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Kurze Info: Inventur vom 25. bis 29. Januar
+Date: Wed, 13 Jan 2027 08:21:44 +0100
+Message-ID: <0113082144.KA.albers@druckerei-albers.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Guten Tag Frau Weber,
+
+zur Information: Unsere Druckerei ist wegen der jährlichen Inventur vom
+25. bis 29. Januar geschlossen. Alle Aufträge, die bis zum 20. Januar bei uns
+eingehen, liefern wir wie gewohnt noch vor der Inventur aus.
+
+Ihre laufenden Bestellungen für Versandetiketten sind davon nicht betroffen.
+
+Freundliche Grüße
+Klaus Albers
+Druckerei Albers

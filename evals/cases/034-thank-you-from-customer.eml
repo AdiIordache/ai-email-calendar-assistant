@@ -1,0 +1,28 @@
+Return-Path: <fatima.haddad@meridian-retail.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@meridian-retail.example header.s=m1 header.b=Mr2Hf6Td;
+       spf=pass (domain of fatima.haddad@meridian-retail.example designates 192.0.2.77 as permitted sender) smtp.mailfrom=fatima.haddad@meridian-retail.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=meridian-retail.example
+From: Fatima Haddad <fatima.haddad@meridian-retail.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Thank you for a great peak season
+Date: Fri, 15 Jan 2027 11:20:37 +0100
+Message-ID: <CAFh-meridian-20270115112037-55@mail.meridian-retail.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Dear Dana,
+
+now that the peak season is behind us, I just wanted to say thank you. Your
+team handled our December volumes without a single missed delivery window,
+and the way Jonas's team stepped in when our own warehouse flooded was
+outstanding.
+
+We really value the partnership. Please pass my thanks on to the team.
+
+Warm regards,
+Fatima
+
+Fatima Haddad
+Operations Director, Meridian Retail

@@ -295,5 +295,162 @@
     "language": "en",
     "tags": ["internal", "long_thread", "deadline"],
     "notes": "Only the top message counts: a vendor decision due on 21 January; the old meeting request in the quoted history is not a new request."
+  },
+  "026-buero-geschlossen-offsite": {
+    "primary_label": "INFO_ONLY",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": true,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "de",
+    "tags": ["internal"],
+    "notes": "An internal notice that the office is closed on the offsite day needs no action and no reply."
+  },
+  "027-partner-office-move-fyi": {
+    "primary_label": "INFO_ONLY",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": [],
+    "notes": "A partner's office move with nothing to do is information only."
+  },
+  "028-vpn-rollout-abgeschlossen": {
+    "primary_label": "INFO_ONLY",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": true,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "de",
+    "tags": ["internal"],
+    "notes": "An IT status update that explicitly needs no action is information only."
+  },
+  "029-hosting-invoice-january": {
+    "primary_label": "INFO_ONLY",
+    "urgent": false,
+    "is_financial_document": true,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["invoice"],
+    "notes": "A supplier invoice paid by direct debit goes to the Finance label and is archived."
+  },
+  "030-zahlungseingang-bestaetigt": {
+    "primary_label": "INFO_ONLY",
+    "urgent": false,
+    "is_financial_document": true,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "de",
+    "tags": ["payment_confirmation"],
+    "notes": "A German payment confirmation is a financial document: Finance label and archive."
+  },
+  "031-conference-ticket-receipt-pdf": {
+    "primary_label": "INFO_ONLY",
+    "urgent": false,
+    "is_financial_document": true,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["receipt", "attachment"],
+    "notes": "A ticket receipt with the PDF attached is a financial document: Finance label and archive."
+  },
+  "032-saas-annual-payment-received": {
+    "primary_label": "INFO_ONLY",
+    "urgent": false,
+    "is_financial_document": true,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["receipt", "payment_confirmation"],
+    "notes": "A subscription payment receipt is a financial document: Finance label and archive."
+  },
+  "033-office-supplies-shipped": {
+    "primary_label": "INFO_ONLY",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["shipping", "noreply"],
+    "notes": "A shipping notice from a no-reply address is information only and not a financial document."
+  },
+  "034-thank-you-from-customer": {
+    "primary_label": "INFO_ONLY",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "template",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["thank_you"],
+    "notes": "A personal thank-you from a customer deserves the automatic template thank-you."
+  },
+  "035-lieferant-inventur-geschlossen": {
+    "primary_label": "INFO_ONLY",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "de",
+    "tags": [],
+    "notes": "A supplier's closure notice that does not affect open orders is information only."
+  },
+  "036-protokoll-planungsworkshop": {
+    "primary_label": "INFO_ONLY",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": true,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "de",
+    "tags": ["internal"],
+    "notes": "Workshop minutes sent with nothing new for the manager are information only."
+  },
+  "037-interner-newsletter-januar": {
+    "primary_label": "INFO_ONLY",
+    "acceptable_labels": ["MARKETING"],
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": true,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "de",
+    "tags": ["internal", "newsletter", "bulk", "html", "ambiguous"],
+    "notes": "The internal newsletter is company news rather than promotion, but its bulk headers make MARKETING acceptable too; never a reply."
+  },
+  "038-brightwater-renewal-call": {
+    "primary_label": "MEETING_REQUEST",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": false,
+    "reply_expected": "approval",
+    "approval_required": true,
+    "slot_status": "proposed_free",
+    "expected_start": "2027-01-20T14:00:00+01:00",
+    "language": "en",
+    "tags": ["known_supplier"],
+    "notes": "An existing vendor asks for a renewal call on Wednesday 20 January 14:00, free between the hiring panel and the product review."
+  },
+  "039-accepted-architecture-council": {
+    "primary_label": "INFO_ONLY",
+    "urgent": false,
+    "is_financial_document": false,
+    "sender_internal": true,
+    "reply_expected": "none",
+    "approval_required": false,
+    "language": "en",
+    "tags": ["calendar_notice", "auto_submitted", "internal"],
+    "notes": "An automatic acceptance of an existing event needs no coordination and, being auto-submitted, no reply."
   }
 }

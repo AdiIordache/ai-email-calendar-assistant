@@ -1,0 +1,26 @@
+Return-Path: <petra.wagner@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Pw7Jn3Ce;
+       spf=pass (domain of petra.wagner@northwind.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=petra.wagner@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: Petra Wagner <petra.wagner@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: =?UTF-8?Q?Zur_Info:_B=C3=BCro_am_22._Januar_geschlossen?=
+Date: Mon, 11 Jan 2027 08:55:30 +0100
+Message-ID: <CAPw-20270111085530-0214@mail.northwind.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Hallo Dana,
+
+nur zur Info: Am Freitag, 22. Januar, bleibt das Büro wegen des Team-Offsites
+in Hamburg geschlossen. Der Empfang ist ab Montag, 25. Januar, wieder
+besetzt. Pakete, die am Freitag ankommen, nimmt die Poststelle im Erdgeschoss
+an.
+
+Du musst nichts weiter tun.
+
+Viele Grüße
+Petra
+Office Management

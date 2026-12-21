@@ -1,0 +1,30 @@
+Return-Path: <billing@stratus-hosting.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@stratus-hosting.example header.s=billing header.b=St6Ve1Nq;
+       spf=pass (domain of billing@stratus-hosting.example designates 198.51.100.200 as permitted sender) smtp.mailfrom=billing@stratus-hosting.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=stratus-hosting.example
+From: Stratus Hosting Billing <billing@stratus-hosting.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Invoice INV-2027-0042 for January 2027
+Date: Mon, 11 Jan 2027 07:02:00 +0100
+Message-ID: <inv-2027-0042.4471@billing.stratus-hosting.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Dear Dana Weber,
+
+your invoice for January 2027 is ready.
+
+  Invoice number:  INV-2027-0042
+  Customer number: C-10388 (Northwind)
+  Period:          1-31 January 2027
+  Services:        Managed Kubernetes, 3 nodes; backup storage 2 TB
+  Amount:          EUR 1,240.00 (incl. VAT)
+  Payment:         SEPA direct debit on 25 January 2027
+
+No action is needed: the amount will be collected automatically. You can
+download the invoice as a PDF in the customer portal under Billing.
+
+Kind regards,
+Stratus Hosting Billing Team
