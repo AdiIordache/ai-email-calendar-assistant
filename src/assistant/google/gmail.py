@@ -1,8 +1,9 @@
 """Gmail adapter: GmailPort over the Gmail REST API (the googleapiclient discovery client).
 
 Every request runs in a worker thread, one at a time (httplib2 is not thread-safe), and
-API failures are mapped to TransientError or PermanentError so the caller can decide
-whether to retry. Label arguments are final label names; no prefix is added here.
+API failures are mapped to TransientError, EndpointUnavailableError or PermanentError so
+the caller can decide whether to retry. Label arguments are final label names; no prefix
+is added here.
 """
 
 from __future__ import annotations
@@ -15,10 +16,11 @@ import http.client
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from email.headerregistry import Address
 from email.message import EmailMessage
+from email.utils import parsedate_to_datetime
 from typing import Any, Final
 
 from google.auth.exceptions import RefreshError, TransportError
@@ -27,7 +29,13 @@ from httplib2.error import ServerNotFoundError  # type: ignore[import-untyped]
 
 from assistant.domain.models import Email, NewMessages, OutgoingEmail, SentMessage
 from assistant.google.transport import RequestNotRepeated
-from assistant.ports import GmailPort, NotFoundError, PermanentError, TransientError
+from assistant.ports import (
+    EndpointUnavailableError,
+    GmailPort,
+    NotFoundError,
+    PermanentError,
+    TransientError,
+)
 
 # Gmail system labels: their names are their ids. Every other name is a user label.
 SYSTEM_LABELS: Final = frozenset(
@@ -41,8 +49,18 @@ _MAX_PAGE_SIZE: Final = 500  # Gmail's limit for maxResults, also the full-sync 
 # What a full sync lists when the history cursor has expired: recent inbox mail, plus the
 # manager's approval replies when the manager is the inbox itself (they carry only SENT).
 FULL_SYNC_QUERY: Final = 'newer_than:2d (in:inbox OR (in:sent subject:"Assistant approval"))'
+# Error reasons (error.errors[].reason or error.details[].reason) as the public Gmail API
+# error guide names them; not verified against live Gmail. A rate limit passes within
+# seconds or minutes; an exhausted daily quota fails every request until it resets.
 _RATE_LIMIT_REASONS: Final = frozenset(
     {"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"}
+)
+_QUOTA_REASONS: Final = frozenset({"dailyLimitExceeded", "quotaExceeded"})
+_MAX_RETRY_AFTER_SECONDS: Final = 86400
+_DELAY_SECONDS: Final = re.compile(r"[0-9]+")  # RFC 9110 delay-seconds
+_OAUTH_ERROR_CODE: Final = re.compile(r"[a-z_]{1,40}")
+_SIGN_IN_AGAIN: Final = (
+    "The Google sign-in must be repeated: run `make auth` and update GOOGLE_REFRESH_TOKEN."
 )
 # OSError covers TimeoutError, ConnectionError and ssl.SSLError, and also the errors
 # googleapiclient re-raises unchanged (ENETUNREACH, EHOSTUNREACH); http.client errors
@@ -248,13 +266,64 @@ def _error_reasons(content: bytes) -> set[str]:
     return reasons
 
 
+def retry_after_seconds(value: str | None, now: datetime) -> float | None:
+    """A ``Retry-After`` header as seconds from ``now``, capped at a day; None when absent or
+    unreadable. The header is either delay-seconds or an HTTP date (RFC 9110)."""
+    if value is None:
+        return None
+    value = value.strip()
+    if _DELAY_SECONDS.fullmatch(value):
+        return float(min(int(value), _MAX_RETRY_AFTER_SECONDS))
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when.tzinfo is None:  # "-0000": UTC without a claim about the local zone
+        when = when.replace(tzinfo=UTC)
+    seconds = (when - now).total_seconds()
+    return min(max(seconds, 0.0), float(_MAX_RETRY_AFTER_SECONDS))
+
+
+def _retry_after_header(exc: Any) -> str | None:
+    response = getattr(exc, "resp", None)
+    if not isinstance(response, Mapping):
+        return None
+    value = response.get("retry-after")  # httplib2 lower-cases header names
+    return value if isinstance(value, str) else None
+
+
 def _map_http_error(exc: Any, operation: str) -> PermanentError | TransientError:
     status = int(exc.status_code)
     message = f"Gmail {operation} failed with HTTP {status}: {exc.reason}"
-    rate_limited = status == 403 and bool(_error_reasons(exc.content) & _RATE_LIMIT_REASONS)
+    if status == 401:
+        # google-auth's AuthorizedHttp refreshes the token on a 401 and repeats the request
+        # (twice); a 401 that still reaches here means Google no longer accepts the sign-in.
+        return EndpointUnavailableError(
+            f"Gmail {operation}: Google rejected the access token even after refreshing it "
+            f"(HTTP 401). {_SIGN_IN_AGAIN}"
+        )
+    reasons = _error_reasons(exc.content)
+    retry_after = retry_after_seconds(_retry_after_header(exc), datetime.now(UTC))
+    if status in (403, 429) and reasons & _QUOTA_REASONS:
+        return EndpointUnavailableError(
+            f"{message} (daily quota exhausted)", retry_after_seconds=retry_after
+        )
+    rate_limited = status == 403 and bool(reasons & _RATE_LIMIT_REASONS)
     if status in (408, 429) or status >= 500 or rate_limited:
-        return TransientError(message)
+        return TransientError(message, retry_after_seconds=retry_after)
     return _ClientError(message, status)
+
+
+def _oauth_error_code(exc: RefreshError) -> str:
+    """The OAuth error code of a refused refresh (``invalid_grant``...), and nothing else of
+    the response: no description, no token."""
+    data = exc.args[1] if len(exc.args) > 1 else None
+    code = data.get("error") if isinstance(data, dict) else None
+    if not isinstance(code, str) and exc.args and isinstance(exc.args[0], str):
+        code = exc.args[0].partition(":")[0].strip()
+    if isinstance(code, str) and _OAUTH_ERROR_CODE.fullmatch(code):
+        return code
+    return "unknown"
 
 
 def _map_error(exc: Exception, operation: str) -> PermanentError | TransientError | None:
@@ -264,9 +333,11 @@ def _map_error(exc: Exception, operation: str) -> PermanentError | TransientErro
     if isinstance(exc, RefreshError):
         if exc.retryable:
             return TransientError(f"Gmail {operation}: refreshing the access token failed: {exc}")
-        return PermanentError(
-            f"Gmail {operation}: Google refused the refresh token ({exc}). "
-            "Run `make auth` again and update GOOGLE_REFRESH_TOKEN."
+        # invalid_grant: the refresh token was revoked or has expired; invalid_client: the
+        # OAuth client is gone. Every request fails until a person signs in again.
+        return EndpointUnavailableError(
+            f"Gmail {operation}: Google refused the stored sign-in "
+            f"(OAuth error {_oauth_error_code(exc)}). {_SIGN_IN_AGAIN}"
         )
     if isinstance(exc, _NETWORK_ERRORS):
         return TransientError(f"Gmail {operation}: network error: {exc!r}")
