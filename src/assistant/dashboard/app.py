@@ -67,7 +67,6 @@ _POOL_TIMEOUT_SECONDS = 5.0
 _READ = ["GET", "HEAD"]
 
 _ERROR_MESSAGES = {
-    400: "The address has a query parameter this page does not accept.",
     404: "There is nothing at this address.",
     405: "The dashboard is read-only: it only answers GET and HEAD requests.",
     500: "Something went wrong while building this page.",
