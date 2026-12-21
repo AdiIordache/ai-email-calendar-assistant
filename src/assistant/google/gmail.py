@@ -14,7 +14,6 @@ import email.policy
 import json
 import re
 import ssl
-import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.headerregistry import Address
@@ -291,11 +290,9 @@ class GmailAdapter(GmailPort):
         self._user_id = user_id
         self._full_sync_query = full_sync_query
         self._full_sync_max = full_sync_max
-        # One request at a time. The asyncio lock queues callers without tying up threads;
-        # the thread lock also covers a request whose caller was cancelled while its thread
-        # was still running.
+        # One request at a time, in call order: held from before a request starts until its
+        # worker thread has finished, also when the caller was cancelled meanwhile.
         self._lock = asyncio.Lock()
-        self._thread_lock = threading.Lock()
         self._label_cache: dict[str, str] | None = None  # case-folded name -> label id
 
     # ----------------------------------------------------------------------- plumbing
@@ -303,21 +300,31 @@ class GmailAdapter(GmailPort):
     def _users(self) -> Any:
         return self._service.users()
 
-    def _execute_blocking(self, request: Any) -> Any:
-        with self._thread_lock:
-            return request.execute()
-
     async def _execute(self, request: Any, operation: str) -> dict[str, Any]:
-        """Run one prepared request in a worker thread and map its failure to a port error."""
-        async with self._lock:
-            try:
-                response: dict[str, Any] = await asyncio.to_thread(self._execute_blocking, request)
-            except Exception as exc:
-                mapped = _map_error(exc, operation)
-                if mapped is None:
-                    raise
-                raise mapped from exc
+        """Run one prepared request in a worker thread and map its failure to a port error.
+
+        A caller cancelled (an activity timeout) while its request runs gets CancelledError
+        at once, but the lock is released only when the thread is done. So requests never
+        overlap on the connection and run in call order, and a call cancelled while still
+        waiting for the lock never sends its request: a retry's find_sent cannot be
+        overtaken by an earlier send that was already given up on.
+        """
+        await self._lock.acquire()
+        thread = asyncio.ensure_future(asyncio.to_thread(request.execute))
+        thread.add_done_callback(self._release)
+        try:
+            response: dict[str, Any] = await asyncio.shield(thread)
+        except Exception as exc:
+            mapped = _map_error(exc, operation)
+            if mapped is None:
+                raise
+            raise mapped from exc
         return response
+
+    def _release(self, thread: asyncio.Future[Any]) -> None:
+        self._lock.release()
+        if not thread.cancelled():
+            thread.exception()  # a cancelled caller's failure is not reported as unhandled
 
     async def _profile(self) -> dict[str, Any]:
         return await self._execute(self._users().getProfile(userId=self._user_id), "getProfile")
