@@ -30,7 +30,9 @@ from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
+from assistant.breakers import BreakerStatus, BreakerStore, PostgresBreakerStore
 from assistant.config import Settings, get_settings
+from assistant.dashboard.connections import connections
 from assistant.dashboard.metrics import MetricsCache, render_metrics
 from assistant.dashboard.present import (
     action_name,
@@ -70,8 +72,10 @@ _POOL_TIMEOUT_SECONDS = 5.0
 # How long a health check waits for the store: a database that accepts connections but does
 # not answer must read as unhealthy before the container's 3-second probe gives up.
 _HEALTH_TIMEOUT_SECONDS = 2.0
+# How long the overview waits for the breaker states, which are only an extra.
+_BREAKERS_TIMEOUT_SECONDS = 2.0
 _READ = ["GET", "HEAD"]
-# Health checks that ran out of time and are still being cancelled.
+# Reads that ran out of time and are still being cancelled.
 _abandoned: set[asyncio.Task[object]] = set()
 
 _ERROR_MESSAGES = {
@@ -113,12 +117,22 @@ class _Dashboard:
     settings: Settings
     zone: ZoneInfo
     metrics: MetricsCache
+    breakers: BreakerStore | None
 
 
-def create_app(store: Store, settings: Settings, *, clock: Clock = _utc_now) -> FastAPI:
-    """The dashboard over ``store``, ready to serve; ``clock`` times the metrics cache."""
+def create_app(
+    store: Store,
+    settings: Settings,
+    *,
+    clock: Clock = _utc_now,
+    breakers: BreakerStore | None = None,
+) -> FastAPI:
+    """The dashboard over ``store``, ready to serve; ``clock`` times the metrics cache.
+
+    With ``breakers`` the overview shows the state of the connections to the outside.
+    """
     app = _build_app(lifespan=None)
-    _start(app, store, settings, clock)
+    _start(app, store, settings, clock, breakers)
     return app
 
 
@@ -128,14 +142,20 @@ async def _connect(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     pool = await create_pool(settings.database_url, timeout=_POOL_TIMEOUT_SECONDS)
     try:
-        _start(app, PostgresStore(pool), settings, _utc_now)
+        _start(app, PostgresStore(pool), settings, _utc_now, PostgresBreakerStore(pool))
         yield
     finally:
         app.state.dashboard = None
         await pool.close()
 
 
-def _start(app: FastAPI, store: Store, settings: Settings, clock: Clock) -> None:
+def _start(
+    app: FastAPI,
+    store: Store,
+    settings: Settings,
+    clock: Clock,
+    breakers: BreakerStore | None,
+) -> None:
     async def compute_metrics() -> bytes:
         entries = await store.list_audit(limit=WINDOW)
         pending = await store.list_approvals(ApprovalStatus.PENDING)
@@ -146,6 +166,7 @@ def _start(app: FastAPI, store: Store, settings: Settings, clock: Clock) -> None
         settings=settings,
         zone=ZoneInfo(settings.manager_timezone),
         metrics=MetricsCache(compute_metrics, clock),
+        breakers=breakers,
     )
 
 
@@ -247,8 +268,20 @@ async def _overview(request: Request) -> HTMLResponse:
             "urgent_href": ListQuery(label=URGENT_FILTER).href(),
             "failed_href": ListQuery(outcome=Outcome.FAILED).href(),
             "no_label": NO_LABEL,
+            "connections": None
+            if dashboard.breakers is None
+            else connections(await _breaker_states(dashboard.breakers)),
         },
     )
+
+
+async def _breaker_states(breakers: BreakerStore) -> dict[str, BreakerStatus] | None:
+    """The stored states, or None when they cannot be read: that never breaks the page."""
+    try:
+        return await _answer_in_time(breakers.snapshot(), _BREAKERS_TIMEOUT_SECONDS)
+    except Exception as exc:
+        logger.warning("breaker states unavailable: %s: %s", type(exc).__name__, exc)
+        return None
 
 
 async def _emails(request: Request) -> HTMLResponse:
@@ -349,25 +382,24 @@ async def _list_page(store: Store, query: ListQuery) -> tuple[list[AuditEntry], 
 
 async def _health(request: Request) -> JSONResponse:
     try:
-        await _answer_in_time(_dashboard(request).store.get_cursor())
+        await _answer_in_time(_dashboard(request).store.get_cursor(), _HEALTH_TIMEOUT_SECONDS)
     except Exception as exc:  # any failure, expected or not, means not healthy
         logger.warning("health check failed: %s: %s", type(exc).__name__, exc)
         return JSONResponse({"status": "unavailable"}, status_code=503)
     return JSONResponse({"status": "ok"})
 
 
-async def _answer_in_time(call: Coroutine[Any, Any, object]) -> None:
-    """Await ``call`` for at most the health timeout. Not ``asyncio.timeout``: that waits for
+async def _answer_in_time[T](call: Coroutine[Any, Any, T], limit: float) -> T:
+    """Await ``call`` for at most ``limit`` seconds. Not ``asyncio.timeout``: that waits for
     the cancelled query to end, which on a stalled server takes psycopg ten seconds more."""
     task = asyncio.create_task(call)
-    done, _ = await asyncio.wait({task}, timeout=_HEALTH_TIMEOUT_SECONDS)
+    done, _ = await asyncio.wait({task}, timeout=limit)
     if done:
-        task.result()
-        return
+        return task.result()
     _abandoned.add(task)  # the event loop keeps only a weak reference
     task.add_done_callback(_forget)
     task.cancel()
-    raise TransientError(f"the store did not answer within {_HEALTH_TIMEOUT_SECONDS} seconds")
+    raise TransientError(f"the store did not answer within {limit} seconds")
 
 
 def _forget(task: asyncio.Task[object]) -> None:

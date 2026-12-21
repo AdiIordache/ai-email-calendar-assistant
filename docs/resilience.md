@@ -3,7 +3,8 @@
 The assistant calls three outside systems: Gmail, Google Calendar and a language-model API.
 Each call runs inside a Temporal activity. Three layers keep an outage of one of them from
 turning into lost mail or a storm of requests. The code is `src/assistant/resilience.py`;
-the research behind the choices is summarised at the end.
+the breaker state and its stores are in
+`src/assistant/breakers.py`; the research behind the choices is summarised at the end.
 
 ## The three layers
 
@@ -24,8 +25,11 @@ the research behind the choices is summarised at the end.
    primary cannot serve goes to the fallback, which has a breaker of its own.
 
 A model call therefore goes: activity attempt, breaker `llm`, primary endpoint; when that
-fails or its circuit is open, breaker `llm_fallback`, fallback endpoint; if both fail, the
-attempt fails with a `TransientError` and Temporal tries again later.
+fails or its circuit is open, breaker `llm_fallback`, fallback endpoint. If both fail, the
+attempt fails with the primary's error, the fallback's as its cause, and Temporal tries again
+after the primary's wait: neither a request that only the fallback rejects nor the fallback's
+open circuit ends or delays the retries. The exception is content the primary refused: then
+only the fallback can help, so its error counts, and when both refuse the step ends.
 
 ### Choosing the fallback
 
@@ -58,13 +62,16 @@ provider, email text goes to that second provider during an outage.
 
 With the defaults the waits between attempts are 2, 4, 8, 16, 32, 64, 128 and 256 seconds,
 then 300 seconds ten times (`retry_schedule(settings)`): 19 attempts within the hour. An
-invalid value (zero, negative, not finite, a coefficient below 1, a maximum below the
+invalid value (zero, negative, not finite, over 30 days, a coefficient below 1, a maximum below the
 initial wait) stops the worker at start-up with an error naming the variable. A
 misconfigured fallback (unknown provider, missing key or model) also fails at start-up, not
 at the first outage.
 
 The breaker compares times taken from each worker's own clock, so **workers on different
 hosts need synchronised clocks** (NTP); a skew of a few seconds only shifts the open period.
+A clock that is far ahead cannot block the other workers for long: an opening from the future
+counts from the first call that meets it, so for one open period at most, and a trial lease
+from the future by its own length or more is void.
 
 ## What a call's outcome does to the breaker
 
@@ -74,7 +81,7 @@ hosts need synchronised clocks** (NTP); a skew of a few seconds only shifts the 
 | `PermanentError` (bad request, not found) | success: the service answered | no: the request itself is the problem |
 | `ContentRefusedError` (content filter, refusal) | success | once, to the fallback |
 | `TransientError`, `TimeoutError`, `ConnectionError` | failure: counts toward the threshold | yes |
-| `TransientError` with a wait the server asked for (`Retry-After`) | not counted; no calls before now + that wait (at most 3600 s) | yes |
+| `TransientError` with a wait the server asked for (`Retry-After`) | not counted; no calls before now + that wait (at most 3600 s); on a failed trial at least the doubled open period | yes |
 | `EndpointUnavailableError` (rejected key, missing model or deployment, no quota) | opens at once, for `CIRCUIT_ENDPOINT_ERROR_RESET_SECONDS` | yes |
 | cancellation | nothing; a cancelled trial gives its lease back | none |
 | any other exception (a bug) | nothing; a trial gives its lease back | none |
@@ -84,18 +91,21 @@ A failure counts toward the threshold only if the previous failure was at most
 a circuit. Each failed trial doubles the open period, up to `CIRCUIT_RESET_MAX_SECONDS`
 (after an endpoint error, up to the larger of that and the endpoint-error period); closing
 the circuit resets it. A result only counts in the state its call was admitted in: an
-ordinary call's while closed, a trial's while half-open; a late result changes nothing.
+ordinary call's while closed, a trial's while it holds the lease; a late result changes nothing.
 
 **When the breaker's own database fails, the breaker steps aside (fails open).** If its
 query fails or takes longer than 2 s, the call is made as if the circuit were closed,
 nothing is recorded, and one warning per breaker per minute is logged. A database error is
 never counted as a failure of the dependency: the breaker must not cause an outage.
+The 2 s hold even when the server goes silent in the middle of a query, and the server ends
+a breaker transaction left idle for 2 s, so a worker that loses its network in the middle of
+one does not keep the row locked for the others.
 
 ## Cases
 
 Each row is a test; the test function's name starts with the row's number. Breaker rows run
 against both the in-memory store and the PostgreSQL store through one parametrised fixture
-(`tests/unit/resilience/test_breaker_cases.py`); rows 16 to 21 and 40 run against a real
+(`tests/unit/resilience/test_breaker_cases.py`, rows 49 to 52 in `test_qa_breaker.py`); rows 16 to 21 and 40 run against a real
 PostgreSQL only (`tests/integration/resilience/test_postgres_breakers.py`); failover rows
 are in `tests/unit/resilience/test_failover.py`. Unless the row says otherwise: threshold 3,
 failure window 600 s, first open period 60 s (at most 900 s), endpoint-error period 900 s,
@@ -131,7 +141,7 @@ trial lease 120 s.
 | 26 | Stale trial cancelled after its lease was taken over | half-open; trial A's lease taken over by trial B | A is cancelled | B keeps the lease: a third caller is refused |
 | 27 | Late trial result | half-open; A's lease taken over by B; B succeeds (closed) | A then fails | ignored: closed, 0 failures |
 | 28 | Breaker database fails while recording a result | closed | call succeeds, or fails, then the record fails | the call's own result, or its own error, is returned unchanged; a warning is logged |
-| 29 | Refusal error | open | call refused | `CircuitOpenError` is a `TransientError`; its message names the dependency and the seconds until the next trial, nothing else; `retry_after_seconds` carries those seconds |
+| 29 | Refusal error | open | call refused | `CircuitOpenError` is a `TransientError`; its message names the dependency, why the circuit opened and the seconds until the next trial, nothing else; `retry_after_seconds` and `reason` carry them |
 | 30 | Naive timestamps | any | a store operation with a naive time; a clock returning naive times | store: `PermanentError`; breaker: `ValueError` before the store is asked |
 | 31 | Stale streak restarts | closed, 2 failures, the last at T | failure at T + 601 s (and, separately, at T + 600 s) | count restarts at 1, closed (at T + 600 s: count 3, open) |
 | 32 | Each failed trial doubles the open period, up to the maximum | opened by the threshold | trials keep failing | open periods 60, 120, 240, 480, 900, 900 s |
@@ -143,6 +153,10 @@ trial lease 120 s.
 | 38 | Forced closed | `mode = forced_closed`, open | calls that fail past the threshold | every call admitted; nothing recorded; back in `auto` the stored state is unchanged |
 | 39 | Store unavailable never counts | closed, store fails | many failing calls | every call reaches the service; nothing counted; one warning in the first minute, one more after a minute |
 | 40 | Breaker query slower than the timeout | another connection holds the breaker's row lock | call | fails open after the timeout: the service is called; the same when the server never answers at all |
+| 49 | Stale trial result | half-open; A's lease taken over by B, B in flight | A fails, or succeeds | ignored; B's result decides |
+| 50 | Service that always asks for a short wait | closed | every call and trial ends with `Retry-After: 1` | open periods 1, 60, 120, 240, 480, 900, 900 s; a longer stated wait is honoured |
+| 51 | A worker's clock a day ahead | opened, or trial started, by that worker | another worker calls | refused for one open period at most; a lease that far ahead does not count, one ahead by less than its length does |
+| 52 | Why the circuit is open | opened by each kind of failure, or forced | call refused | `reason` on the error and in its message, `open_reason` in the row; cleared on closing; never the text of the error |
 
 Failover (the `llm` and `llm_fallback` breakers around the two model clients):
 
@@ -153,28 +167,34 @@ Failover (the `llm` and `llm_fallback` breakers around the two model clients):
 | 43 | Primary's circuit open | not called at all | answers | fallback's answer |
 | 44 | Content refused | `ContentRefusedError` | answers, or refuses too | fallback's answer, reason `content_refused`; if the fallback refuses too, its error with the primary's as cause; asked exactly once |
 | 45 | Other `PermanentError` | raises it | not called | the primary's error, unchanged |
-| 46 | Both fail | raises | raises | the fallback's error, with the primary's as `__cause__` |
-| 47 | Both circuits open | open, 300 s left | open, 40 s left | `CircuitOpenError` with 40 s (the smaller wait); neither endpoint is called |
+| 46 | Both fail | transient failure | any `TransientError` or `PermanentError` | the primary's error and its wait, with the fallback's as `__cause__` |
+| 46 | Refused, then the fallback fails | `ContentRefusedError` | transient failure | the fallback's error and its wait, with the refusal as `__cause__` |
+| 47 | Both circuits open | open, 300 s left (or 40 s) | open, 40 s left (or 300 s) | `CircuitOpenError` of `llm` with the primary's wait; neither endpoint is called |
 | 48 | No prompt text | any failover | | the reason passed to `on_failover` and every error message contain no prompt text |
 
 Also tested: a Hypothesis state machine (`test_breaker_state_machine.py`) runs random
 interleavings of calls from two workers, outcomes of every kind and clock steps, and checks
 that no call is admitted while the circuit is open before its period ends, that two trials
 never hold a lease at once, that no lease leaks and that the stored row stays consistent;
+a database that goes silent mid-operation (`test_qa_silent_database.py`); a call cancelled
+while the breaker admits it or records its result (`test_qa_breaker.py`: no lease leaks);
 the guarded ports (`test_guarded_ports.py`); building the clients and breakers from the
 settings (`test_build.py`, `test_breaker_policy.py`); the retry policy (`test_retry_policy.py`).
 
 ## Seeing and changing the breaker state
 
-The state is the table `circuit_breakers` in the application database:
+The dashboard's overview lists the breakers under "Connections" ("unknown" when they cannot
+be read). The state is the table `circuit_breakers` in the application database:
 
 ```sql
 SELECT name, mode, state, consecutive_failures, last_failure_at, opened_at, open_until,
-       open_seconds, trial_started_at, updated_at
+       open_reason, open_seconds, trial_started_at, updated_at
 FROM circuit_breakers ORDER BY name;
 ```
 
 `state` is `closed`, `open` or `half_open`; `open_until` is when the next trial may start;
+`open_reason` says why it opened (`5 failures in a row`, `asked to wait 30 s`, `endpoint
+unavailable: authentication`; never the provider's text);
 `open_seconds` is the current open period (it doubles on failed trials);
 `trial_started_at` is set while a trial call holds the lease. A breaker without a row is
 closed. Each transition is reported once, by the worker whose call caused it, through the

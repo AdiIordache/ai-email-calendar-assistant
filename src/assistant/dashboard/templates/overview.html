@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import email_table with context %}
+{% from "_macros.html" import email_table, when with context %}
 {% block content %}
 <h1>Overview</h1>
 <p class="lead">Totals over the last {{ window }} emails{% if totals.emails < window %} ({{ totals.emails }} so far){% endif %}. Times in {{ zone.key }}.</p>
@@ -45,6 +45,22 @@
 </div>
 </section>
 </div>
+
+{% if connections is not none %}
+<section>
+<h2>Connections</h2>
+<div class="table-wrap">
+<table id="connections">
+<thead><tr><th scope="col">Dependency</th><th scope="col">State</th><th scope="col">Since</th><th scope="col">Reason</th><th scope="col">Retry at</th></tr></thead>
+<tbody>
+{% for row in connections %}
+<tr><th scope="row"><bdi>{{ display(row.name, 40) }}</bdi></th><td><span class="badge tone-{{ row.tone }}">{{ row.state }}</span></td><td class="nowrap">{% if row.since %}{{ when(row.since) }}{% else %}-{% endif %}</td><td>{% if row.reason %}<bdi>{{ display(row.reason, 80) }}</bdi>{% else %}-{% endif %}</td><td class="nowrap">{% if row.retry_at %}{{ when(row.retry_at) }}{% elif row.trial %}trial call{% else %}-{% endif %}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</section>
+{% endif %}
 
 <section>
 <h2>Model usage</h2>
