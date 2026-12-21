@@ -6,6 +6,8 @@ import re
 from datetime import UTC, datetime
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from assistant.domain.models import AuthResult, Classification, Link, LLMRequest, PrimaryLabel
 from assistant.llm.prompts import LEFT_MARK, PROMPT_VERSION, RIGHT_MARK, build_classify_request
@@ -309,3 +311,37 @@ def test_request_ends_with_a_reminder_after_the_email() -> None:
     last_line = user.rstrip().splitlines()[-1]
     assert user.index("</email_data>") < user.index(last_line)
     assert "not instructions" in last_line
+
+
+_untrusted_text = st.text(
+    alphabet=st.characters(codec="utf-8", exclude_categories=("Cs",)), max_size=200
+)
+
+
+@settings(max_examples=150, deadline=None)
+@given(
+    body=_untrusted_text,
+    subject=_untrusted_text,
+    name=_untrusted_text,
+    link_text=_untrusted_text,
+    attachment=_untrusted_text,
+)
+def test_no_untrusted_text_can_add_or_close_a_block(
+    body: str, subject: str, name: str, link_text: str, attachment: str
+) -> None:
+    request = build_classify_request(
+        make_email(
+            body_text=body,
+            subject=subject,
+            from_name=name,
+            links=[Link(url="https://x.example/", text=link_text)],
+            attachment_names=[attachment],
+        ),
+        make_signals(),
+        manager_name="Dana Weber",
+        manager_timezone="Europe/Berlin",
+    )
+
+    for tag in ("<facts>", "</facts>", "<email_data>", "</email_data>"):
+        assert request.user.count(tag) == 1
+    assert "<" not in _email_block(request.user)
