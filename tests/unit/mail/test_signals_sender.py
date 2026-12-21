@@ -197,3 +197,32 @@ def test_human_mail_is_not_auto_submitted(headers: dict[str, str]) -> None:
 
 def test_alert_fixture_is_auto_submitted() -> None:
     assert signals_of(parse_fixture("missing_date.eml")).is_auto_submitted
+
+
+@pytest.mark.parametrize(
+    ("sender", "checked"),
+    [
+        ("company.com.ar", "evil.com.ar"),  # a public suffix our short list does not know
+        ("company.github.io", "evil.github.io"),
+        ("company.example", "news.company.example"),  # a subdomain may be run by someone else
+    ],
+)
+def test_a_dmarc_pass_for_a_neighbouring_domain_is_no_pass(sender: str, checked: str) -> None:
+    header = f"mx.google.com; dmarc=pass (p=REJECT) header.from={checked}"
+    email = make_email(from_address=f"ceo@{sender}", headers={"authentication-results": header})
+    signals = signals_of(email, internal_domains=(sender,))
+    assert (signals.dmarc, signals.sender_is_internal) == (AuthResult.NONE, False)
+
+
+@pytest.mark.parametrize("checked", ["company.example", "COMPANY.example.", '"company.example"'])
+@pytest.mark.parametrize("sender", ["company.example", "mail.company.example"])
+def test_a_dmarc_pass_for_the_sender_domain_or_its_parent_counts(sender: str, checked: str) -> None:
+    header = f"mx.google.com; dmarc=pass (p=REJECT) header.from={checked}"
+    email = make_email(from_address=f"ceo@{sender}", headers={"authentication-results": header})
+    assert signals_of(email).dmarc is AuthResult.PASS
+
+
+def test_every_domain_named_by_a_dmarc_pass_must_fit_the_sender() -> None:
+    header = 'mx.google.com; dmarc=pass reason="header.from=example.com" header.from=evil.test'
+    email = make_email(headers={"authentication-results": header}, from_address="ceo@example.com")
+    assert signals_of(email).dmarc is AuthResult.NONE
