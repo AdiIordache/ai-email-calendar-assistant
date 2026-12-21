@@ -627,7 +627,7 @@ async def test_28_a_failed_record_after_a_failure_raises_the_calls_own_error_and
     assert len(warnings_about(caplog, "gmail")) == 1
 
 
-async def test_29_the_refusal_is_transient_and_names_the_dependency_and_the_seconds_only(
+async def test_29_the_refusal_is_transient_and_names_the_dependency_the_reason_and_the_seconds(
     make_breaker: BreakerFactory, clock: FakeClock
 ) -> None:
     opened = await open_circuit(make_breaker, clock)
@@ -636,7 +636,9 @@ async def test_29_the_refusal_is_transient_and_names_the_dependency_and_the_seco
     with pytest.raises(CircuitOpenError) as refused:
         await make_breaker().call(Dependency().returning())
 
-    assert str(refused.value) == "circuit breaker 'gmail' refused the call; next trial in 30.0 s"
+    assert str(refused.value) == (
+        "circuit breaker 'gmail' refused the call (3 failures in a row); next trial in 30.0 s"
+    )
     assert refused.value.name == "gmail"
     assert isinstance(refused.value, TransientError)
     assert refused.value.retry_after_seconds == 30
@@ -648,9 +650,9 @@ async def test_30_the_stores_refuse_naive_times(breaker_store: BreakerStore) -> 
     with pytest.raises(PermanentError, match="timezone-aware"):
         await breaker_store.admit("gmail", now=naive, policy=POLICY)
     with pytest.raises(PermanentError, match="timezone-aware"):
-        await breaker_store.record_success("gmail", now=naive, was_trial=False)
+        await breaker_store.record_success("gmail", now=naive, trial_started_at=None)
     with pytest.raises(PermanentError, match="timezone-aware"):
-        await breaker_store.record_failure("gmail", now=naive, policy=POLICY, was_trial=False)
+        await breaker_store.record_failure("gmail", now=naive, policy=POLICY, trial_started_at=None)
     with pytest.raises(PermanentError, match="timezone-aware"):
         await breaker_store.release_trial("gmail", now=naive, trial_started_at=T0)
     assert await breaker_store.snapshot() == {}

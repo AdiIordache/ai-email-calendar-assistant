@@ -5,10 +5,16 @@ from __future__ import annotations
 from datetime import time
 from enum import StrEnum
 from functools import lru_cache
+from math import inf
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Longest time a retry, circuit or call setting may name, and the most attempts: far beyond any
+# use, and small enough for every calculation with them (dates, and the workflow engine's fields).
+_MAX_SECONDS = 30 * 24 * 3600
+_MAX_ATTEMPTS = 1_000_000
 
 
 class SendMode(StrEnum):
@@ -152,6 +158,25 @@ class Settings(BaseSettings):
     @classmethod
     def _lower(cls, value: str) -> str:
         return value.strip().lower()
+
+    @field_validator(
+        "retry_initial_seconds",
+        "retry_max_interval_seconds",
+        "retry_budget_seconds",
+        "circuit_failure_window_seconds",
+        "circuit_reset_seconds",
+        "circuit_reset_max_seconds",
+        "circuit_endpoint_error_reset_seconds",
+        "llm_timeout_seconds",
+        "retry_max_attempts",
+    )
+    @classmethod
+    def _not_absurd(cls, value: float, info: ValidationInfo) -> float:
+        """Only the upper limit; the other rules are checked where the values are used."""
+        limit = _MAX_ATTEMPTS if info.field_name == "retry_max_attempts" else _MAX_SECONDS
+        if value > limit and value != inf:  # infinity is refused there, with the other rules
+            raise ValueError(f"{str(info.field_name).upper()} must be at most {limit}")
+        return value
 
     @property
     def manager_address(self) -> str:

@@ -131,7 +131,7 @@ async def test_19_concurrent_failures_open_the_circuit_exactly_once(dsn: str) ->
             transitions = await asyncio.gather(
                 *(
                     [first, second][i % 2].record_failure(
-                        name, now=T0, policy=POLICY, was_trial=False
+                        name, now=T0, policy=POLICY, trial_started_at=None
                     )
                     for i in range(CALLERS)
                 )
@@ -147,14 +147,17 @@ async def test_19_concurrent_failures_open_the_circuit_exactly_once(dsn: str) ->
 # One operation of a random history. Every result it can report is replayed on both stores.
 OPERATION = st.one_of(
     st.tuples(
-        st.just("wait"), st.sampled_from([0.001, 1.0, 30.0, 59.999, 60.0, 120.0, 601.0, 3600.0])
+        st.just("wait"),
+        st.sampled_from([-3600.0, -1.0, 0.001, 1.0, 30.0, 59.999, 60.0, 120.0, 601.0, 3600.0]),
     ),
     st.tuples(st.just("admit"), st.none()),
-    st.tuples(st.just("success"), st.booleans()),
+    st.tuples(st.just("success"), st.sampled_from(["ordinary", "trial", "stale trial"])),
     st.tuples(
         st.just("failure"),
         st.tuples(
-            st.booleans(), st.sampled_from(FailureKind), st.sampled_from([0.0, 0.3, 30.0, 86400.0])
+            st.sampled_from(["ordinary", "trial", "stale trial"]),
+            st.sampled_from(FailureKind),
+            st.sampled_from([0.0, 0.3, 30.0, 86400.0]),
         ),
     ),
     st.tuples(st.just("release"), st.booleans()),
@@ -168,6 +171,7 @@ async def replay(kit: StoreKit, name: str, history: list[tuple[str, Any]]) -> li
     store = kit.store
     for operation, value in history:
         now = clock.now
+        held = {"ordinary": None, "trial": lease, "stale trial": lease - timedelta(seconds=1)}
         match operation:
             case "wait":
                 clock.advance(value)
@@ -177,22 +181,23 @@ async def replay(kit: StoreKit, name: str, history: list[tuple[str, Any]]) -> li
                 lease = admission.trial_started_at or lease
                 seen.append(admission)
             case "success":
-                seen.append(await store.record_success(name, now=now, was_trial=value))
+                seen.append(await store.record_success(name, now=now, trial_started_at=held[value]))
             case "failure":
-                was_trial, kind, wait = value
+                caller, kind, wait = value
                 seen.append(
                     await store.record_failure(
                         name,
                         now=now,
                         policy=POLICY,
-                        was_trial=was_trial,
+                        trial_started_at=held[caller],
                         kind=kind,
                         wait_seconds=wait,
+                        reason="endpoint unavailable: billing",
                     )
                 )
             case "release":
-                held = lease if value else lease - timedelta(seconds=1)
-                await store.release_trial(name, now=now, trial_started_at=held)
+                mine = lease if value else lease - timedelta(seconds=1)
+                await store.release_trial(name, now=now, trial_started_at=mine)
             case _:
                 await kit.force(name, value, now)
         seen.append((await store.snapshot())[name])
@@ -231,8 +236,10 @@ async def test_21_the_migration_applies_twice_and_keeps_the_rows() -> None:
 
             await migrate(dsn)
             async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as conn:
-                await conn.execute("DELETE FROM schema_migrations WHERE name LIKE '0003%'")
-            await migrate(dsn)  # the file itself runs a second time
+                await conn.execute(
+                    "DELETE FROM schema_migrations WHERE name LIKE '0003%' OR name LIKE '0005%'"
+                )
+            await migrate(dsn)  # the files themselves run a second time
 
             assert await store.snapshot() == stored
 

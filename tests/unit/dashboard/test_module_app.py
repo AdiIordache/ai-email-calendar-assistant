@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import assistant.dashboard.app as dashboard_app
+from assistant.breakers import MemoryBreakerStore
 from assistant.config import Settings
 from assistant.ports import TransientError
 from assistant.store.memory import MemoryStore
@@ -83,6 +84,7 @@ class _Wiring:
         self.store = MemoryStore()
         self.pool_args: tuple[Any, ...] = ()
         self.store_pool: object = None
+        self.breaker_pool: object = None
 
     def get_settings(self) -> Settings:
         return self.settings
@@ -95,6 +97,10 @@ class _Wiring:
         self.store_pool = pool
         return self.store
 
+    def postgres_breaker_store(self, pool: object) -> MemoryBreakerStore:
+        self.breaker_pool = pool
+        return MemoryBreakerStore()
+
 
 @pytest.fixture
 def wiring(monkeypatch: pytest.MonkeyPatch) -> _Wiring:
@@ -102,6 +108,7 @@ def wiring(monkeypatch: pytest.MonkeyPatch) -> _Wiring:
     monkeypatch.setattr(dashboard_app, "get_settings", fake.get_settings)
     monkeypatch.setattr(dashboard_app, "create_pool", fake.create_pool)
     monkeypatch.setattr(dashboard_app, "PostgresStore", fake.postgres_store)
+    monkeypatch.setattr(dashboard_app, "PostgresBreakerStore", fake.postgres_breaker_store)
     return fake
 
 
@@ -111,6 +118,8 @@ def test_startup_opens_the_pool_from_the_settings_and_shutdown_closes_it(wiring:
         assert client.get("/").status_code == 200
         assert wiring.pool_args == ("postgresql://dashboard@db.invalid:5432/assistant",)
         assert wiring.store_pool is wiring.pool
+        assert wiring.breaker_pool is wiring.pool
+        assert 'id="connections"' in client.get("/").text
         assert not wiring.pool.closed
 
     assert wiring.pool.closed
