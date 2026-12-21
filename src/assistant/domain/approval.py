@@ -7,9 +7,58 @@ labelled line, so it can never pose as an instruction or as the manager's verdic
 from __future__ import annotations
 
 import re
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from assistant.domain.models import SYS_SENT, ApprovalVerdict, AuthResult, Email, Signals
+from assistant.domain.models import (
+    SYS_SENT,
+    Action,
+    ActionType,
+    ApprovalMode,
+    ApprovalRequest,
+    ApprovalVerdict,
+    AuthResult,
+    CalendarEvent,
+    Decision,
+    DraftPurpose,
+    Email,
+    Signals,
+    SlotProposal,
+    TemplateId,
+)
+from assistant.domain.policy import label_names
 from assistant.domain.templates import single_line
+from assistant.ports import PermanentError
+
+_INSTRUCTION = "Reply APPROVE to proceed or REJECT to cancel."
+
+# Written out here so the text never depends on the host's locale.
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_MONTHS = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
+_PURPOSE_WORDS = {
+    DraftPurpose.MEETING_CONFIRM: ", confirming the meeting",
+    DraftPurpose.MEETING_COUNTER: ", proposing other times",
+    DraftPurpose.MEETING_ASK_TIMES: ", asking the sender to propose times",
+    DraftPurpose.URGENT_ACK: ", acknowledging the urgent message",
+}
+_TEMPLATE_WORDS = {
+    TemplateId.SALES_DECLINE: "polite decline",
+    TemplateId.ACKNOWLEDGE: "acknowledgement",
+    TemplateId.THANK_YOU: "thank-you reply",
+}
 
 _URLSAFE_ALPHABET = "A-Za-z0-9_-"  # the alphabet of secrets.token_urlsafe
 _ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\u180e\ufeff"))
@@ -80,3 +129,139 @@ def is_authentic_manager_reply(
     if manager_is_inbox:
         return SYS_SENT in email.label_ids
     return signals.dmarc is AuthResult.PASS
+
+
+def render_approval_request(
+    request: ApprovalRequest,
+    email: Email,
+    decision: Decision,
+    proposal: SlotProposal | None,
+    *,
+    timezone: str,
+) -> tuple[str, str]:
+    """The (subject, body) of the plain-text approval request sent to the manager.
+
+    Raises PermanentError when the request is inconsistent (nothing to approve, a calendar
+    action without its event, a reply without its text) or the time zone is unknown.
+    """
+    zone = _zone(timezone)
+    gated = [action for action in request.actions if action.mode is ApprovalMode.APPROVAL]
+    if not gated:
+        raise PermanentError(f"approval request {request.request_id} has nothing to approve")
+
+    lines = ["An email needs your approval before the assistant acts on it.", ""]
+    lines += _about(email)
+    lines.append(_field("Labels", ", ".join(label_names(decision))))
+    lines.append(_field("Summary", decision.summary))
+    lines += ["", "On approval the assistant will:"]
+    for action in gated:
+        lines += _describe(action, request, email, zone)
+    if proposal is not None and proposal.notes:
+        lines.append("")
+        lines += [_field("Note", note) for note in proposal.notes]
+    if request.draft_body is not None:
+        lines += ["", "Draft reply:"]
+        if request.draft_subject is not None:
+            lines.append(_field("Reply subject", request.draft_subject))
+        lines += [f"| {single_line(line)}" for line in request.draft_body.splitlines()]
+    lines += [
+        "",
+        _INSTRUCTION,
+        f"This request expires on {_moment(request.expires_at, zone)}.",
+        token_line(request.token),
+    ]
+    return approval_subject(request.token, email.subject), "\n".join(lines)
+
+
+def render_manager_notification(email: Email, decision: Decision) -> tuple[str, str]:
+    """The (subject, body) of the note telling the manager an urgent email arrived."""
+    subject = f"[Assistant] URGENT: {single_line(email.subject)}".rstrip()
+    lines = [
+        "An urgent email arrived. The assistant has starred it in your inbox.",
+        "",
+        *_about(email),
+        _field("Summary", decision.summary),
+    ]
+    return subject, "\n".join(lines)
+
+
+def _field(label: str, value: str) -> str:
+    """A labelled line holding outside text, which therefore can never start a line."""
+    return f"{label}: {single_line(value)}".rstrip()
+
+
+def _about(email: Email) -> list[str]:
+    lines = [_field("From", email.from_address)]
+    name = single_line(email.from_name or "")
+    if name:
+        lines.append(_field("Sender name", name))
+    lines.append(_field("Subject", email.subject))
+    return lines
+
+
+def _describe(action: Action, request: ApprovalRequest, email: Email, zone: ZoneInfo) -> list[str]:
+    """One gated action in words."""
+    recipient = single_line(email.from_address)
+    match action.type:
+        case ActionType.CREATE_CALENDAR_EVENT:
+            if request.event is None:
+                raise PermanentError(f"approval request {request.request_id} has no event")
+            return _describe_event(request.event, zone)
+        case ActionType.SEND_DRAFTED_REPLY:
+            _require_draft(request)
+            purpose = _PURPOSE_WORDS[action.draft_purpose] if action.draft_purpose else ""
+            return [f"- Send the reply below to {recipient}{purpose}."]
+        case ActionType.SEND_TEMPLATE_REPLY:
+            if action.template is None:
+                raise PermanentError(f"approval request {request.request_id}: no template")
+            _require_draft(request)
+            words = _TEMPLATE_WORDS[action.template]
+            return [f"- Send the standard {words} below to {recipient}."]
+        case _:
+            raise PermanentError(f"{action.type} is never approval-gated")
+
+
+def _describe_event(event: CalendarEvent, zone: ZoneInfo) -> list[str]:
+    start = _local(event.start, zone)
+    end = _local(event.end, zone)
+    end_text = _clock(end) if end.date() == start.date() else _moment(end, zone, with_zone=False)
+    when = f"{_moment(start, zone, with_zone=False)} to {end_text} ({zone.key})"
+    lines = [
+        "- Create this calendar event:",
+        "  " + _field("Title", event.summary),
+        "  " + _field("When", when),
+    ]
+    if event.location:
+        lines.append("  " + _field("Location", event.location))
+    lines.append("  " + _field("Attendees", ", ".join(event.attendees) or "none"))
+    return lines
+
+
+def _require_draft(request: ApprovalRequest) -> None:
+    if request.draft_body is None or not request.draft_body.strip():
+        raise PermanentError(f"approval request {request.request_id} has no draft reply text")
+
+
+def _zone(name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as err:
+        raise PermanentError(f"unknown time zone {name!r}") from err
+
+
+def _local(moment: datetime, zone: ZoneInfo) -> datetime:
+    if moment.utcoffset() is None:
+        raise PermanentError(f"datetime {moment.isoformat()} has no time zone")
+    return moment.astimezone(zone)
+
+
+def _moment(moment: datetime, zone: ZoneInfo, *, with_zone: bool = True) -> str:
+    """For example "Tuesday, 12 January 2027, 14:00 (Europe/Berlin)"."""
+    local = _local(moment, zone)
+    day = f"{_WEEKDAYS[local.weekday()]}, {local.day} {_MONTHS[local.month - 1]} {local.year}"
+    text = f"{day}, {_clock(local)}"
+    return f"{text} ({zone.key})" if with_zone else text
+
+
+def _clock(moment: datetime) -> str:
+    return f"{moment.hour:02d}:{moment.minute:02d}"

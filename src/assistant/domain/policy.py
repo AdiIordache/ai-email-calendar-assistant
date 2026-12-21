@@ -48,7 +48,11 @@ def build_plan(decision: Decision, signals: Signals, config: PolicyConfig) -> Ac
     drafted = any(action.type is ActionType.SEND_DRAFTED_REPLY for action in gated)
     template = None if drafted else _template_reply(decision, config)
 
-    actions = [_apply_labels(decision, config, needs_review=decision.needs_review or hand_off)]
+    names = label_names(
+        decision.model_copy(update={"needs_review": True}) if hand_off else decision
+    )
+    labels = [config.label_prefix + name for name in names]
+    actions = [Action(type=ActionType.APPLY_LABELS, add_labels=labels)]
     if decision.urgent:
         actions.append(Action(type=ActionType.STAR, add_labels=[SYS_STARRED]))
         actions.append(Action(type=ActionType.NOTIFY_MANAGER))
@@ -79,23 +83,22 @@ def refine_meeting_plan(plan: ActionPlan, proposal: SlotProposal) -> ActionPlan:
     return ActionPlan(actions=actions)
 
 
+def label_names(decision: Decision) -> list[str]:
+    """The user label names for a non-spam decision, without the configured prefix."""
+    names = [decision.primary_label.value]
+    if decision.urgent:
+        names.append(URGENT_LABEL)
+    if decision.needs_review:
+        names.append(NEEDS_REVIEW_LABEL)
+    if decision.primary_label is PrimaryLabel.INFO_ONLY and decision.is_financial_document:
+        names.append(FINANCE_LABEL)
+    return names
+
+
 _REFINED_PURPOSE = {
     SlotStatus.COUNTER_PROPOSAL: DraftPurpose.MEETING_COUNTER,
     SlotStatus.NO_VALID_TIME: DraftPurpose.MEETING_ASK_TIMES,
 }
-
-
-def _apply_labels(decision: Decision, config: PolicyConfig, *, needs_review: bool) -> Action:
-    names = [decision.primary_label.value]
-    if decision.urgent:
-        names.append(URGENT_LABEL)
-    if needs_review:
-        names.append(NEEDS_REVIEW_LABEL)
-    if decision.primary_label is PrimaryLabel.INFO_ONLY and decision.is_financial_document:
-        names.append(FINANCE_LABEL)
-    return Action(
-        type=ActionType.APPLY_LABELS, add_labels=[config.label_prefix + name for name in names]
-    )
 
 
 def _gated_actions(decision: Decision, signals: Signals) -> list[Action]:
