@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import codecs
 import email
-import email.policy
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,14 +16,29 @@ from email.errors import HeaderParseError
 from email.header import decode_header, make_header
 from email.message import EmailMessage, Message
 from email.parser import BytesParser
+from email.policy import EmailPolicy
 from email.utils import getaddresses, parsedate_to_datetime
+from typing import Any, cast
 
 from bs4 import BeautifulSoup, NavigableString, PageElement, Tag
 
 from assistant.domain.models import Email, Link
 from assistant.ports import PermanentError
 
-_POLICY = email.policy.default
+
+class _MailPolicy(EmailPolicy):
+    """The stdlib's default policy, except that a header its parser cannot read (nested
+    comments exhaust the recursion limit) is returned as text. The stdlib looks at the MIME
+    headers of every part on its own account, so this cannot be caught around our calls."""
+
+    def header_fetch_parse(self, name: str, value: str) -> Any:
+        try:
+            return super().header_fetch_parse(name, value)
+        except Exception:  # the stdlib header parser raises assorted error types
+            return _FOLD.sub("", str(value))
+
+
+_POLICY = cast("EmailPolicy[EmailMessage]", _MailPolicy())
 
 _FOLD = re.compile(r"\r?\n")
 # Everything str.splitlines() breaks on. Kept out of header values so the "\n"-joined
@@ -253,8 +267,10 @@ def _leaf_parts(msg: EmailMessage) -> list[EmailMessage]:
     stack: list[EmailMessage] = [msg]
     while stack:
         part = stack.pop()
-        children = part.get_payload()
-        if _content_type(part).startswith("multipart/") and isinstance(children, list):
+        # get_payload() is for multiparts only: on a leaf it decodes the text, with whatever
+        # codec the sender names.
+        if part.is_multipart() and _content_type(part).startswith("multipart/"):
+            children = part.get_payload()
             stack.extend(reversed([child for child in children if isinstance(child, EmailMessage)]))
         else:
             leaves.append(part)

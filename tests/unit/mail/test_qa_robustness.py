@@ -107,3 +107,20 @@ def test_nul_characters_are_removed_from_html_text_and_links_too() -> None:
     email = parse(b"From: a@example.com\nContent-Type: text/html\n\n" + markup)
     assert email.body_text == "ab\nlink"
     assert email.links == [Link(url="https://a.example/x", text="link")]
+
+
+# --------------------------------------------------------------------------- round 2
+
+
+def test_an_eight_bit_body_with_a_python_only_charset_is_still_read() -> None:
+    # Found by the fixture fuzzer: get_payload() decodes 8-bit text with the declared
+    # charset, and Python's punycode codec raises even when told to replace.
+    raw = b"From: a@example.com\nContent-Type: text/plain; charset=punycode\n\nPay \x80 now"
+    assert parse(raw).body_text == "Pay \ufffd now"
+
+
+@pytest.mark.parametrize("header", ["Content-Type", "Content-Transfer-Encoding", "MIME-Version"])
+@pytest.mark.parametrize("prefix", ["", 'Content-Type: multipart/mixed; boundary="x"\n\n--x\n'])
+def test_deeply_nested_comment_in_a_mime_header_does_not_raise(header: str, prefix: str) -> None:
+    raw = f"From: a@example.com\n{prefix}{header}: {'(' * 5000}\n\nbody\n".encode()
+    assert parse(raw).from_address == "a@example.com"
