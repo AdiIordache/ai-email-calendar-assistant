@@ -1,0 +1,212 @@
+"""Fixed reply templates and reply subjects."""
+
+from __future__ import annotations
+
+import unicodedata
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from assistant.domain.models import Language, TemplateId
+from assistant.domain.templates import render_template, reply_subject, single_line
+
+MANAGER = "Max Mustermann"
+
+
+def render(
+    template: TemplateId = TemplateId.ACKNOWLEDGE,
+    language: Language = Language.EN,
+    *,
+    sender_name: str | None = "Jane Doe",
+    manager_name: str = MANAGER,
+    original_subject: str = "Your offer",
+) -> tuple[str, str]:
+    return render_template(
+        template,
+        language,
+        sender_name=sender_name,
+        manager_name=manager_name,
+        original_subject=original_subject,
+    )
+
+
+def greeting(body: str) -> str:
+    return body.splitlines()[0]
+
+
+# --------------------------------------------------------------------------- single_line
+
+
+def test_single_line_collapses_whitespace_and_newlines() -> None:
+    assert single_line("  Quarterly\r\n  report \t for\u2028Q4  ") == "Quarterly report for Q4"
+
+
+def test_single_line_drops_control_and_invisible_format_characters() -> None:
+    assert single_line("Pay\x00 now\u200b\u202e\ufeff\U000e0041") == "Pay now"
+
+
+@given(st.text())
+def test_single_line_never_contains_line_breaks_or_control_characters(text: str) -> None:
+    result = single_line(text)
+
+    assert result == result.strip()
+    assert len(result.splitlines()) <= 1
+    assert all(unicodedata.category(ch) not in {"Cc", "Cf", "Cs"} for ch in result)
+    assert "  " not in result
+
+
+# --------------------------------------------------------------------------- subjects
+
+
+@pytest.mark.parametrize(
+    ("original", "expected"),
+    [
+        ("Your offer", "Re: Your offer"),
+        ("Re: Your offer", "Re: Your offer"),
+        ("RE: Your offer", "Re: Your offer"),
+        ("re:Your offer", "Re: Your offer"),
+        ("AW: Ihr Angebot", "Re: Ihr Angebot"),
+        ("Antw: Ihr Angebot", "Re: Ihr Angebot"),
+        ("Re: AW: RE : Your offer", "Re: Your offer"),
+        ("Reason: unknown", "Re: Reason: unknown"),
+        ("Fwd: Your offer", "Re: Fwd: Your offer"),
+        ("  Your\n offer\t now ", "Re: Your offer now"),
+        ("", "Re:"),
+        ("Re:", "Re:"),
+    ],
+)
+def test_reply_subject_prefixes_re_exactly_once(original: str, expected: str) -> None:
+    assert reply_subject(original) == expected
+
+
+@given(st.text())
+def test_reply_subject_is_idempotent_and_single_line(original: str) -> None:
+    subject = reply_subject(original)
+
+    assert subject.startswith("Re:")
+    assert reply_subject(subject) == subject
+    assert len(subject.splitlines()) == 1
+
+
+# --------------------------------------------------------------------------- bodies
+
+
+@pytest.mark.parametrize("template", list(TemplateId))
+@pytest.mark.parametrize("language", list(Language))
+def test_every_template_renders_completely_without_links(
+    template: TemplateId, language: Language
+) -> None:
+    subject, body = render(template, language)
+
+    assert subject == "Re: Your offer"
+    assert MANAGER in body
+    for fragment in ("{", "}", "://", "www.", "<", ">"):
+        assert fragment not in body
+
+
+@pytest.mark.parametrize("template", list(TemplateId))
+def test_english_templates_are_signed_as_the_automated_assistant(template: TemplateId) -> None:
+    _, body = render(template, Language.EN)
+
+    assert greeting(body) == "Hello Jane Doe,"
+    assert f"The automated assistant of {MANAGER}" in body
+    assert "This is an automated reply." in body
+
+
+@pytest.mark.parametrize("template", list(TemplateId))
+def test_german_templates_are_signed_as_the_automated_assistant(template: TemplateId) -> None:
+    _, body = render(template, Language.DE)
+
+    assert greeting(body) == "Guten Tag Jane Doe,"
+    assert f"Der automatische Assistent von {MANAGER}" in body
+    assert "Dies ist eine automatische Antwort." in body
+
+
+@pytest.mark.parametrize("template", list(TemplateId))
+def test_other_languages_fall_back_to_english(template: TemplateId) -> None:
+    assert render(template, Language.OTHER) == render(template, Language.EN)
+
+
+def test_sales_decline_thanks_declines_and_leaves_the_door_open() -> None:
+    _, english = render(TemplateId.SALES_DECLINE, Language.EN)
+    _, german = render(TemplateId.SALES_DECLINE, Language.DE)
+
+    assert "Thank you" in english
+    assert "not a fit" in english
+    assert "get in touch" in english
+    assert "vielen Dank" in german
+    assert "passt" in german
+    assert "melden wir uns" in german
+
+
+def test_acknowledgement_confirms_receipt() -> None:
+    _, english = render(TemplateId.ACKNOWLEDGE, Language.EN)
+    _, german = render(TemplateId.ACKNOWLEDGE, Language.DE)
+
+    assert "received" in english
+    assert "eingegangen" in german
+
+
+def test_thank_you_thanks_briefly() -> None:
+    _, english = render(TemplateId.THANK_YOU, Language.EN)
+    _, german = render(TemplateId.THANK_YOU, Language.DE)
+
+    assert "Thank you" in english
+    assert "vielen Dank" in german
+    assert len(english) < 300
+
+
+# --------------------------------------------------------------------------- sender name
+
+
+@pytest.mark.parametrize("name", [None, "", "   ", "\u200b", "jane@example.com", "1234"])
+def test_greeting_without_a_usable_name_is_generic(name: str | None) -> None:
+    _, english = render(sender_name=name)
+    _, german = render(sender_name=name, language=Language.DE)
+
+    assert greeting(english) == "Hello,"
+    assert greeting(german) == "Guten Tag,"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Jane\r\nBcc: someone", "Hello Jane Bcc someone,"),
+        ('"Doe, Jane"', "Hello Doe Jane,"),
+        ("Jürgen O'Brien-Müller", "Hello Jürgen O'Brien-Müller,"),
+        ("Jane\x00 \u202eDoe", "Hello Jane Doe,"),
+        ("Visit https://evil.example/login", "Hello Visit https evil example login,"),
+    ],
+)
+def test_sender_name_is_cleaned_before_greeting(name: str, expected: str) -> None:
+    _, body = render(sender_name=name)
+
+    assert greeting(body) == expected
+
+
+def test_sender_name_is_capped() -> None:
+    _, body = render(sender_name="Jane " * 100)
+
+    assert len(greeting(body)) <= len("Hello ,") + 64
+
+
+def test_an_empty_manager_name_still_signs_cleanly() -> None:
+    _, body = render(manager_name="  ")
+
+    assert "The automated assistant\n" in body
+    assert " of \n" not in body
+
+
+@given(sender_name=st.one_of(st.none(), st.text()), subject=st.text())
+def test_any_sender_name_yields_one_greeting_line_without_links(
+    sender_name: str | None, subject: str
+) -> None:
+    _, body = render(sender_name=sender_name, original_subject=subject)
+    first = greeting(body)
+
+    assert first.startswith("Hello")
+    assert first.endswith(",")
+    for fragment in ("://", "@", ".", "<", ">"):
+        assert fragment not in first
+    assert body.count("\n") == render(sender_name=None)[1].count("\n")
