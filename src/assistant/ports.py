@@ -76,8 +76,9 @@ class GmailPort(Protocol):
 
     async def send(self, mail: OutgoingEmail) -> SentMessage: ...
 
-    async def find_sent(self, rfc822_message_id: str) -> SentMessage | None:
-        """A message already sent with this Message-ID, if any (used before re-sending)."""
+    async def find_sent(self, key: str, *, thread_id: str | None = None) -> SentMessage | None:
+        """A message this account already sent with this idempotency key (the X-Assistant-Key
+        header), if any. Used before re-sending."""
         ...
 
 

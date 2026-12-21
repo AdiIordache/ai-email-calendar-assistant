@@ -1,5 +1,6 @@
-"""QA: adversarial tests for GmailAdapter (header injection, recipients, Message-ID,
-cancellation, error mapping, labels, the refresh-token path through the real client)."""
+"""QA: adversarial tests for GmailAdapter (header injection, recipients, the idempotency key
+sent as X-Assistant-Key, cancellation, error mapping, labels, the refresh-token path
+through the real client)."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from hypothesis import strategies as st
 
 from assistant.domain.models import OutgoingEmail
 from assistant.google.gmail import GmailAdapter
-from assistant.ports import PermanentError, TransientError
+from assistant.ports import EndpointUnavailableError, PermanentError, TransientError
 from tests.unit.google.test_gmail import (
     FakeGmailService,
     RecordingParser,
@@ -159,13 +160,90 @@ async def test_tricky_but_valid_single_recipients_reach_only_that_address(
     assert _recipients(message) == ["bob@example.com"]
 
 
-# --------------------------------------------------------------------------- Message-ID
+@pytest.mark.parametrize(
+    "to",
+    [
+        "bob@[192.0.2.1]",
+        "Bob <bob@[IPv6:2001:db8::1]>",
+        "bob@localhost",
+        "Bob <bob@intranet>",
+    ],
+)
+async def test_domain_literal_and_dotless_recipients_are_refused(
+    to: str, service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    with pytest.raises(PermanentError):
+        await adapter.send(_mail(to=to))
+    assert service.calls == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Reply-To",
+        "reply-to",
+        "Date",
+        "Disposition-Notification-To",
+        "Return-Receipt-To",
+        "Content-Disposition",
+        "content-language",
+        "CONTENT-ID",
+        "Message-ID",  # Gmail replaces it
+        "X-Assistant-Key",
+        "x-assistant-key",
+    ],
+)
+async def test_extra_headers_that_redirect_replies_or_change_the_body_are_refused(
+    name: str, service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    with pytest.raises(PermanentError):
+        await adapter.send(_mail(extra_headers={name: "eve@example.net"}))
+    assert service.calls == []
+
+
+_CONTROLS = ["\x1b", "\x7f", "\x85", "\u2028", "\u2029", "\x0b", "\x0c", "\x01"]
+
+
+@pytest.mark.parametrize("char", _CONTROLS, ids=[repr(c) for c in _CONTROLS])
+@pytest.mark.parametrize(
+    "field", ["subject", "extra", "to", "in_reply_to", "references", "encoded-word"]
+)
+async def test_control_characters_in_header_values_are_refused(
+    field: str, char: str, service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    overrides: dict[str, Any] = {
+        "subject": {"subject": f"Hi{char}there"},
+        "extra": {"extra_headers": {"X-Assistant-Token": f"tok{char}1"}},
+        "to": {"to": f"Bob{char} <bob@example.com>"},
+        "in_reply_to": {"in_reply_to": f"<a{char}b@example.com>"},
+        "references": {"references": [f"<a{char}b@example.com>"]},
+        "encoded-word": {
+            "subject": "=?utf-8?b?" + base64.b64encode(f"Hi{char}".encode()).decode() + "?="
+        },
+    }[field]
+
+    with pytest.raises(PermanentError):
+        await adapter.send(_mail(**overrides))
+    assert service.calls == []
+
+
+async def test_a_tab_in_a_subject_is_still_allowed(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.send", SENT)
+
+    await adapter.send(_mail(subject="Re:\tTermin"))
+
+    assert service.methods == ["messages.send"]
+
+
+# --------------------------------------------------------------------------- idempotency key
 
 
 @pytest.mark.parametrize(
     "message_id",
     [
-        "<a(b)@example.com>",  # the stdlib writes "Message-ID: <a"
+        "<a(b)@example.com>",  # parentheses are comments in structured headers
         "<a,b@example.com>",
         "<a:b@example.com>",
         "<a;b@example.com>",
@@ -178,7 +256,7 @@ async def test_tricky_but_valid_single_recipients_reach_only_that_address(
         "<ü@example.com>",
     ],
 )
-async def test_message_ids_that_would_not_survive_unchanged_are_refused(
+async def test_keys_that_might_not_survive_unchanged_are_refused(
     message_id: str, service: FakeGmailService, adapter: GmailAdapter
 ) -> None:
     with pytest.raises(PermanentError):
@@ -186,21 +264,21 @@ async def test_message_ids_that_would_not_survive_unchanged_are_refused(
     assert service.calls == []
 
 
-async def test_the_deterministic_message_id_goes_out_unchanged_and_is_searched_as_sent(
+async def test_the_deterministic_key_goes_out_verbatim_on_one_line(
     service: FakeGmailService, adapter: GmailAdapter
 ) -> None:
+    # Longer than a 78-character line: the stdlib would write it as encoded words, and
+    # the lookup compares the value Gmail stores.
+    key = f"assistant.{DIGEST}@assistant.example-company-domain.com"
     service.respond("messages.send", SENT)
-    service.respond("messages.list", {"messages": [SENT]})
 
-    await adapter.send(_mail())
-    found = await adapter.find_sent(REAL_ID)
+    await adapter.send(_mail(message_id=f"<{key}>"))
 
     raw, message = _wire(service)
-    assert f"Message-ID: {REAL_ID}\r\n".encode() in raw
-    assert message["Message-ID"] == REAL_ID
-    [search] = service.kwargs_of("messages.list")
-    assert search["q"] == f"rfc822msgid:{REAL_ID[1:-1]}"
-    assert found is not None
+    assert f"\r\nX-Assistant-Key: {key}\r\n".encode() in raw
+    assert message["X-Assistant-Key"] == key
+    assert "Message-ID" not in message
+    assert b"=?" not in raw.split(b"\r\n\r\n")[0]
 
 
 @pytest.mark.parametrize(
@@ -304,6 +382,14 @@ async def test_requests_run_in_call_order_after_a_caller_was_cancelled(
     service.respond("getProfile", {"emailAddress": "a@example.com", "historyId": "1"})
     service.respond("messages.send", SENT)
     service.respond("messages.list", {"messages": [SENT]})
+    service.respond(
+        "messages.get",
+        {
+            **SENT,
+            "labelIds": ["SENT"],
+            "payload": {"headers": [{"name": "X-Assistant-Key", "value": REAL_ID[1:-1]}]},
+        },
+    )
 
     slow = asyncio.create_task(adapter.get_profile_address())
     await asyncio.to_thread(gate.started.wait, 5)
@@ -318,7 +404,7 @@ async def test_requests_run_in_call_order_after_a_caller_was_cancelled(
     await asyncio.gather(send, lookup)
 
     assert gate.peak == 1
-    assert service.methods == ["getProfile", "messages.send", "messages.list"]
+    assert service.methods == ["getProfile", "messages.send", "messages.list", "messages.get"]
 
 
 # --------------------------------------------------------------------------- error mapping
@@ -348,7 +434,7 @@ async def test_network_failures_googleapiclient_lets_through_are_transient(
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        (http_error(403, reason="dailyLimitExceeded"), PermanentError),
+        (http_error(403, reason="dailyLimitExceeded"), EndpointUnavailableError),
         (http_error(403, reason="domainPolicy"), PermanentError),
         (http_error(403, content=b"<html>Forbidden</html>"), PermanentError),
         (http_error(429, content=b""), TransientError),
@@ -369,7 +455,7 @@ async def test_more_status_and_body_shapes_are_mapped(
         await adapter.send(_mail())
 
 
-async def test_a_revoked_refresh_token_through_the_real_client_is_permanent_and_secret_free() -> (
+async def test_a_revoked_refresh_token_through_the_real_client_is_unavailable_and_secret_free() -> (
     None
 ):
     credentials = Credentials(  # type: ignore[no-untyped-call]
@@ -385,7 +471,7 @@ async def test_a_revoked_refresh_token_through_the_real_client_is_permanent_and_
     service = build("gmail", "v1", http=authorized, cache_discovery=False, static_discovery=True)
     adapter = GmailAdapter(service, parser=RecordingParser())
 
-    with pytest.raises(PermanentError) as caught:
+    with pytest.raises(EndpointUnavailableError) as caught:
         await adapter.get_profile_address()
 
     assert "make auth" in str(caught.value)
