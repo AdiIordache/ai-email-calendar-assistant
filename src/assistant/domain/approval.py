@@ -32,6 +32,7 @@ from assistant.domain.templates import single_line
 from assistant.ports import PermanentError
 
 _INSTRUCTION = "Reply APPROVE to proceed or REJECT to cancel."
+_FIELD_MAX_CHARS = 300
 
 # Written out here so the text never depends on the host's locale.
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -152,7 +153,7 @@ def render_approval_request(
 
     lines = ["An email needs your approval before the assistant acts on it.", ""]
     lines += _about(email)
-    lines.append(_field("Labels", ", ".join(label_names(decision))))
+    lines.append(f"Labels: {', '.join(label_names(decision))}")
     lines.append(_field("Summary", decision.summary))
     lines += ["", "On approval the assistant will:"]
     for action in gated:
@@ -188,21 +189,28 @@ def render_manager_notification(email: Email, decision: Decision) -> tuple[str, 
 
 def _field(label: str, value: str) -> str:
     """A labelled line holding outside text, which therefore can never start a line."""
-    return f"{label}: {single_line(value)}".rstrip()
+    return f"{label}: {_shown(value)}".rstrip()
+
+
+def _shown(text: str) -> str:
+    """Outside text as the manager sees it: on one line and at most 300 characters."""
+    clean = single_line(text)
+    if len(clean) <= _FIELD_MAX_CHARS:
+        return clean
+    return clean[: _FIELD_MAX_CHARS - 1] + "\u2026"
 
 
 def _about(email: Email) -> list[str]:
     lines = [_field("From", email.from_address)]
-    name = single_line(email.from_name or "")
-    if name:
-        lines.append(_field("Sender name", name))
+    if single_line(email.from_name or ""):
+        lines.append(_field("Sender name", email.from_name or ""))
     lines.append(_field("Subject", email.subject))
     return lines
 
 
 def _describe(action: Action, request: ApprovalRequest, email: Email, zone: ZoneInfo) -> list[str]:
     """One gated action in words."""
-    recipient = single_line(email.from_address)
+    recipient = _shown(email.from_address)
     match action.type:
         case ActionType.CREATE_CALENDAR_EVENT:
             if request.event is None:
@@ -230,11 +238,13 @@ def _describe_event(event: CalendarEvent, zone: ZoneInfo) -> list[str]:
     lines = [
         "- Create this calendar event:",
         "  " + _field("Title", event.summary),
-        "  " + _field("When", when),
+        f"  When: {when}",
     ]
     if event.location:
         lines.append("  " + _field("Location", event.location))
-    lines.append("  " + _field("Attendees", ", ".join(event.attendees) or "none"))
+    # Each address is capped on its own: the manager sees every person who gets invited.
+    attendees = ", ".join(_shown(address) for address in event.attendees)
+    lines.append(f"  Attendees: {attendees.strip() or 'none'}")
     return lines
 
 

@@ -13,6 +13,8 @@ from assistant.domain.models import Language, TemplateId
 
 # Control, invisible-format (zero-width, bidi, tag) and lone-surrogate characters.
 _INVISIBLE = frozenset({"Cc", "Cf", "Cs"})
+# Fillers that render blank but are not whitespace: Hangul fillers and the blank braille cell.
+_BLANK_LOOKING = frozenset("\u115f\u1160\u2800\u3164\uffa0")
 # Re:, Re[2]:, AW: (German), Antw:/Antwort: (Dutch, German), SV: (Nordic) and the
 # full-width "Re" with a full-width colon (East Asian clients); any case, spaces allowed
 # before the colon.
@@ -66,7 +68,7 @@ def single_line(text: str) -> str:
     kept = (
         " " if ch.isspace() else ch
         for ch in text
-        if ch.isspace() or unicodedata.category(ch) not in _INVISIBLE
+        if ch.isspace() or (unicodedata.category(ch) not in _INVISIBLE and ch not in _BLANK_LOOKING)
     )
     return " ".join("".join(kept).split())
 
