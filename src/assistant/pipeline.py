@@ -140,6 +140,7 @@ async def classify(
         signals,
         manager_name=settings.manager_name,
         manager_timezone=settings.manager_timezone,
+        working_hours=(settings.working_hours_start, settings.working_hours_end),
     )
     response = await llm.complete(request)
     return Classified(classification=parse_classification(response), usage=response.usage)
