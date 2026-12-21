@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -345,7 +346,25 @@ def _template_text(
 
 def _draft_text(email: Email, reply: ReplyDraft) -> tuple[str, str]:
     body = reply.body.replace("\r\n", "\n").replace("\r", "\n")
-    return _header_text(reply_subject(email.subject)), body
+    return _header_text(reply_subject(email.subject)), _visible(body)
+
+
+_ZERO_WIDTH_JOINER = "\u200d"  # joins emoji such as family or flag sequences
+
+
+def _visible(text: str) -> str:
+    """The text without characters a reader cannot see: control characters, direction
+    overrides, zero-width and tag characters. The manager approves what is shown, so
+    nothing invisible may travel with it. Line breaks and tabs stay."""
+    kept = []
+    for char in text:
+        category = unicodedata.category(char)
+        hidden = (category == "Cc" and char not in "\n\t") or (
+            category in ("Cf", "Co", "Cs", "Cn") and char != _ZERO_WIDTH_JOINER
+        )
+        if not hidden:
+            kept.append(char)
+    return "".join(kept)
 
 
 def _header_text(text: str) -> str:

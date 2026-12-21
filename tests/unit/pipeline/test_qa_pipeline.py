@@ -115,9 +115,23 @@ START_OF_TIME = datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=14)))
 
 
 @pytest.mark.parametrize("start", ["9999-12-31T10:00", "9999-12-25T10:00"])
-async def test_a_time_at_the_end_of_the_calendar_is_a_permanent_error(start: str) -> None:
-    with pytest.raises(PermanentError, match="date"):
-        await _meeting(WEDNESDAY_10, proposed("9999-12-31T10:00", "x"), proposed(start, "x"))
+async def test_a_time_at_the_end_of_the_calendar_is_dropped_not_fatal(start: str) -> None:
+    # Starts more than a year ahead are ignored with a note; the usable time still counts,
+    # and the calendar is not asked for thousands of years of events.
+    calendar = CountingCalendar()
+    decided = await _meeting(
+        WEDNESDAY_10,
+        proposed("9999-12-31T10:00", "x"),
+        proposed(start, "x"),
+        calendar=calendar,
+    )
+
+    assert decided.proposal is not None
+    assert decided.proposal.slot is not None
+    assert decided.proposal.slot.start.year == NOW.year
+    assert decided.proposal.notes
+    for _, window_end in calendar.windows:
+        assert window_end - NOW < timedelta(days=400)
 
 
 @pytest.mark.parametrize("date", [END_OF_TIME, START_OF_TIME], ids=["end", "start"])
@@ -229,7 +243,6 @@ async def test_new_text_below_a_long_quote_reaches_the_model() -> None:
 # --------------------------------------------------------------------------- what is approved
 
 
-@pytest.mark.xfail(strict=True, reason="invisible characters are sent but not shown; brief decides")
 @pytest.mark.parametrize("hidden", ["\u202e", "\u200b", "\U000e0041", "\x1b"])
 async def test_the_manager_sees_every_character_of_the_reply(hidden: str) -> None:
     email, body = make_email(), f"Hello{hidden} Sophie"
