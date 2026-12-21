@@ -233,6 +233,16 @@ def test_a_time_starting_exactly_now_is_in_the_past() -> None:
     assert proposal.notes[0].endswith("is in the past")
 
 
+def test_when_only_the_second_candidate_is_free_it_is_proposed() -> None:
+    proposal = propose([slot(3, 10), slot(4, 10)], [busy(at(3, 10), at(3, 11))])
+
+    assert proposal.status is SlotStatus.PROPOSED_FREE
+    assert proposal.slot == slot(4, 10)
+    assert proposal.alternatives == []
+    assert len(proposal.notes) == 1
+    assert proposal.notes[0].startswith("Tue 2026-03-03 10:00-10:30 CET")
+
+
 def test_with_several_candidates_the_first_free_one_is_proposed_and_the_others_noted() -> None:
     events = [busy(at(3, 10), at(3, 11))]
 
