@@ -46,6 +46,23 @@ def test_single_line_drops_control_and_invisible_format_characters() -> None:
     assert single_line("Pay\x00 now\u200b\u202e\ufeff\U000e0041") == "Pay now"
 
 
+BLANK_LOOKING = "\u3164\u2800\u115f\u1160\uffa0"
+
+
+def test_single_line_drops_characters_that_render_blank_but_are_not_whitespace() -> None:
+    assert single_line(f"Pay{BLANK_LOOKING} now\u3164") == "Pay now"
+    assert single_line(BLANK_LOOKING) == ""
+
+
+def test_a_blank_looking_character_cannot_hide_a_reply_prefix() -> None:
+    assert reply_subject("\u3164Re: Your offer") == "Re: Your offer"
+
+
+@given(st.text(alphabet=st.sampled_from([*BLANK_LOOKING, "a", " ", "\n"])))
+def test_single_line_never_keeps_a_blank_looking_character(text: str) -> None:
+    assert not set(BLANK_LOOKING) & set(single_line(text))
+
+
 @given(st.text())
 def test_single_line_never_contains_line_breaks_or_control_characters(text: str) -> None:
     result = single_line(text)
