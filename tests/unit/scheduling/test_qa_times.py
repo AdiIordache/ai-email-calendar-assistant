@@ -9,6 +9,7 @@ America/Santiago 5 Apr 03:00 (24:00 -> 23:00) and 6 Sep 04:00 (24:00 -> 01:00).
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -296,7 +297,48 @@ def test_the_same_instant_written_five_ways_is_kept_once_in_the_first_zone() -> 
     assert slot.start.astimezone(UTC) == utc(2026, 3, 10, 9, 0)
 
 
-def test_many_proposals_give_sorted_distinct_slots_and_one_note_per_dropped_proposal() -> None:
+def test_only_the_first_10_proposals_are_handled_and_one_note_counts_the_rest() -> None:
+    first = datetime(2026, 2, 2, 8, 0)
+    times = [
+        proposal(f"{first + timedelta(days=i):%Y-%m-%dT%H:%M}", zone="UTC", phrase=f"day {i}")
+        for i in range(13)
+    ]
+
+    slots, notes = resolve(*times)
+
+    assert [s.start.astimezone(UTC) for s in slots] == [
+        (first + timedelta(days=i)).replace(tzinfo=UTC) for i in range(10)
+    ]
+    assert len(notes) == 1
+    assert "3 more proposed times" in notes[0]
+    assert "first 10" in notes[0]
+
+
+def test_exactly_10_proposals_need_no_note() -> None:
+    first = datetime(2026, 2, 2, 8, 0)
+    times = [proposal(f"{first + timedelta(days=i):%Y-%m-%dT%H:%M}", zone="UTC") for i in range(10)]
+
+    slots, notes = resolve(*times)
+
+    assert (len(slots), notes) == (10, [])
+
+
+def test_identical_notes_are_collapsed_to_one() -> None:
+    slots, notes = resolve(
+        proposal("garbage", phrase="whenever"),
+        proposal("garbage", phrase="whenever"),
+        proposal("2026-03-10T10:00", zone=None, phrase="Tuesday"),
+        proposal("2026-03-10T10:00", zone=None, phrase="Tuesday"),
+        proposal("2025-12-24T10:00", phrase="Christmas"),
+        proposal("2025-12-24T10:00", phrase="Christmas"),
+    )
+
+    assert len(slots) == 1
+    assert len(notes) == 3
+    assert len(set(notes)) == 3
+
+
+def test_750_proposals_give_at_most_10_slots_and_a_handful_of_notes() -> None:
     first = datetime(2026, 2, 1, 8, 0)
     valid = [
         proposal(f"{first + timedelta(minutes=45 * i):%Y-%m-%dT%H:%M}", zone="UTC")
@@ -308,9 +350,46 @@ def test_many_proposals_give_sorted_distinct_slots_and_one_note_per_dropped_prop
     slots, notes = resolve(*reversed(valid), *garbage, *valid, *past)
 
     starts = [s.start.astimezone(UTC) for s in slots]
-    assert len(slots) == 300
+    assert len(slots) == 10
     assert starts == sorted(set(starts))
-    assert len(notes) == 150
+    assert len(notes) == 1  # 740 more proposed times
+
+
+# --------------------------------------------------------------------------- characters in notes
+
+INVISIBLE = [
+    "\x00",
+    "\x07",
+    "\x1b",
+    "\x7f",
+    "\x9b",
+    "\u200b",
+    "\u200e",
+    "\u202e",
+    "\u2066",
+    "\ufeff",
+]
+
+
+@pytest.mark.parametrize("character", INVISIBLE)
+def test_control_and_format_characters_do_not_reach_notes(character: str) -> None:
+    phrase = f"next{character} Tuesday"
+
+    _, notes = resolve(
+        proposal(f"2026-03-10T10:00{character}", zone=f"Mars{character}Time", phrase=phrase)
+    )
+
+    assert notes
+    for note in notes:
+        assert not [c for c in note if unicodedata.category(c) in ("Cc", "Cf")]
+        assert "next Tuesday" in note
+
+
+def test_line_breaks_and_tabs_in_a_phrase_become_single_spaces() -> None:
+    _, notes = resolve(proposal("garbage", phrase="next\r\n\tTuesday\u2028at\x85ten"))
+
+    (note,) = notes
+    assert "'next Tuesday at ten'" in note
 
 
 # ----------------------------------------------------------------------------------- weekday words
