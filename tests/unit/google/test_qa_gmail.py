@@ -159,6 +159,83 @@ async def test_tricky_but_valid_single_recipients_reach_only_that_address(
     assert _recipients(message) == ["bob@example.com"]
 
 
+@pytest.mark.parametrize(
+    "to",
+    [
+        "bob@[192.0.2.1]",
+        "Bob <bob@[IPv6:2001:db8::1]>",
+        "bob@localhost",
+        "Bob <bob@intranet>",
+    ],
+)
+async def test_domain_literal_and_dotless_recipients_are_refused(
+    to: str, service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    with pytest.raises(PermanentError):
+        await adapter.send(_mail(to=to))
+    assert service.calls == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Reply-To",
+        "reply-to",
+        "Date",
+        "Disposition-Notification-To",
+        "Return-Receipt-To",
+        "Content-Disposition",
+        "content-language",
+        "CONTENT-ID",
+        "Message-ID",
+        "X-Assistant-Key",
+        "x-assistant-key",
+    ],
+)
+async def test_extra_headers_that_redirect_replies_or_change_the_body_are_refused(
+    name: str, service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    with pytest.raises(PermanentError):
+        await adapter.send(_mail(extra_headers={name: "eve@example.net"}))
+    assert service.calls == []
+
+
+_CONTROLS = ["\x1b", "\x7f", "\x85", "\u2028", "\u2029", "\x0b", "\x0c", "\x01"]
+
+
+@pytest.mark.parametrize("char", _CONTROLS, ids=[repr(c) for c in _CONTROLS])
+@pytest.mark.parametrize(
+    "field", ["subject", "extra", "to", "in_reply_to", "references", "encoded-word"]
+)
+async def test_control_characters_in_header_values_are_refused(
+    field: str, char: str, service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    overrides: dict[str, Any] = {
+        "subject": {"subject": f"Hi{char}there"},
+        "extra": {"extra_headers": {"X-Assistant-Token": f"tok{char}1"}},
+        "to": {"to": f"Bob{char} <bob@example.com>"},
+        "in_reply_to": {"in_reply_to": f"<a{char}b@example.com>"},
+        "references": {"references": [f"<a{char}b@example.com>"]},
+        "encoded-word": {
+            "subject": "=?utf-8?b?" + base64.b64encode(f"Hi{char}".encode()).decode() + "?="
+        },
+    }[field]
+
+    with pytest.raises(PermanentError):
+        await adapter.send(_mail(**overrides))
+    assert service.calls == []
+
+
+async def test_a_tab_in_a_subject_is_still_allowed(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.send", SENT)
+
+    await adapter.send(_mail(subject="Re:\tTermin"))
+
+    assert service.methods == ["messages.send"]
+
+
 # --------------------------------------------------------------------------- Message-ID
 
 
