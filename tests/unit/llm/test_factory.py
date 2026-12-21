@@ -120,7 +120,9 @@ def test_azure_with_api_version_uses_the_dated_client() -> None:
 
 
 def test_bridge_needs_no_model_and_uses_the_database() -> None:
-    client = build_llm_client(_settings(LLMProvider.BRIDGE, llm_model=""))
+    client = build_llm_client(
+        _settings(LLMProvider.BRIDGE, llm_model="", llm_allow_dev_bridge=True)
+    )
 
     assert isinstance(client, BridgeLLMClient)
     assert client._dsn == "postgresql://bridge@db.example/assistant"

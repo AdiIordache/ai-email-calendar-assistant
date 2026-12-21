@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{ title }} · Email assistant</title>
+<link rel="stylesheet" href="/static/dashboard.css">
+</head>
+<body>
+<header class="site">
+  <a class="brand" href="/">Email assistant</a>
+  <nav aria-label="Main">
+    <ul>
+      <li><a href="/"{% if nav == "overview" %} aria-current="page"{% endif %}>Overview</a></li>
+      <li><a href="/emails"{% if nav == "emails" %} aria-current="page"{% endif %}>Emails</a></li>
+      <li><a href="/approvals"{% if nav == "approvals" %} aria-current="page"{% endif %}>Approvals</a></li>
+      <li><a href="/metrics">Metrics</a></li>
+    </ul>
+  </nav>
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+<footer class="site">Read-only, local access only.</footer>
+</body>
+</html>

@@ -129,7 +129,7 @@ def test_signals_appear_in_plain_words() -> None:
     assert "link to a bare IP address: 192.0.2.7" in facts
     assert "URL shortener: sho.rt" in facts
     assert "/login" not in facts
-    assert "Attachments: invoice.pdf, terms.docx" in facts
+    assert "invoice.pdf" not in facts  # attachment names are untrusted: email block only
 
 
 def test_clean_signals_read_as_none() -> None:
@@ -137,7 +137,6 @@ def test_clean_signals_read_as_none() -> None:
 
     assert "Sender is internal: yes" in facts
     assert "Suspicious links: none" in facts
-    assert "Attachments: none" in facts
     assert "SPF none, DKIM none, DMARC none" in facts
 
 
