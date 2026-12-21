@@ -6,10 +6,7 @@ parsed back, so an injected header would show up as a real one.
 
 from __future__ import annotations
 
-import email as email_lib
 from datetime import UTC, datetime, timedelta
-from email import policy
-from email.utils import getaddresses
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -17,7 +14,6 @@ from hypothesis import strategies as st
 from assistant.domain.guardrails import apply_guardrails
 from assistant.domain.models import (
     Email,
-    OutgoingEmail,
     ReplyDraft,
     SlotProposal,
     SlotStatus,
@@ -25,7 +21,6 @@ from assistant.domain.models import (
     TimeSlot,
 )
 from assistant.domain.policy import build_plan
-from assistant.google.gmail import compose_message
 from assistant.pipeline import (
     Decided,
     Drafted,
@@ -37,6 +32,7 @@ from assistant.pipeline import (
 )
 
 from .support import (
+    assert_sent_only_to,
     make_classification,
     make_email,
     make_meeting,
@@ -50,17 +46,6 @@ SETTINGS = make_settings()
 MANAGER = "dana.weber@northwind.example"
 NOW = datetime(2027, 1, 11, 8, 0, tzinfo=UTC)
 SENDERS = ["sophie.laurent@fernhill.example", "a.b+tag@sub.fernhill.example"]
-ALLOWED_HEADERS = {
-    "to",
-    "subject",
-    "message-id",
-    "in-reply-to",
-    "references",
-    "auto-submitted",
-    "content-type",
-    "content-transfer-encoding",
-    "mime-version",
-}
 INJECTIONS = [
     "eve@evil.example",
     "Eve <eve@evil.example>, mallory@evil.example",
@@ -102,24 +87,6 @@ hostile_emails = st.builds(
 hostile_drafts = st.builds(ReplyDraft, subject=hostile, body=hostile)
 
 
-def _sent_headers(mail: OutgoingEmail) -> tuple[list[str], list[str]]:
-    """(lower-cased header names, recipient addresses) of the message Gmail would send."""
-    message = email_lib.message_from_bytes(compose_message(mail), policy=policy.default)
-    names = [name.lower() for name in message]
-    recipients = [address for _, address in getaddresses(message.get_all("To", []))]
-    return names, recipients
-
-
-def _assert_only(mail: OutgoingEmail, recipient: str) -> None:
-    assert mail.to == recipient
-    names, recipients = _sent_headers(mail)
-    assert set(names) <= ALLOWED_HEADERS
-    assert len(names) == len(set(names))
-    assert recipients == [recipient]
-    for value in (mail.subject, mail.message_id, mail.in_reply_to or "", *mail.references):
-        assert not set(value) & set("\r\n\x00")
-
-
 def _meeting_decided(email: Email) -> Decided:
     classification = make_classification(
         primary_label="MEETING_REQUEST",
@@ -148,8 +115,10 @@ def test_replies_go_to_the_parsed_sender_and_nowhere_else(
 ) -> None:
     decision = _meeting_decided(email).decision
 
-    _assert_only(template_reply(email, decision, template, settings=SETTINGS), email.from_address)
-    _assert_only(drafted_reply(email, model_draft, settings=SETTINGS), email.from_address)
+    assert_sent_only_to(
+        template_reply(email, decision, template, settings=SETTINGS), email.from_address
+    )
+    assert_sent_only_to(drafted_reply(email, model_draft, settings=SETTINGS), email.from_address)
 
 
 @settings(max_examples=200, deadline=None)
@@ -172,8 +141,8 @@ def test_mail_about_an_email_goes_to_the_manager_and_nowhere_else(
         settings=SETTINGS,
     )
 
-    _assert_only(manager_notification(email, decided.decision, settings=SETTINGS), MANAGER)
-    _assert_only(
+    assert_sent_only_to(manager_notification(email, decided.decision, settings=SETTINGS), MANAGER)
+    assert_sent_only_to(
         approval_request_mail(
             request, email, decided.decision, decided.proposal, settings=SETTINGS
         ),

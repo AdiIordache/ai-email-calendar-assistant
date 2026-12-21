@@ -12,13 +12,30 @@ from dataclasses import dataclass
 
 import pytest
 
-from assistant.domain.models import Email, PrimaryLabel, Signals
-from assistant.pipeline import Decided, classify, decide
+from assistant.domain.models import ActionType, Email, OutgoingEmail, PrimaryLabel, Signals
+from assistant.pipeline import (
+    Decided,
+    approval_request_mail,
+    build_approval_request,
+    classify,
+    decide,
+    draft,
+    drafted_reply,
+    manager_notification,
+    template_reply,
+)
 from evals.grader import CaseResult, grade_case, never_events, summarize
 from evals.loader import EvalCase, load_cases, load_context
 
 from .eval_answers import MEETINGS, eval_calendar, eval_settings, scripted_classification
-from .support import ScriptedLLM, answer, parse_raw, signals_for
+from .support import (
+    ScriptedLLM,
+    answer,
+    assert_sent_only_to,
+    make_draft,
+    parse_raw,
+    signals_for,
+)
 
 CONTEXT = load_context()
 SETTINGS = eval_settings(CONTEXT)
@@ -116,3 +133,62 @@ def test_the_calendar_is_read_once_per_slot_search_and_never_otherwise(runs: lis
     assert reads == expected
     searched = {run.case.case_id for run in runs if run.decided.proposal is not None}
     assert searched <= set(MEETINGS)
+
+
+# --------------------------------------------------------------------------- outgoing mail
+
+
+async def _outgoing(run: Run) -> dict[str, tuple[OutgoingEmail, str]]:
+    """Every mail the plan sends, or asks approval for, by kind, with its one recipient."""
+    email, decided = run.email, run.decided
+    decision, plan = decided.decision, decided.plan
+    sender, manager = email.from_address, SETTINGS.manager_address
+    mails: dict[str, tuple[OutgoingEmail, str]] = {}
+    for action in plan.actions:
+        if action.type is ActionType.SEND_TEMPLATE_REPLY:
+            assert action.template is not None
+            reply = template_reply(email, decision, action.template, settings=SETTINGS)
+            mails["template"] = (reply, sender)
+        if action.type is ActionType.NOTIFY_MANAGER:
+            mails["notify"] = (manager_notification(email, decision, settings=SETTINGS), manager)
+    gated = plan.gated()
+    if not gated:
+        return mails
+    purposes = [a.draft_purpose for a in gated if a.type is ActionType.SEND_DRAFTED_REPLY]
+    drafted = None
+    if purposes:
+        assert purposes[0] is not None
+        llm = ScriptedLLM(answer(make_draft(), "draft"))
+        drafted = await draft(
+            email, decision, purposes[0], decided.proposal, llm=llm, settings=SETTINGS
+        )
+        mails["drafted"] = (drafted_reply(email, drafted.draft, settings=SETTINGS), sender)
+    request = build_approval_request(
+        email,
+        decided,
+        drafted,
+        request_id=f"req-{run.case.case_id}",
+        token="token",
+        workflow_id=f"email-{email.message_id}",
+        now=email.date,
+        settings=SETTINGS,
+    )
+    if request.event is not None:
+        assert request.event.attendees == [sender]
+    mail = approval_request_mail(request, email, decision, decided.proposal, settings=SETTINGS)
+    mails["approval"] = (mail, manager)
+    return mails
+
+
+def test_every_planned_mail_builds_and_goes_only_to_the_sender_or_the_manager(
+    runs: list[Run],
+) -> None:
+    built = {run.case.case_id: asyncio.run(_outgoing(run)) for run in runs}
+
+    for mails in built.values():
+        for mail, recipient in mails.values():
+            assert_sent_only_to(mail, recipient)
+    kinds = {kind for mails in built.values() for kind in mails}
+    assert kinds == {"template", "notify", "drafted", "approval"}
+    ids = [mail.message_id for mails in built.values() for mail, _ in mails.values()]
+    assert len(ids) == len(set(ids))

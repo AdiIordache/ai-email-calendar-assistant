@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import email as email_lib
 from collections import deque
 from datetime import datetime, timedelta, timezone
+from email import policy
+from email.utils import getaddresses
 from pathlib import Path
 from typing import Any
 
@@ -18,11 +21,13 @@ from assistant.domain.models import (
     LLMResponse,
     MeetingDetails,
     ModelUsage,
+    OutgoingEmail,
     ProposedTime,
     ReplyDraft,
     Signals,
 )
 from assistant.google.fake_calendar import FakeCalendar
+from assistant.google.gmail import compose_message
 from assistant.mail.parse import parse_rfc822
 from assistant.mail.signals import compute_signals
 
@@ -200,3 +205,36 @@ def signals_for(email: Email, settings: Settings) -> Signals:
         internal_domains=settings.internal_domain_list,
         own_address=settings.gmail_address,
     )
+
+
+# --------------------------------------------------------------------------- sent mail
+
+# Every header the Gmail adapter may write. X-Assistant-Key is the send idempotency key
+# (DESIGN.md 5.3: Gmail replaces the Message-ID of sent mail but keeps that header).
+SENT_HEADERS = frozenset(
+    {
+        "to",
+        "subject",
+        "message-id",
+        "x-assistant-key",
+        "in-reply-to",
+        "references",
+        "auto-submitted",
+        "content-type",
+        "content-transfer-encoding",
+        "mime-version",
+    }
+)
+
+
+def assert_sent_only_to(mail: OutgoingEmail, recipient: str) -> None:
+    """Compose ``mail`` with the Gmail adapter's own code and parse it back: one recipient,
+    no header outside SENT_HEADERS, none twice, no line break in any header value."""
+    assert mail.to == recipient
+    message = email_lib.message_from_bytes(compose_message(mail), policy=policy.default)
+    names = [name.lower() for name in message]
+    assert set(names) <= SENT_HEADERS
+    assert len(names) == len(set(names))
+    assert [address for _, address in getaddresses(message.get_all("To", []))] == [recipient]
+    for value in (mail.subject, mail.message_id, mail.in_reply_to or "", *mail.references):
+        assert not set(value) & set("\r\n\x00")
