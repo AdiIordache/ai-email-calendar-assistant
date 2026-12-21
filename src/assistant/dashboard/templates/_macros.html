@@ -1,0 +1,68 @@
+{# Shared pieces. Every value from an email or a model goes through display() and sits in
+   a <bdi>, so it is escaped and cannot reorder the text around it. #}
+
+{% macro when(moment) -%}
+<time datetime="{{ moment.isoformat() }}">{{ local_time(moment, zone) }}</time>
+{%- endmacro %}
+
+{% macro badge(status) -%}
+<span class="badge tone-{{ tone(status) }}">{{ status_text(status) }}</span>
+{%- endmacro %}
+
+{% macro label_chips(entry) -%}
+<ul class="chips">
+{% if is_urgent(entry) %}
+<li class="chip urgent">URGENT</li>
+{% endif %}
+{% for label in entry.labels if label != "URGENT" %}
+<li class="chip"><bdi>{{ display(label, 40) }}</bdi></li>
+{% endfor %}
+</ul>
+{%- endmacro %}
+
+{% macro action_chips(actions) -%}
+{% if actions %}
+<ul class="chips">
+{% for action in actions %}
+<li class="chip tone-{{ tone(action.status) }}">{{ action_name(action.type) }}: {{ status_text(action.status) }}</li>
+{% endfor %}
+</ul>
+{% else %}
+<span class="muted">none</span>
+{% endif %}
+{%- endmacro %}
+
+{% macro subject(text, limit=None) -%}
+{% if text %}<bdi>{{ display(text, limit) }}</bdi>{% else %}<span class="muted">(no subject)</span>{% endif %}
+{%- endmacro %}
+
+{% macro email_table(entries) %}
+<div class="table-wrap">
+<table class="emails">
+<thead>
+<tr>
+<th scope="col">Received ({{ zone.key }})</th>
+<th scope="col">From</th>
+<th scope="col">Subject</th>
+<th scope="col">Labels</th>
+<th scope="col">Actions</th>
+<th scope="col">Outcome</th>
+<th scope="col">Details</th>
+</tr>
+</thead>
+<tbody>
+{% for entry in entries %}
+<tr>
+<td class="nowrap">{{ when(entry.received_at) }}</td>
+<td class="sender"><bdi>{{ display(entry.from_address, 48) }}</bdi></td>
+<td class="subject">{{ subject(entry.subject, 90) }}</td>
+<td>{{ label_chips(entry) }}</td>
+<td>{{ action_chips(entry.actions) }}</td>
+<td>{{ badge(entry.outcome) }}</td>
+<td><a class="details" href="{{ email_href(entry.message_id) }}">View</a></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endmacro %}
