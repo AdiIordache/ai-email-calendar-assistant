@@ -26,6 +26,11 @@ def ledger_key(message_id: str, action: str) -> str:
     return f"{message_id}:{action}"
 
 
+def auto_reply_key(thread_id: str) -> str:
+    """The ledger key of the one automatic reply a Gmail thread may get."""
+    return f"thread:{thread_id}:auto_reply"
+
+
 def outgoing_message_id(source_message_id: str, action: str, domain: str) -> str:
     """A deterministic RFC 5322 Message-ID for the mail an action sends about a message.
 

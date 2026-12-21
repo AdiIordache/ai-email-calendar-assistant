@@ -16,8 +16,11 @@ large floats back as integers, so a float would not read back as it was written.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import time
+from collections import defaultdict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -35,8 +38,9 @@ from assistant.domain.models import (
     AuditEntry,
     LedgerEntry,
     LedgerState,
+    TimeSlot,
 )
-from assistant.ports import PermanentError, Store, TransientError
+from assistant.ports import LOCK_WAIT_SECONDS, PermanentError, Store, TransientError
 from assistant.store.connection import BoundedConnection, answer_limit, bounded_conninfo
 
 type Pool = AsyncConnectionPool[AsyncConnection[Any]]
@@ -178,12 +182,75 @@ WHERE EXCLUDED.updated_at >= audit.updated_at
 _SELECT_AUDIT = "SELECT message_id, payload, outcome, received_at, updated_at FROM audit"
 
 _RECORD_AUTO_REPLY = """
-INSERT INTO auto_replies (address, last_at) VALUES (%(address)s, %(at)s)
-ON CONFLICT (address) DO UPDATE SET last_at = EXCLUDED.last_at
-WHERE EXCLUDED.last_at > auto_replies.last_at
+INSERT INTO auto_reply_log (key, address, sent_at) VALUES (%(key)s, %(address)s, %(at)s)
+ON CONFLICT (key) DO NOTHING
 """
 
+_COUNT_AUTO_REPLIES = """
+SELECT count(*) AS replies FROM auto_reply_log
+WHERE address = %(address)s AND sent_at > %(since)s
+"""
+
+# Held to the end of the transaction, so reservations for one address run one by one: the
+# count of the next one sees the row of the one before. The key is a 64-bit hash of a name.
+_LOCK_NAME = "SELECT pg_advisory_xact_lock(hashtextextended(%(name)s, 0))"
+
+_RESERVE_AUTO_REPLY = """
+WITH reserved AS (
+    INSERT INTO auto_reply_log (key, address, sent_at)
+    SELECT %(key)s, %(address)s, %(at)s
+    WHERE (
+        SELECT count(*) FROM auto_reply_log
+        WHERE address = %(address)s AND sent_at > %(since)s
+    ) < %(limit)s
+    ON CONFLICT (key) DO NOTHING
+    RETURNING key
+)
+SELECT EXISTS (SELECT 1 FROM reserved)
+    OR EXISTS (SELECT 1 FROM auto_reply_log WHERE key = %(key)s) AS reserved
+"""
+
+_HOLD_SLOT = """
+INSERT INTO slot_holds (message_id, start_at, end_at, held_until)
+VALUES (%(message_id)s, %(start)s, %(end)s, %(until)s)
+ON CONFLICT (message_id) DO UPDATE SET
+    start_at = EXCLUDED.start_at,
+    end_at = EXCLUDED.end_at,
+    held_until = EXCLUDED.held_until
+"""
+
+_HELD_SLOTS = """
+SELECT message_id, start_at, end_at FROM slot_holds
+WHERE held_until > %(now)s
+AND NOT EXISTS (SELECT 1 FROM approvals WHERE approvals.message_id = slot_holds.message_id)
+"""
+
+_TRY_LOCK_NAME = "SELECT pg_try_advisory_xact_lock(hashtextextended(%(name)s, 0))"
+# Between two tries for a lock another process holds. Trying, rather than waiting in the
+# server, keeps the wait independent of the statement and answer limits of the connection.
+_LOCK_POLL_SECONDS = 0.1
+
 # ---------------------------------------------------------------- rules shared with MemoryStore
+
+
+@asynccontextmanager
+async def in_process_lock(
+    lock: asyncio.Lock, name: str, wait_seconds: float
+) -> AsyncIterator[None]:
+    """``lock`` for the block; ``TransientError`` when it does not come free in time."""
+    try:
+        async with asyncio.timeout(wait_seconds):
+            await lock.acquire()
+    except TimeoutError:
+        raise lock_busy(name) from None
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+def lock_busy(name: str) -> TransientError:
+    return TransientError(f"lock {name!r} is busy: another step holds it")
 
 
 def database_error(exc: psycopg.Error, operation: str) -> TransientError | PermanentError:
@@ -272,6 +339,11 @@ def as_utc(moment: datetime) -> datetime:
     return moment.astimezone(UTC)
 
 
+def auto_reply_key(address: str, at: datetime) -> str:
+    """The name of a reply recorded without one: the same address and instant is the same reply."""
+    return f"{address} {as_utc(at).isoformat()}"
+
+
 def _has_unstorable_text(value: object) -> bool:
     if isinstance(value, str):
         return _UNSTORABLE.search(value) is not None
@@ -348,6 +420,7 @@ class PostgresStore(Store):
 
     def __init__(self, pool: Pool) -> None:
         self._pool = pool
+        self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     # ------------------------------------------------------------------ cursor
 
@@ -520,26 +593,92 @@ class PostgresStore(Store):
         )
         return [_audit_from_row(row) for row in rows]
 
-    # ------------------------------------------------------------------ auto-reply rate limit
+    # ------------------------------------------------------------------ automatic replies
 
     async def last_auto_reply_at(self, address: str) -> datetime | None:
         address = address.lower()
         require_key(address=address)
         row = await self._fetch_one(
             "last_auto_reply_at",
-            "SELECT last_at FROM auto_replies WHERE address = %(address)s",
+            "SELECT max(sent_at) AS last_at FROM auto_reply_log WHERE address = %(address)s",
             {"address": address},
         )
-        if row is None:
-            return None
-        last_at: datetime = row["last_at"]  # timestamptz: always an aware datetime
-        return as_utc(last_at)
+        last_at: datetime | None = row["last_at"] if row else None  # timestamptz: aware
+        return None if last_at is None else as_utc(last_at)
 
     async def record_auto_reply(self, address: str, at: datetime) -> None:
         address = address.lower()
         require_key(address=address)
         require_aware(at=at)
-        await self._execute("record_auto_reply", _RECORD_AUTO_REPLY, {"address": address, "at": at})
+        params = {"key": auto_reply_key(address, at), "address": address, "at": at}
+        await self._execute("record_auto_reply", _RECORD_AUTO_REPLY, params)
+
+    async def count_auto_replies(self, address: str, since: datetime) -> int:
+        address = address.lower()
+        require_key(address=address)
+        require_aware(since=since)
+        row = await self._fetch_one(
+            "count_auto_replies", _COUNT_AUTO_REPLIES, {"address": address, "since": since}
+        )
+        return int(row["replies"]) if row else 0
+
+    async def reserve_auto_reply(
+        self, key: str, address: str, at: datetime, *, since: datetime, limit: int
+    ) -> bool:
+        address = address.lower()
+        require_key(key=key, address=address)
+        require_aware(at=at, since=since)
+        params = {"key": key, "address": address, "at": at, "since": since, "limit": limit}
+        async with self._read_committed("reserve_auto_reply") as cursor:
+            await cursor.execute(_LOCK_NAME, {"name": f"auto_reply:{address}"})
+            await cursor.execute(_RESERVE_AUTO_REPLY, params)
+            row = await cursor.fetchone()
+        return row is not None and bool(row["reserved"])
+
+    # ------------------------------------------------------------------ held times
+
+    async def hold_slot(self, message_id: str, slot: TimeSlot, until: datetime) -> None:
+        require_key(message_id=message_id)
+        require_aware(start=slot.start, end=slot.end, until=until)
+        params = {"message_id": message_id, "start": slot.start, "end": slot.end, "until": until}
+        await self._execute("hold_slot", _HOLD_SLOT, params)
+
+    async def held_slots(self, now: datetime) -> dict[str, TimeSlot]:
+        require_aware(now=now)
+        rows = await self._fetch_all("held_slots", _HELD_SLOTS, {"now": now})
+        return {
+            row["message_id"]: TimeSlot(start=as_utc(row["start_at"]), end=as_utc(row["end_at"]))
+            for row in rows
+        }
+
+    # ------------------------------------------------------------------ lock
+
+    @asynccontextmanager
+    async def lock(
+        self, name: str, *, wait_seconds: float = LOCK_WAIT_SECONDS
+    ) -> AsyncIterator[None]:
+        """An advisory lock held by an open transaction: PostgreSQL releases it when the
+        transaction ends or the connection is lost, so a crashed holder leaves nothing behind.
+
+        Callers of this store queue in the process first. Only one of them then waits on a
+        connection, so waiting callers cannot use up the pool the holder needs as well.
+        """
+        require_key(name=name)
+        deadline = time.monotonic() + wait_seconds
+        async with (
+            in_process_lock(self._locks[name], name, wait_seconds),
+            self._connection("lock") as conn,
+            conn.transaction(),
+        ):
+            while not await self._try_lock(conn, name):
+                if time.monotonic() >= deadline:
+                    raise lock_busy(name)
+                await asyncio.sleep(_LOCK_POLL_SECONDS)
+            yield
+
+    async def _try_lock(self, conn: AsyncConnection[Any], name: str) -> bool:
+        row = await (await conn.execute(_TRY_LOCK_NAME, {"name": name})).fetchone()
+        return row is not None and bool(row[0])
 
     # ------------------------------------------------------------------ plumbing
 

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from typing import Any
 
 import pytest
 from temporalio.exceptions import ApplicationError
 
 from assistant.domain import ids
+from assistant.domain.guardrails import apply_guardrails
 from assistant.domain.models import (
     NEEDS_REVIEW_LABEL,
     SYS_INBOX,
@@ -228,20 +231,51 @@ async def test_a_refused_send_is_permanent() -> None:
     with pytest.raises(ApplicationError) as caught:
         await effect()
     assert caught.value.non_retryable
-    assert await world.store.last_auto_reply_at(SENDER) is None
 
 
-async def test_the_auto_reply_is_recorded_only_once_it_was_sent() -> None:
+async def test_an_automatic_reply_is_counted_once_and_before_it_is_sent() -> None:
+    """A reply that may have gone out counts, so a lost answer cannot lift the limit."""
     world = World()
     effect = await _template_reply(world, world.deliver())
     world.gmail.fail_after_send(TransientError("timed out"))
     with pytest.raises(ApplicationError):
         await effect()
-    assert await world.store.last_auto_reply_at(SENDER) is None
+    since = world.clock() - timedelta(days=1)
+    assert await world.store.count_auto_replies(SENDER, since) == 1
 
-    await effect()  # the lost answer is recovered: the reply did go out
+    await effect()
+    await effect()
 
-    assert await world.store.last_auto_reply_at(SENDER) == world.clock()
+    assert await world.store.count_auto_replies(SENDER, since) == 1
+    assert len(world.gmail.sent) == 1
+
+
+async def _decline(world: World, message_id: str, thread_id: str) -> str | None:
+    """The send step alone: every plan was made before any of the replies went out."""
+    email = world.deliver(message_id=message_id, thread_id=thread_id)
+    sales = make_classification(primary_label="SALES_OUTREACH")
+    decision = apply_guardrails(sales, make_signals(), recently_auto_replied=False)
+    return await world.env.run(
+        world.activities.send_template_reply, email, decision, TemplateId.SALES_DECLINE
+    )
+
+
+async def test_mails_handled_together_cannot_exceed_the_daily_limit() -> None:
+    world = World(auto_reply_daily_limit=2)
+
+    held = await asyncio.gather(*(_decline(world, f"m{n}", f"t{n}") for n in range(5)))
+
+    assert held.count(None) == len(world.gmail.sent) == 2
+    assert held.count("automatic reply limit reached") == 3
+
+
+async def test_mails_of_one_thread_handled_together_get_one_automatic_reply() -> None:
+    world = World()
+
+    held = await asyncio.gather(*(_decline(world, f"m{n}", "thread") for n in range(3)))
+
+    assert held.count(None) == len(world.gmail.sent) == 1
+    assert held.count("one automatic reply per thread") == 2
 
 
 async def test_a_notification_to_the_manager_is_not_an_auto_reply() -> None:

@@ -132,7 +132,7 @@ class Settings(BaseSettings):
     sales_decline_mode: SendMode = SendMode.AUTO
     auto_reply_mode: SendMode = SendMode.AUTO
     require_approval_for_all_sends: bool = False
-    auto_reply_window_days: int = 7
+    auto_reply_daily_limit: int = Field(default=10, ge=1)  # per sender, in any 24 hours
     label_prefix: str = ""
 
     # Approval

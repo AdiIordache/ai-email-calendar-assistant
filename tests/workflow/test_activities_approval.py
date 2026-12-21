@@ -278,7 +278,8 @@ async def test_an_approved_template_is_sent_as_it_was_shown() -> None:
     [reply] = world.gmail.sent_to(SENDER)
     assert reply.body_text == "Exactly this text."
     assert reply.auto_submitted
-    assert await world.store.last_auto_reply_at(SENDER) == world.clock()
+    # The manager decided on it: it is not one of the sender's automatic replies.
+    assert await world.store.last_auto_reply_at(SENDER) is None
 
 
 # --------------------------------------------------------------------------- notices

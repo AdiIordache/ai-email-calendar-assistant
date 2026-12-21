@@ -20,6 +20,27 @@ from tests.unit.dashboard.client import html, make_client, seed
 from tests.unit.dashboard.pages import body_rows, field, find, text
 
 
+def test_the_page_says_why_a_reply_was_held_back() -> None:
+    store = MemoryStore()
+    reasons = ["bulk mail", "automatic reply limit reached"]
+    seed(store, [audit_entry("held", block_reasons=reasons), audit_entry("sent")])
+    client = make_client(store)
+
+    held = html(client.get("/emails/held"))
+    assert text(field(held, "Held back because")) == "bulk mail; automatic reply limit reached"
+    assert "Held back" not in client.get("/emails/sent").text
+
+
+def test_the_page_says_which_steps_needed_a_second_retry_budget() -> None:
+    store = MemoryStore()
+    seed(store, [audit_entry("slow", retried_steps=["classify", "draft"]), audit_entry("quick")])
+    client = make_client(store)
+
+    slow = html(client.get("/emails/slow"))
+    assert text(field(slow, "Needed a second retry budget")) == "classify, draft"
+    assert "retry budget" not in client.get("/emails/quick").text
+
+
 def test_every_field_of_the_audit_entry_is_shown() -> None:
     entry = audit_entry(
         "msg-1",
