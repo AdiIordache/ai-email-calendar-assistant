@@ -1,0 +1,4 @@
+# Temporal dynamic configuration. Workflow ids contain Gmail message ids, well below this limit.
+limit.maxIDLength:
+  - value: 255
+    constraints: {}
