@@ -209,7 +209,9 @@ def test_low_confidence_sets_needs_review(confidence: Confidence, needs_review: 
 def test_internal_sender_comes_from_signals_not_the_decision() -> None:
     model = classification(urgent=True)
 
-    internal = apply_guardrails(model, signals(sender_is_internal=True), recently_auto_replied=False)
+    internal = apply_guardrails(
+        model, signals(sender_is_internal=True), recently_auto_replied=False
+    )
     external = apply_guardrails(model, signals(), recently_auto_replied=False)
 
     assert internal == external
