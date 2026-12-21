@@ -80,7 +80,6 @@ def routed(
     return route(
         email,
         signals,
-        own_address=OWN,
         manager_address=manager,
         manager_is_inbox=manager == OWN,
         pending=pending,
