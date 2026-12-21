@@ -22,7 +22,7 @@ from psycopg.rows import dict_row
 from temporalio.common import RetryPolicy
 
 from assistant.config import Settings
-from assistant.ports import PermanentError, TransientError
+from assistant.ports import EndpointUnavailableError, PermanentError, TransientError
 from assistant.store.postgres import Pool, database_error, require_aware, require_text
 
 logger = logging.getLogger(__name__)
@@ -98,11 +98,96 @@ def _require(condition: bool, message: str) -> None:
 
 # ---------------------------------------------------------------------------- breaker state
 
+# A wait the server asks for (Retry-After) is honoured up to this long.
+SERVER_WAIT_CAP_SECONDS = 3600.0
+# A trial may hold its lease this long beyond the call timeout before it is presumed crashed.
+TRIAL_LEASE_MARGIN_SECONDS = 75.0
+# A breaker whose own store fails logs at most one warning per this many seconds.
+_STORE_WARNING_INTERVAL_SECONDS = 60.0
+
 
 class CircuitState(StrEnum):
     CLOSED = "closed"
     OPEN = "open"
     HALF_OPEN = "half_open"
+
+
+class BreakerMode(StrEnum):
+    """Who decides: the breaker (``auto``), or an operator by SQL (docs/resilience.md)."""
+
+    AUTO = "auto"
+    FORCED_OPEN = "forced_open"  # refuse every call
+    FORCED_CLOSED = "forced_closed"  # admit every call, record nothing
+
+
+class FailureKind(StrEnum):
+    """How a failed call acts on the circuit."""
+
+    TRANSIENT = "transient"  # counts toward the threshold
+    ENDPOINT_ERROR = "endpoint_error"  # opens at once, for the long period
+    SERVER_WAIT = "server_wait"  # the server named a wait: no calls before it, not counted
+
+
+class TransitionReason(StrEnum):
+    THRESHOLD = "threshold"
+    ENDPOINT_ERROR = "endpoint_error"
+    TRIAL_FAILED = "trial_failed"
+    RETRY_AFTER = "retry_after"
+    TRIAL_STARTED = "trial_started"
+    TRIAL_SUCCEEDED = "trial_succeeded"
+
+
+@dataclass(frozen=True, slots=True)
+class BreakerPolicy:
+    """The numbers one breaker works with (see docs/resilience.md for their meaning)."""
+
+    failure_threshold: int
+    failure_window_seconds: float
+    reset_seconds: float
+    reset_max_seconds: float
+    endpoint_error_reset_seconds: float
+    trial_timeout_seconds: float
+
+    def __post_init__(self) -> None:
+        _require(self.failure_threshold >= 1, "CIRCUIT_FAILURE_THRESHOLD must be at least 1")
+        _require(
+            _positive(self.failure_window_seconds),
+            "CIRCUIT_FAILURE_WINDOW_SECONDS must be positive",
+        )
+        _require(_positive(self.reset_seconds), "CIRCUIT_RESET_SECONDS must be positive")
+        _require(
+            _positive(self.reset_max_seconds) and self.reset_max_seconds >= self.reset_seconds,
+            "CIRCUIT_RESET_MAX_SECONDS must be at least CIRCUIT_RESET_SECONDS",
+        )
+        _require(
+            _positive(self.endpoint_error_reset_seconds),
+            "CIRCUIT_ENDPOINT_ERROR_RESET_SECONDS must be positive",
+        )
+        _require(
+            _positive(self.trial_timeout_seconds),
+            "the trial lease (trial_timeout_seconds) must be positive",
+        )
+
+    @classmethod
+    def from_settings(cls, settings: Settings, *, call_timeout_seconds: float) -> BreakerPolicy:
+        """The configured policy for a dependency whose calls time out after the given time."""
+        return cls(
+            failure_threshold=settings.circuit_failure_threshold,
+            failure_window_seconds=settings.circuit_failure_window_seconds,
+            reset_seconds=settings.circuit_reset_seconds,
+            reset_max_seconds=settings.circuit_reset_max_seconds,
+            endpoint_error_reset_seconds=settings.circuit_endpoint_error_reset_seconds,
+            trial_timeout_seconds=TRIAL_LEASE_MARGIN_SECONDS + call_timeout_seconds,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Transition:
+    """A state change, reported once: by the call whose store operation made it."""
+
+    old: CircuitState
+    new: CircuitState
+    reason: TransitionReason
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,8 +196,9 @@ class Admission:
 
     ``trial_started_at`` is the lease a trial holds (None unless ``is_trial``); a cancelled
     trial gives back exactly that lease. ``retry_after_seconds`` is 0 when admitted, else the
-    time until the next trial can start: the end of the reset period while open, the end of
-    the trial's lease while half-open (the trial usually finishes sooner).
+    time until the next trial can start: the end of the open period while open, the end of
+    the trial's lease while half-open (the trial usually finishes sooner), the first open
+    period while forced open.
     """
 
     admitted: bool
@@ -120,6 +206,7 @@ class Admission:
     state: CircuitState
     retry_after_seconds: float
     trial_started_at: datetime | None = None
+    transition: Transition | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,8 +214,12 @@ class BreakerStatus:
     """One breaker's stored state: a row of ``circuit_breakers``."""
 
     state: CircuitState
+    mode: BreakerMode
     consecutive_failures: int
+    last_failure_at: datetime | None
     opened_at: datetime | None
+    open_until: datetime | None  # no trial before this
+    open_seconds: float | None  # the current open period; doubles on each failed trial
     trial_started_at: datetime | None
     updated_at: datetime
 
@@ -137,27 +228,35 @@ class BreakerStore(Protocol):
     """Where the breakers keep their state. Each operation is atomic across processes.
 
     A breaker without a stored state is closed; any operation creates its row. Times are
-    the callers' (``now``), never the database's, and must be timezone-aware.
+    the callers' (``now``), never the database's, and must be timezone-aware. The record
+    operations return the transition they made, if any.
     """
 
-    async def admit(
-        self, name: str, *, now: datetime, reset_seconds: float, trial_timeout_seconds: float
-    ) -> Admission:
+    async def admit(self, name: str, *, now: datetime, policy: BreakerPolicy) -> Admission:
         """Admit or refuse one call; may move open to half-open and hand out the trial lease."""
         ...
 
-    async def record_success(self, name: str, *, now: datetime, was_trial: bool) -> CircuitState:
-        """A call admitted as ``was_trial`` succeeded; returns the state afterwards."""
+    async def record_success(
+        self, name: str, *, now: datetime, was_trial: bool
+    ) -> Transition | None:
+        """A call admitted as ``was_trial`` succeeded (or the service answered at all)."""
         ...
 
     async def record_failure(
-        self, name: str, *, now: datetime, failure_threshold: int, was_trial: bool
-    ) -> CircuitState:
-        """A call admitted as ``was_trial`` failed; returns the state afterwards."""
+        self,
+        name: str,
+        *,
+        now: datetime,
+        policy: BreakerPolicy,
+        was_trial: bool,
+        kind: FailureKind = FailureKind.TRANSIENT,
+        wait_seconds: float = 0.0,
+    ) -> Transition | None:
+        """A call admitted as ``was_trial`` failed; ``wait_seconds`` is a server-stated wait."""
         ...
 
     async def release_trial(self, name: str, *, now: datetime, trial_started_at: datetime) -> None:
-        """A trial was cancelled: give its lease back if it still holds it (stays half-open)."""
+        """A trial ended without a verdict: give its lease back if it still holds it."""
         ...
 
     async def snapshot(self) -> dict[str, BreakerStatus]:
@@ -168,47 +267,155 @@ class BreakerStore(Protocol):
 # The transitions, shared by both stores so they cannot behave differently. Each takes the
 # current row and returns the new one (the same object when nothing changes). A result only
 # counts in the state its call was admitted in: an ordinary call's while closed, a trial's
-# while half-open. A late result from an earlier state changes nothing.
+# while half-open. A late result from an earlier state changes nothing, and nothing is
+# recorded while an operator forces a mode.
 
 
-def _closed(now: datetime) -> BreakerStatus:
-    return BreakerStatus(CircuitState.CLOSED, 0, None, None, now)
+def _new_row(now: datetime) -> BreakerStatus:
+    return BreakerStatus(
+        state=CircuitState.CLOSED,
+        mode=BreakerMode.AUTO,
+        consecutive_failures=0,
+        last_failure_at=None,
+        opened_at=None,
+        open_until=None,
+        open_seconds=None,
+        trial_started_at=None,
+        updated_at=now,
+    )
 
 
 def _admit(
-    current: BreakerStatus, now: datetime, reset_seconds: float, trial_timeout_seconds: float
+    current: BreakerStatus, now: datetime, policy: BreakerPolicy
 ) -> tuple[BreakerStatus, Admission]:
-    if current.state is CircuitState.CLOSED:
+    if current.mode is BreakerMode.FORCED_OPEN:
+        return current, Admission(False, False, CircuitState.OPEN, policy.reset_seconds)
+    if current.mode is BreakerMode.FORCED_CLOSED or current.state is CircuitState.CLOSED:
         return current, Admission(True, False, CircuitState.CLOSED, 0.0)
     if current.state is CircuitState.OPEN:
-        free_at = _later(current.opened_at, reset_seconds)
+        free_at = current.open_until
     else:
-        free_at = _later(current.trial_started_at, trial_timeout_seconds)
+        free_at = _later(current.trial_started_at, policy.trial_timeout_seconds)
     if free_at is not None and now < free_at:
         return current, Admission(False, False, current.state, (free_at - now).total_seconds())
     trial = replace(current, state=CircuitState.HALF_OPEN, trial_started_at=now, updated_at=now)
-    return trial, Admission(True, True, CircuitState.HALF_OPEN, 0.0, trial_started_at=now)
+    started = None
+    if current.state is CircuitState.OPEN:
+        started = Transition(
+            CircuitState.OPEN, CircuitState.HALF_OPEN, TransitionReason.TRIAL_STARTED
+        )
+    return trial, Admission(
+        True, True, CircuitState.HALF_OPEN, 0.0, trial_started_at=now, transition=started
+    )
 
 
-def _succeeded(current: BreakerStatus, now: datetime, was_trial: bool) -> BreakerStatus:
+def _succeeded(
+    current: BreakerStatus, now: datetime, was_trial: bool
+) -> tuple[BreakerStatus, Transition | None]:
+    if current.mode is not BreakerMode.AUTO:
+        return current, None
     if was_trial and current.state is CircuitState.HALF_OPEN:
-        return _closed(now)
+        closed = replace(
+            current,
+            state=CircuitState.CLOSED,
+            consecutive_failures=0,
+            opened_at=None,
+            open_until=None,
+            open_seconds=None,
+            trial_started_at=None,
+            updated_at=now,
+        )
+        return closed, Transition(
+            CircuitState.HALF_OPEN, CircuitState.CLOSED, TransitionReason.TRIAL_SUCCEEDED
+        )
     if not was_trial and current.state is CircuitState.CLOSED and current.consecutive_failures:
-        return replace(current, consecutive_failures=0, updated_at=now)
-    return current
+        return replace(current, consecutive_failures=0, updated_at=now), None
+    return current, None
 
 
 def _failed(
-    current: BreakerStatus, now: datetime, failure_threshold: int, was_trial: bool
+    current: BreakerStatus,
+    now: datetime,
+    policy: BreakerPolicy,
+    was_trial: bool,
+    kind: FailureKind,
+    wait_seconds: float,
+) -> tuple[BreakerStatus, Transition | None]:
+    admitted_in = CircuitState.HALF_OPEN if was_trial else CircuitState.CLOSED
+    if current.mode is not BreakerMode.AUTO or current.state is not admitted_in:
+        return current, None
+    wait = _clamp_wait(wait_seconds)
+    if kind is FailureKind.SERVER_WAIT and wait > 0:  # not counted, period unchanged
+        opened = _opened(
+            current,
+            now,
+            seconds=wait,
+            period=current.open_seconds,
+            failures=current.consecutive_failures,
+            last_failure_at=current.last_failure_at,
+        )
+        return opened, Transition(current.state, CircuitState.OPEN, TransitionReason.RETRY_AFTER)
+    window = timedelta(seconds=policy.failure_window_seconds)
+    in_streak = current.last_failure_at is not None and now - current.last_failure_at <= window
+    failures = current.consecutive_failures + 1 if was_trial or in_streak else 1
+    if kind is FailureKind.ENDPOINT_ERROR:
+        base = policy.endpoint_error_reset_seconds
+        period = base
+        if current.open_seconds is not None:  # a trial failed again: double, up to the cap
+            cap = max(base, policy.reset_max_seconds)
+            period = min(max(2 * current.open_seconds, base), cap)
+        opened = _opened(
+            current,
+            now,
+            seconds=max(period, wait),
+            period=period,
+            failures=failures,
+            last_failure_at=now,
+        )
+        return opened, Transition(current.state, CircuitState.OPEN, TransitionReason.ENDPOINT_ERROR)
+    if was_trial:
+        period = policy.reset_seconds
+        if current.open_seconds is not None:
+            period = min(2 * current.open_seconds, policy.reset_max_seconds)
+        opened = _opened(
+            current, now, seconds=period, period=period, failures=failures, last_failure_at=now
+        )
+        return opened, Transition(
+            CircuitState.HALF_OPEN, CircuitState.OPEN, TransitionReason.TRIAL_FAILED
+        )
+    if failures >= policy.failure_threshold:
+        period = policy.reset_seconds
+        opened = _opened(
+            current, now, seconds=period, period=period, failures=failures, last_failure_at=now
+        )
+        return opened, Transition(
+            CircuitState.CLOSED, CircuitState.OPEN, TransitionReason.THRESHOLD
+        )
+    return replace(
+        current, consecutive_failures=failures, last_failure_at=now, updated_at=now
+    ), None
+
+
+def _opened(
+    current: BreakerStatus,
+    now: datetime,
+    *,
+    seconds: float,
+    period: float | None,
+    failures: int,
+    last_failure_at: datetime | None,
 ) -> BreakerStatus:
-    failures = current.consecutive_failures + 1
-    if was_trial and current.state is CircuitState.HALF_OPEN:
-        return BreakerStatus(CircuitState.OPEN, failures, now, None, now)
-    if was_trial or current.state is not CircuitState.CLOSED:
-        return current
-    if failures >= failure_threshold:
-        return BreakerStatus(CircuitState.OPEN, failures, now, None, now)
-    return replace(current, consecutive_failures=failures, updated_at=now)
+    return replace(
+        current,
+        state=CircuitState.OPEN,
+        consecutive_failures=failures,
+        last_failure_at=last_failure_at,
+        opened_at=now,
+        open_until=now + timedelta(seconds=seconds),
+        open_seconds=period,
+        trial_started_at=None,
+        updated_at=now,
+    )
 
 
 def _released(current: BreakerStatus, now: datetime, trial_started_at: datetime) -> BreakerStatus:
@@ -221,30 +428,42 @@ def _later(moment: datetime | None, seconds: float) -> datetime | None:
     return None if moment is None else moment + timedelta(seconds=seconds)
 
 
+def _clamp_wait(seconds: float | None) -> float:
+    """A server-stated wait, at most ``SERVER_WAIT_CAP_SECONDS``; 0 when there is none."""
+    if seconds is None or not seconds > 0:  # also NaN
+        return 0.0
+    return min(seconds, SERVER_WAIT_CAP_SECONDS)
+
+
 class MemoryBreakerStore(BreakerStore):
     """``BreakerStore`` in process memory, for unit tests and the offline eval runner."""
 
     def __init__(self) -> None:
         self._rows: dict[str, BreakerStatus] = {}
 
-    async def admit(
-        self, name: str, *, now: datetime, reset_seconds: float, trial_timeout_seconds: float
-    ) -> Admission:
-        current = self._row(name, now)
-        self._rows[name], admission = _admit(current, now, reset_seconds, trial_timeout_seconds)
+    async def admit(self, name: str, *, now: datetime, policy: BreakerPolicy) -> Admission:
+        self._rows[name], admission = _admit(self._row(name, now), now, policy)
         return admission
 
-    async def record_success(self, name: str, *, now: datetime, was_trial: bool) -> CircuitState:
-        updated = _succeeded(self._row(name, now), now, was_trial)
-        self._rows[name] = updated
-        return updated.state
+    async def record_success(
+        self, name: str, *, now: datetime, was_trial: bool
+    ) -> Transition | None:
+        self._rows[name], transition = _succeeded(self._row(name, now), now, was_trial)
+        return transition
 
     async def record_failure(
-        self, name: str, *, now: datetime, failure_threshold: int, was_trial: bool
-    ) -> CircuitState:
-        updated = _failed(self._row(name, now), now, failure_threshold, was_trial)
-        self._rows[name] = updated
-        return updated.state
+        self,
+        name: str,
+        *,
+        now: datetime,
+        policy: BreakerPolicy,
+        was_trial: bool,
+        kind: FailureKind = FailureKind.TRANSIENT,
+        wait_seconds: float = 0.0,
+    ) -> Transition | None:
+        current = self._row(name, now)
+        self._rows[name], transition = _failed(current, now, policy, was_trial, kind, wait_seconds)
+        return transition
 
     async def release_trial(self, name: str, *, now: datetime, trial_started_at: datetime) -> None:
         require_aware(trial_started_at=trial_started_at)
@@ -253,39 +472,49 @@ class MemoryBreakerStore(BreakerStore):
     async def snapshot(self) -> dict[str, BreakerStatus]:
         return dict(self._rows)
 
+    def set_mode(self, name: str, mode: BreakerMode, *, now: datetime) -> None:
+        """What the operator's SQL statement does to a PostgreSQL row (docs/resilience.md)."""
+        self._rows[name] = replace(self._row(name, now), mode=mode, updated_at=now)
+
     def _row(self, name: str, now: datetime) -> BreakerStatus:
         require_text(name=name)
         require_aware(now=now)
-        return self._rows.setdefault(name, _closed(now))
+        return self._rows.setdefault(name, _new_row(now))
 
 
 # Create the row if missing, then lock it: concurrent callers on any connection queue up on
 # the lock and each sees the row as the previous one left it. Two statements, as in the
 # store's ledger_begin: only a statement started after a waited-for insert commits sees it.
 _ENSURE_BREAKER = """
-INSERT INTO circuit_breakers (name, state, consecutive_failures, updated_at)
-VALUES (%(name)s, 'closed', 0, %(now)s)
+INSERT INTO circuit_breakers (name, state, mode, consecutive_failures, updated_at)
+VALUES (%(name)s, 'closed', 'auto', 0, %(now)s)
 ON CONFLICT (name) DO NOTHING
 """
 
 _LOCK_BREAKER = """
-SELECT state, consecutive_failures, opened_at, trial_started_at, updated_at
+SELECT state, mode, consecutive_failures, last_failure_at, opened_at, open_until,
+       open_seconds, trial_started_at, updated_at
 FROM circuit_breakers WHERE name = %(name)s
 FOR UPDATE
 """
 
+# The mode is the operator's: the breaker never writes it.
 _WRITE_BREAKER = """
 UPDATE circuit_breakers SET
     state = %(state)s,
     consecutive_failures = %(consecutive_failures)s,
+    last_failure_at = %(last_failure_at)s,
     opened_at = %(opened_at)s,
+    open_until = %(open_until)s,
+    open_seconds = %(open_seconds)s,
     trial_started_at = %(trial_started_at)s,
     updated_at = %(updated_at)s
 WHERE name = %(name)s
 """
 
 _SELECT_BREAKERS = """
-SELECT name, state, consecutive_failures, opened_at, trial_started_at, updated_at
+SELECT name, state, mode, consecutive_failures, last_failure_at, opened_at, open_until,
+       open_seconds, trial_started_at, updated_at
 FROM circuit_breakers ORDER BY name
 """
 
@@ -294,33 +523,42 @@ class PostgresBreakerStore(BreakerStore):
     """``BreakerStore`` on the application database (table ``circuit_breakers``).
 
     Each operation is one short READ COMMITTED transaction holding the breaker's row lock,
-    so it is atomic across connections and processes. Driver errors become
-    ``TransientError`` or ``PermanentError`` as in the application store.
+    so it is atomic across connections and processes. Waiting for a connection and each
+    statement are bounded by ``timeout_seconds``, so a slow database fails fast (and the
+    breaker then steps aside). Driver errors become ``TransientError`` or
+    ``PermanentError`` as in the application store.
     """
 
-    def __init__(self, pool: Pool) -> None:
+    def __init__(self, pool: Pool, *, timeout_seconds: float = 2.0) -> None:
+        _require(_positive(timeout_seconds), "timeout_seconds must be positive")
         self._pool = pool
+        self._timeout = timeout_seconds
 
-    async def admit(
-        self, name: str, *, now: datetime, reset_seconds: float, trial_timeout_seconds: float
-    ) -> Admission:
-        return await self._change(
-            "admit", name, now, lambda row: _admit(row, now, reset_seconds, trial_timeout_seconds)
-        )
+    async def admit(self, name: str, *, now: datetime, policy: BreakerPolicy) -> Admission:
+        return await self._change("admit", name, now, lambda row: _admit(row, now, policy))
 
-    async def record_success(self, name: str, *, now: datetime, was_trial: bool) -> CircuitState:
+    async def record_success(
+        self, name: str, *, now: datetime, was_trial: bool
+    ) -> Transition | None:
         return await self._change(
-            "record_success", name, now, lambda row: _with_state(_succeeded(row, now, was_trial))
+            "record_success", name, now, lambda row: _succeeded(row, now, was_trial)
         )
 
     async def record_failure(
-        self, name: str, *, now: datetime, failure_threshold: int, was_trial: bool
-    ) -> CircuitState:
+        self,
+        name: str,
+        *,
+        now: datetime,
+        policy: BreakerPolicy,
+        was_trial: bool,
+        kind: FailureKind = FailureKind.TRANSIENT,
+        wait_seconds: float = 0.0,
+    ) -> Transition | None:
         return await self._change(
             "record_failure",
             name,
             now,
-            lambda row: _with_state(_failed(row, now, failure_threshold, was_trial)),
+            lambda row: _failed(row, now, policy, was_trial, kind, wait_seconds),
         )
 
     async def release_trial(self, name: str, *, now: datetime, trial_started_at: datetime) -> None:
@@ -332,7 +570,7 @@ class PostgresBreakerStore(BreakerStore):
     async def snapshot(self) -> dict[str, BreakerStatus]:
         try:
             async with (
-                self._pool.connection() as conn,
+                self._pool.connection(timeout=self._timeout) as conn,
                 conn.cursor(row_factory=dict_row) as cursor,
             ):
                 await cursor.execute(_SELECT_BREAKERS)
@@ -353,11 +591,15 @@ class PostgresBreakerStore(BreakerStore):
         require_aware(now=now)
         try:
             async with (
-                self._pool.connection() as conn,
+                self._pool.connection(timeout=self._timeout) as conn,
                 conn.transaction(),
                 conn.cursor(row_factory=dict_row) as cursor,
             ):
                 await cursor.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                await cursor.execute(
+                    "SELECT set_config('statement_timeout', %(timeout)s, true)",
+                    {"timeout": f"{max(1, round(self._timeout * 1000))}ms"},
+                )
                 await cursor.execute(_ENSURE_BREAKER, {"name": name, "now": now})
                 await cursor.execute(_LOCK_BREAKER, {"name": name})
                 row = await cursor.fetchone()
@@ -372,15 +614,15 @@ class PostgresBreakerStore(BreakerStore):
         return result
 
 
-def _with_state(row: BreakerStatus) -> tuple[BreakerStatus, CircuitState]:
-    return row, row.state
-
-
 def _status_from_row(row: dict[str, Any]) -> BreakerStatus:
     return BreakerStatus(
         state=CircuitState(row["state"]),
+        mode=BreakerMode(row["mode"]),
         consecutive_failures=row["consecutive_failures"],
+        last_failure_at=row["last_failure_at"],
         opened_at=row["opened_at"],
+        open_until=row["open_until"],
+        open_seconds=row["open_seconds"],
         trial_started_at=row["trial_started_at"],
         updated_at=row["updated_at"],
     )
@@ -391,7 +633,10 @@ def _row_params(name: str, row: BreakerStatus) -> dict[str, Any]:
         "name": name,
         "state": row.state.value,
         "consecutive_failures": row.consecutive_failures,
+        "last_failure_at": row.last_failure_at,
         "opened_at": row.opened_at,
+        "open_until": row.open_until,
+        "open_seconds": row.open_seconds,
         "trial_started_at": row.trial_started_at,
         "updated_at": row.updated_at,
     }
@@ -401,14 +646,19 @@ def _row_params(name: str, row: BreakerStatus) -> dict[str, Any]:
 
 
 class CircuitOpenError(TransientError):
-    """The breaker refused the call: the dependency is presumed down. Retrying later helps."""
+    """The breaker refused the call. ``retry_after_seconds``: time until the next trial."""
+
+    retry_after_seconds: float
 
     def __init__(self, name: str, retry_after_seconds: float) -> None:
         super().__init__(
-            f"circuit breaker {name!r} refused the call; next trial in {retry_after_seconds:.1f} s"
+            f"circuit breaker {name!r} refused the call; next trial in {retry_after_seconds:.1f} s",
+            retry_after_seconds=retry_after_seconds,
         )
         self.name = name
-        self.retry_after_seconds = retry_after_seconds
+
+
+type OnChange = Callable[[str, CircuitState, CircuitState, TransitionReason], None]
 
 
 def _utc_now() -> datetime:
@@ -419,38 +669,29 @@ class CircuitBreaker:
     """Guards the calls to one dependency, its state in a ``BreakerStore``.
 
     ``call`` asks the store to admit the call, refuses with ``CircuitOpenError`` when the
-    circuit is open, otherwise runs it and reports the outcome (see docs/resilience.md for
-    what counts as a failure). ``on_change(name, old, new)`` hears every state change a call
-    of this object observes; it is for a log line and a metric and cannot break a call.
+    circuit is open, otherwise runs it and reports the outcome (docs/resilience.md says
+    what counts as what). ``on_change(name, old, new, reason)`` hears each transition this
+    breaker's calls made, so across all workers every transition is reported once; it is
+    for a log line or an alert and cannot break a call. When the store itself fails, the
+    breaker steps aside: the call is made unguarded and nothing is recorded.
     """
 
     def __init__(
         self,
         name: str,
         store: BreakerStore,
+        policy: BreakerPolicy,
         *,
-        failure_threshold: int,
-        reset_seconds: float,
-        trial_timeout_seconds: float | None = None,
         clock: Callable[[], datetime] = _utc_now,
-        on_change: Callable[[str, CircuitState, CircuitState], None] | None = None,
+        on_change: OnChange | None = None,
     ) -> None:
         _require(bool(name), "a circuit breaker needs a name")
-        _require(failure_threshold >= 1, "failure_threshold must be at least 1")
-        _require(_positive(reset_seconds), "reset_seconds must be positive and finite")
-        if trial_timeout_seconds is None:
-            trial_timeout_seconds = max(2 * reset_seconds, 120.0)
-        _require(
-            _positive(trial_timeout_seconds), "trial_timeout_seconds must be positive and finite"
-        )
         self._name = name
         self._store = store
-        self._failure_threshold = failure_threshold
-        self._reset_seconds = reset_seconds
-        self._trial_timeout_seconds = trial_timeout_seconds
+        self._policy = policy
         self._clock = clock
         self._on_change = on_change
-        self._last_state = CircuitState.CLOSED  # a breaker nobody has used yet is closed
+        self._last_store_warning: datetime | None = None
         self._releases: set[asyncio.Task[None]] = set()
 
     @property
@@ -458,12 +699,19 @@ class CircuitBreaker:
         return self._name
 
     @property
-    def trial_timeout_seconds(self) -> float:
-        return self._trial_timeout_seconds
+    def policy(self) -> BreakerPolicy:
+        return self._policy
 
     async def call[T](self, fn: Callable[[], Awaitable[T]]) -> T:
-        admission = await self._admit(self._now())
-        self._observe(admission.state)
+        now = self._now()
+        admission: Admission | None = None
+        try:
+            admission = await self._store.admit(self._name, now=now, policy=self._policy)
+        except (TransientError, PermanentError) as exc:
+            self._store_failed(now, exc)
+        if admission is None:  # fail open: the breaker must not be the cause of an outage
+            return await fn()
+        self._report(admission.transition)
         if not admission.admitted:
             raise CircuitOpenError(self._name, admission.retry_after_seconds)
         lease = admission.trial_started_at
@@ -473,17 +721,17 @@ class CircuitBreaker:
             if lease is not None:
                 await self._release_shielded(lease)
             raise
-        except _DEPENDENCY_FAILURES:
-            await self._record(failed=True, was_trial=admission.is_trial)
+        except _DEPENDENCY_FAILURES as exc:
+            await self._record_failure(exc, was_trial=admission.is_trial)
             raise
         except PermanentError:  # the dependency answered: the request was the problem
-            await self._record(failed=False, was_trial=admission.is_trial)
+            await self._record_success(was_trial=admission.is_trial)
             raise
         except Exception:  # a bug, not evidence about the dependency
             if lease is not None:
                 await self._release(lease)
             raise
-        await self._record(failed=False, was_trial=admission.is_trial)
+        await self._record_success(was_trial=admission.is_trial)
         return result
 
     def _now(self) -> datetime:
@@ -492,37 +740,31 @@ class CircuitBreaker:
             raise ValueError("the circuit breaker's clock must return timezone-aware datetimes")
         return now
 
-    async def _admit(self, now: datetime) -> Admission:
-        try:
-            return await self._store.admit(
-                self._name,
-                now=now,
-                reset_seconds=self._reset_seconds,
-                trial_timeout_seconds=self._trial_timeout_seconds,
-            )
-        except (TransientError, PermanentError) as exc:
-            # Without its database the worker can do no useful work: wait and retry.
-            raise TransientError(
-                f"circuit breaker {self._name!r}: breaker state unavailable: {exc}"
-            ) from exc
-
-    async def _record(self, *, failed: bool, was_trial: bool) -> None:
-        """Report the outcome; a store failure here must not hide the call's own outcome."""
+    async def _record_success(self, *, was_trial: bool) -> None:
         now = self._now()
         try:
-            if failed:
-                state = await self._store.record_failure(
-                    self._name,
-                    now=now,
-                    failure_threshold=self._failure_threshold,
-                    was_trial=was_trial,
-                )
-            else:
-                state = await self._store.record_success(self._name, now=now, was_trial=was_trial)
+            transition = await self._store.record_success(self._name, now=now, was_trial=was_trial)
         except (TransientError, PermanentError) as exc:
-            logger.warning("circuit breaker %r: call outcome not recorded: %s", self._name, exc)
+            self._store_failed(now, exc)
             return
-        self._observe(state)
+        self._report(transition)
+
+    async def _record_failure(self, error: Exception, *, was_trial: bool) -> None:
+        now = self._now()
+        kind, wait = _failure_kind(error)
+        try:
+            transition = await self._store.record_failure(
+                self._name,
+                now=now,
+                policy=self._policy,
+                was_trial=was_trial,
+                kind=kind,
+                wait_seconds=wait,
+            )
+        except (TransientError, PermanentError) as exc:
+            self._store_failed(now, exc)
+            return
+        self._report(transition)
 
     async def _release_shielded(self, lease: datetime) -> None:
         """Give the lease back even if the cancelled caller is cancelled again meanwhile."""
@@ -532,19 +774,41 @@ class CircuitBreaker:
         await asyncio.shield(release)
 
     async def _release(self, lease: datetime) -> None:
+        now = self._now()
         try:
-            await self._store.release_trial(self._name, now=self._now(), trial_started_at=lease)
+            await self._store.release_trial(self._name, now=now, trial_started_at=lease)
         except (TransientError, PermanentError) as exc:
-            logger.warning("circuit breaker %r: trial lease not released: %s", self._name, exc)
+            self._store_failed(now, exc)
 
-    def _observe(self, state: CircuitState) -> None:
-        old, self._last_state = self._last_state, state
-        if old is state or self._on_change is None:
+    def _store_failed(self, now: datetime, error: Exception) -> None:
+        """One warning per breaker per minute: an outage of the store would flood the log."""
+        last = self._last_store_warning
+        if last is not None and now - last < timedelta(seconds=_STORE_WARNING_INTERVAL_SECONDS):
+            return
+        self._last_store_warning = now
+        logger.warning(
+            "circuit breaker %r: its state store failed, calls pass unguarded: %s",
+            self._name,
+            error,
+        )
+
+    def _report(self, transition: Transition | None) -> None:
+        if transition is None or self._on_change is None:
             return
         try:
-            self._on_change(self._name, old, state)
+            self._on_change(self._name, transition.old, transition.new, transition.reason)
         except Exception:
             logger.warning("circuit breaker %r: on_change failed", self._name, exc_info=True)
+
+
+def _failure_kind(error: Exception) -> tuple[FailureKind, float]:
+    """How a failed call acts on the circuit, and the wait the server asked for (or 0)."""
+    wait = _clamp_wait(error.retry_after_seconds if isinstance(error, TransientError) else None)
+    if isinstance(error, EndpointUnavailableError):
+        return FailureKind.ENDPOINT_ERROR, wait
+    if wait > 0:
+        return FailureKind.SERVER_WAIT, wait
+    return FailureKind.TRANSIENT, 0.0
 
 
 def _positive(value: float) -> bool:
