@@ -148,10 +148,11 @@ on the server's version. Example, pinned by a test: after a `Retry-After` of one
 tried every 5 minutes, the circuit refuses each attempt without calling the provider, and the step
 ends in review after one hour with one request made.
 
-`CircuitOpen` alone does not say what is wrong. When an earlier attempt of the same step saw the
-real failure, the message ends with `last failure: ...` (kept in the heartbeat details, which
-need Temporal Server 1.16 or newer to survive every failure). A step that only ever met the open
-circuit cannot know the cause; the log line `circuit_breaker` of the worker that opened it does.
+`CircuitOpen` names why the circuit opened in the breaker's own words (`endpoint unavailable:
+authentication`, `5 failures in a row`), also when another run opened it. When an earlier attempt of
+the same step saw the failure itself, the message also ends with `last failure: ...` (kept in the
+heartbeat details, which need Temporal Server 1.16 or newer to survive every failure). That part is
+the adapter's error and can hold up to 300 characters of the provider's own text.
 
 ## How a run ends
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -14,8 +15,10 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from assistant.domain.models import ApprovalVerdict, Outcome
-from assistant.ports import PermanentError
+from assistant.ports import EndpointUnavailableError, PermanentError, TransientError
+from assistant.resilience import BreakerPolicy, CircuitBreaker, GuardedLLM, MemoryBreakerStore
 from assistant.store.memory import MemoryStore
+from assistant.workflows.activities import Activities
 from assistant.workflows.email_workflow import EmailWorkflow
 from tests.unit.pipeline.support import make_classification, make_draft, make_meeting, proposed
 
@@ -77,6 +80,40 @@ async def test_no_secret_or_content_reaches_the_logs_the_ledger_or_the_audit(
     for place, text in shown.items():
         for secret in (token, BODY, DRAFT, LEAK):
             assert secret not in text, (place, secret)
+
+
+@pytest.mark.parametrize(
+    ("error", "why"),
+    [
+        (EndpointUnavailableError(f"HTTP 401: API key rejected {LEAK}"), "authentication"),
+        (TransientError(f"HTTP 503: {LEAK} {BODY}"), "5 failures in a row"),
+        (TransientError(f"HTTP 429: {LEAK}", retry_after_seconds=3600), "asked to wait"),
+    ],
+)
+async def test_an_open_circuit_names_its_reason_and_no_provider_text(
+    temporal: WorkflowEnvironment, error: TransientError, why: str
+) -> None:
+    """The circuit was opened by another run: this one only ever meets it open."""
+    run = await new_run(temporal, llm=RoleLLM(SALES), retry_budget_seconds=30)
+    world = run.world
+    policy = BreakerPolicy.from_settings(world.settings, call_timeout_seconds=60)
+    breaker = CircuitBreaker("llm", MemoryBreakerStore(), policy, clock=world.clock)
+
+    async def fails() -> None:
+        raise error
+
+    for _ in range(5):
+        with pytest.raises(TransientError):
+            await breaker.call(fails)
+    world.deps = replace(world.deps, llm=GuardedLLM(world.llm, breaker))
+    world.activities = Activities(world.deps)
+
+    entry = await run.handled()
+
+    assert entry.outcome is Outcome.NEEDS_REVIEW
+    assert why in (entry.error or "")
+    assert LEAK not in entry.model_dump_json()
+    assert BODY not in entry.model_dump_json()
 
 
 # --------------------------------------------------------------------------- two workers
