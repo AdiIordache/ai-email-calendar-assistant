@@ -9,8 +9,6 @@ from __future__ import annotations
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from evals.loader import load_cases, load_context
-
 from assistant.domain.models import (
     FINANCE_LABEL,
     SYS_INBOX,
@@ -25,6 +23,7 @@ from assistant.domain.models import (
     TemplateId,
 )
 from assistant.pipeline import Decided, classify, decide
+from evals.loader import load_cases, load_context
 
 from .eval_answers import eval_calendar, eval_settings, scripted_classification
 from .support import CountingCalendar, ScriptedLLM, answer, parse_raw, signals_for

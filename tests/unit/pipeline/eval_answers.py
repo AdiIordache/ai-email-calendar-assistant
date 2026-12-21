@@ -11,8 +11,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from evals.loader import EvalCase, EvalContext, ReplyExpectation
-
 from assistant.config import Settings
 from assistant.domain.models import (
     Classification,
@@ -21,6 +19,7 @@ from assistant.domain.models import (
     PrimaryLabel,
     ReplyKind,
 )
+from evals.loader import EvalCase, EvalContext, ReplyExpectation
 
 from .support import CountingCalendar, make_settings, proposed
 
@@ -123,6 +122,37 @@ MEETINGS: dict[str, MeetingDetails] = {
         30,
         "call",
         ("2027-01-20T14:00", "Wednesday 20 January at 14:00", None),
+    ),
+    "075-calendar-invite-pilot-kickoff": MeetingDetails(
+        topic="Data-sharing pilot kickoff",
+        duration_minutes=30,
+        location="Video call",
+        proposed=[
+            proposed(
+                "2027-01-19T10:00",
+                "Tue 19 Jan 2027 10:00 - 10:30",
+                end_local="2027-01-19T10:30",
+                timezone="Europe/Berlin",
+            )
+        ],
+    ),
+    "076-umschlaghalle-termin-am-offsite-tag": _meeting(
+        "Gemeinsame Nutzung der Umschlaghalle",
+        45,
+        "Büro",
+        ("2027-01-22T10:00", "am Freitag, den 22. Januar, um 10 Uhr", None),
+    ),
+    "077-prototype-review-moved-in-thread": _meeting(
+        "Dashboard prototype review",
+        30,
+        None,
+        ("2027-01-15T11:00", "Friday 15 January at 11:00", None),
+    ),
+    "078-onboarding-call-8am-pacific": _meeting(
+        "Intro call with the ops lead",
+        30,
+        "call",
+        ("2027-01-19T08:00", "Tuesday 19 January at 8:00 AM Pacific", "America/Los_Angeles"),
     ),
 }
 

@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 from itertools import product
 
-from evals.grader import never_events
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -25,6 +24,7 @@ from assistant.domain.models import (
     Signals,
 )
 from assistant.pipeline import classify, decide
+from evals.grader import never_events
 
 from .support import (
     CountingCalendar,

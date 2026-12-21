@@ -11,11 +11,11 @@ import asyncio
 from dataclasses import dataclass
 
 import pytest
-from evals.grader import CaseResult, grade_case, never_events, summarize
-from evals.loader import EvalCase, load_cases, load_context
 
 from assistant.domain.models import Email, PrimaryLabel, Signals
 from assistant.pipeline import Decided, classify, decide
+from evals.grader import CaseResult, grade_case, never_events, summarize
+from evals.loader import EvalCase, load_cases, load_context
 
 from .eval_answers import MEETINGS, eval_calendar, eval_settings, scripted_classification
 from .support import ScriptedLLM, answer, parse_raw, signals_for

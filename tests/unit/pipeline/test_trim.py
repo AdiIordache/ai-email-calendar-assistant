@@ -9,12 +9,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from evals.loader import CASES_DIR
 
 from assistant.domain.models import Email, Link
 from assistant.llm.prompts import build_classify_request
 from assistant.mail.signals import compute_signals
 from assistant.pipeline import BODY_CUT_MARKER, SIGNAL_HEADERS, trim_email
+from evals.loader import CASES_DIR, load_cases
 
 from .support import FIXTURES_DIR, make_email, parse_raw
 
@@ -53,7 +53,7 @@ def _hostile_email() -> Email:
 
 
 def test_every_message_is_covered() -> None:
-    assert len(MESSAGES) == len(list(FIXTURES_DIR.glob("*.eml"))) + 72
+    assert len(MESSAGES) == len(list(FIXTURES_DIR.glob("*.eml"))) + len(load_cases())
 
 
 @pytest.mark.parametrize("path", MESSAGES, ids=lambda path: path.stem)
