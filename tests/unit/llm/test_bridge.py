@@ -50,9 +50,8 @@ class FakeTime:
 
 
 def _client(dsn: str, time: FakeTime, **kwargs: Any) -> BridgeLLMClient:
-    return BridgeLLMClient(
-        dsn, poll_interval=2.0, timeout=10.0, clock=time.clock, sleep=time.sleep, **kwargs
-    )
+    options: dict[str, Any] = {"poll_interval": 2.0, "timeout": 10.0} | kwargs
+    return BridgeLLMClient(dsn, clock=time.clock, sleep=time.sleep, **options)
 
 
 def _answer_on_first_sleep(
