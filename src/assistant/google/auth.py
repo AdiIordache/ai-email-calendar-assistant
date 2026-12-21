@@ -16,6 +16,7 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
 from assistant.config import Settings, get_settings
+from assistant.google.transport import authorized_http
 from assistant.ports import PermanentError
 
 # Together these cover history.list, messages.list with q, labels.create, messages.send,
@@ -57,8 +58,13 @@ def build_credentials(settings: Settings) -> Credentials:
 
 
 def build_gmail_service(settings: Settings) -> Any:
-    """The Gmail v1 discovery client. Uses the discovery document bundled with the library."""
-    return build("gmail", "v1", credentials=build_credentials(settings), cache_discovery=False)
+    """The Gmail v1 discovery client. Uses the discovery document bundled with the library.
+
+    Its transport never sends a write twice by itself (see ``transport``): a send whose
+    connection drops is reported, and the side-effect ledger decides what happens next.
+    """
+    http = authorized_http(build_credentials(settings))
+    return build("gmail", "v1", http=http, cache_discovery=False)
 
 
 def build_calendar_service(settings: Settings) -> Any:

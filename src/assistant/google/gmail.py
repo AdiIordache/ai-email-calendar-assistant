@@ -25,6 +25,7 @@ from googleapiclient.errors import HttpError
 from httplib2.error import ServerNotFoundError  # type: ignore[import-untyped]
 
 from assistant.domain.models import Email, NewMessages, OutgoingEmail, SentMessage
+from assistant.google.transport import RequestNotRepeated
 from assistant.ports import GmailPort, PermanentError, TransientError
 
 # Gmail system labels: their names are their ids. Every other name is a user label.
@@ -263,6 +264,8 @@ def _map_error(exc: Exception, operation: str) -> PermanentError | TransientErro
         )
     if isinstance(exc, _NETWORK_ERRORS):
         return TransientError(f"Gmail {operation}: network error: {exc!r}")
+    if isinstance(exc, RequestNotRepeated):
+        return TransientError(f"Gmail {operation}: outcome unknown: {exc}")
     return None
 
 

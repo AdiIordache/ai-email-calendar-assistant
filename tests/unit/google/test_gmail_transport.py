@@ -57,9 +57,7 @@ class LocalServer:
             except OSError:
                 return
             self.connections += 1
-            threading.Thread(
-                target=self._serve, args=(conn, self.connections), daemon=True
-            ).start()
+            threading.Thread(target=self._serve, args=(conn, self.connections), daemon=True).start()
 
     def _serve(self, conn: socket.socket, number: int) -> None:
         with conn:
