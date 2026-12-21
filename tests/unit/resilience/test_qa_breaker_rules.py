@@ -70,7 +70,7 @@ async def test_34_an_endpoint_period_above_the_maximum_is_kept_by_failed_trials(
         clock.set(current.open_until)
 
 
-async def test_35_a_stated_wait_on_a_trial_keeps_the_count_and_the_grown_period(
+async def test_35_a_stated_wait_on_a_trial_keeps_the_count_and_doubles_the_period(
     breaker_store: BreakerStore, make_breaker: BreakerFactory, clock: FakeClock
 ) -> None:
     breaker = make_breaker()
@@ -83,12 +83,12 @@ async def test_35_a_stated_wait_on_a_trial_keeps_the_count_and_the_grown_period(
 
     current = await status(breaker_store)
     assert current.state is CircuitState.OPEN
-    assert open_period(current) == 30
+    assert open_period(current) == 2 * RESET  # longer than the 30 s asked for
     assert current.consecutive_failures == before.consecutive_failures
     assert current.last_failure_at == before.last_failure_at
-    clock.advance(30)
+    clock.advance(2 * RESET)
     await fail_times(breaker, 1)  # the next trial fails: the period doubles from where it was
-    assert open_period(await status(breaker_store)) == 2 * RESET
+    assert open_period(await status(breaker_store)) == 4 * RESET
 
 
 async def test_32_failed_trials_keep_counting_when_the_period_exceeds_the_failure_window(
