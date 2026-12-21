@@ -206,10 +206,10 @@ def _read_body(msg: EmailMessage) -> _Body:
     anchors: list[Link] = []
     bare_urls = _bare_urls(text)
     if html is not None:
-        soup = _visible_soup(_part_text(html))
-        anchors = _anchor_links(soup)
+        rendering = _render(_visible_soup(_part_text(html)))
+        anchors = rendering.anchors
         if not text:
-            text, bare_urls = _render(soup)
+            text, bare_urls = rendering.text, rendering.unlinked_urls
     names = [
         name
         for part in leaves
@@ -304,16 +304,6 @@ def _trim_url(url: str) -> str:
     return url
 
 
-def _anchor_links(soup: BeautifulSoup) -> list[Link]:
-    links = []
-    for anchor in soup.find_all("a", href=True):
-        href = anchor.get("href")
-        url = href.strip() if isinstance(href, str) else ""
-        if url and not url.lower().startswith("mailto:"):
-            links.append(Link(url=url, text=" ".join(anchor.get_text(" ").split())))
-    return links
-
-
 def _unique(links: list[Link]) -> list[Link]:
     """Links without repeats of the same (url, text), in first-seen order."""
     seen: set[tuple[str, str]] = set()
@@ -363,34 +353,59 @@ def _is_hidden(tag: Tag) -> bool:
     return _HIDDEN_STYLE.search(_WHITESPACE.sub("", style).lower()) is not None
 
 
-def _render(soup: BeautifulSoup) -> tuple[str, list[str]]:
-    """Readable text, and the bare URLs written outside anchors (mail clients make those
-    clickable), in one pass over the tree.
+@dataclass(frozen=True)
+class _Rendering:
+    """What a reader of an HTML body sees."""
+
+    text: str
+    anchors: list[Link]
+    unlinked_urls: list[str]  # URLs written as text outside anchors; mail clients link them
+
+
+def _render(soup: BeautifulSoup) -> _Rendering:
+    """Text, anchors and unlinked URLs of the HTML, in one pass over the tree.
 
     One line per block element or <br>; whitespace in the source, line breaks included,
-    collapses to a space. Iterative and linear on purpose: hostile mail can nest elements
-    far deeper than the recursion limit.
+    collapses to a space. An anchor's text runs until it ends or the next anchor starts,
+    because browsers never nest anchors. Iterative and linear on purpose: hostile mail can
+    nest elements far deeper than the recursion limit.
     """
     chunks: list[str] = []
+    anchors: list[Link] = []
     urls: list[str] = []
-    open_anchors = 0
+    open_anchor: tuple[Tag, str, int] | None = None  # element, href, index of its first chunk
     stack: list[tuple[PageElement, bool]] = [(soup, False)]
     while stack:
         node, leaving = stack.pop()
         if isinstance(node, Tag):
             if node.name in _BLOCK_TAGS or node.name == "br":
                 chunks.append("\n")
-            if node.name == "a" and node.has_attr("href"):
-                open_anchors += -1 if leaving else 1
+            if node.name == "a" and open_anchor and (not leaving or open_anchor[0] is node):
+                _, href, start = open_anchor
+                anchors.extend(_anchor_link(href, chunks[start:]))
+                open_anchor = None
             if not leaving:
+                target = node.get("href") if node.name == "a" else None
+                if isinstance(target, str):
+                    open_anchor = (node, target, len(chunks))
                 stack.append((node, True))
                 stack.extend((child, False) for child in reversed(node.contents))
         elif type(node) is NavigableString:  # not comments, doctypes or CDATA
             chunks.append(_WHITESPACE.sub(" ", node))
-            if not open_anchors:
+            if open_anchor is None:
                 urls.extend(_bare_urls(node))
     lines = (line.strip() for line in "".join(chunks).split("\n"))
-    return "\n".join(line for line in lines if line), urls
+    return _Rendering(
+        text="\n".join(line for line in lines if line), anchors=anchors, unlinked_urls=urls
+    )
+
+
+def _anchor_link(href: str, chunks: list[str]) -> list[Link]:
+    """The anchor as a link, or nothing for an empty or mailto: target."""
+    url = href.strip()
+    if not url or url.lower().startswith("mailto:"):
+        return []
+    return [Link(url=url, text=" ".join("".join(chunks).split()))]
 
 
 # --------------------------------------------------------------------------- quoted replies
