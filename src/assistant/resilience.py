@@ -36,7 +36,11 @@ _DEPENDENCY_FAILURES: tuple[type[Exception], ...] = (TransientError, TimeoutErro
 
 
 def activity_retry_policy(settings: Settings) -> RetryPolicy:
-    """Exponential backoff from the settings; a ``PermanentError`` is never retried."""
+    """Exponential backoff from the settings; a ``PermanentError`` is never retried.
+
+    ``RETRY_MAX_ATTEMPTS`` is only a safety cap: the real limit is the time budget
+    (``activity_retry_budget``), which the workflow sets as the schedule-to-close timeout.
+    """
     _validate_retry_settings(settings)
     return RetryPolicy(
         initial_interval=timedelta(seconds=settings.retry_initial_seconds),
@@ -47,18 +51,32 @@ def activity_retry_policy(settings: Settings) -> RetryPolicy:
     )
 
 
-def retry_schedule(settings: Settings) -> list[float]:
-    """The waits in seconds between consecutive attempts of ``activity_retry_policy``."""
+def activity_retry_budget(settings: Settings) -> timedelta:
+    """How long one step may keep retrying before it gives up (schedule-to-close)."""
     _validate_retry_settings(settings)
-    initial = settings.retry_initial_seconds
-    coefficient = settings.retry_backoff_coefficient
-    cap = settings.retry_max_interval_seconds
-    return [min(initial * coefficient**n, cap) for n in range(settings.retry_max_attempts - 1)]
+    return timedelta(seconds=settings.retry_budget_seconds)
+
+
+def retry_schedule(settings: Settings) -> list[float]:
+    """The waits in seconds between attempts, until the budget or the attempt cap is reached.
+
+    Attempts are counted as taking no time, so this is the most retries the policy allows.
+    """
+    _validate_retry_settings(settings)
+    waits: list[float] = []
+    wait, used = settings.retry_initial_seconds, 0.0
+    for _ in range(settings.retry_max_attempts - 1):
+        if used + wait > settings.retry_budget_seconds:
+            break
+        waits.append(wait)
+        used += wait
+        wait = min(wait * settings.retry_backoff_coefficient, settings.retry_max_interval_seconds)
+    return waits
 
 
 def _validate_retry_settings(settings: Settings) -> None:
     initial = settings.retry_initial_seconds
-    _require(math.isfinite(initial) and initial > 0, "RETRY_INITIAL_SECONDS must be positive")
+    _require(_positive(initial), "RETRY_INITIAL_SECONDS must be positive")
     coefficient = settings.retry_backoff_coefficient
     _require(
         math.isfinite(coefficient) and coefficient >= 1,
@@ -70,6 +88,7 @@ def _validate_retry_settings(settings: Settings) -> None:
         "RETRY_MAX_INTERVAL_SECONDS must be at least RETRY_INITIAL_SECONDS",
     )
     _require(settings.retry_max_attempts >= 1, "RETRY_MAX_ATTEMPTS must be at least 1")
+    _require(_positive(settings.retry_budget_seconds), "RETRY_BUDGET_SECONDS must be positive")
 
 
 def _require(condition: bool, message: str) -> None:
