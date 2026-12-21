@@ -59,7 +59,7 @@ def test_the_recorded_run_covers_the_reminder_and_the_approval() -> None:
     ]
 
 
-@workflow.defn(name=EMAIL_WORKFLOW)
+@workflow.defn(name=EMAIL_WORKFLOW, sandboxed=False)
 class _ChangedWorkflow:
     """A workflow whose first step differs from the recorded one."""
 

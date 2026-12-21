@@ -25,7 +25,9 @@ async def record() -> str:
     """The history, as JSON, of a meeting request approved after the reminder."""
     SERVER_DIR.mkdir(exist_ok=True)
     async with await WorkflowEnvironment.start_time_skipping(
-        data_converter=pydantic_data_converter, download_dest_dir=str(SERVER_DIR)
+        data_converter=pydantic_data_converter,
+        download_dest_dir=str(SERVER_DIR),
+        identity="recorder",  # the default is the user and host name
     ) as temporal:
         run = await meeting_run(temporal)
         async with run.worker():
