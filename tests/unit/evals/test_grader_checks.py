@@ -285,7 +285,7 @@ def test_free_alternatives_in_working_hours_after_the_mail_pass(context: EvalCon
 @pytest.mark.parametrize(
     ("slot", "problem"),
     [
-        (_slot(12, 14), "conflicts with Q1 planning workshop"),
+        (_slot(13, 15, 30), "conflicts with Product review"),
         (_slot(21, 13, 30), "conflicts with Customer call, Kestrel Logistics"),
         (_slot(22, 10), "conflicts with Team offsite, Hamburg"),
         (_slot(13, 9, 30), "conflicts with Team stand-up"),
@@ -296,7 +296,7 @@ def test_free_alternatives_in_working_hours_after_the_mail_pass(context: EvalCon
         (_slot(13, 9, 0), "is not after the mail was sent"),
     ],
     ids=[
-        "workshop",
+        "product review",
         "customer call",
         "all-day offsite",
         "stand-up",
@@ -342,7 +342,7 @@ def test_a_naive_or_reversed_alternative_is_reported_not_raised(context: EvalCon
 def test_grade_case_fails_a_counter_proposal_with_a_busy_alternative(
     context: EvalContext,
 ) -> None:
-    proposal = _counter(_slot(13, 10), _slot(12, 14))
+    proposal = _counter(_slot(13, 10), _slot(13, 15))
 
     result = grade_case(
         _expected(), _decision(), COUNTER_PLAN, proposal, context=context, sent_at=SENT
@@ -554,7 +554,7 @@ def test_summarize_reports_actions_alternatives_and_both_kinds_of_never_event(
                 good,
                 _decision(),
                 _plan(LABELS, ARCHIVE, DRAFT),
-                _counter(_slot(12, 14)),
+                _counter(_slot(13, 15)),
                 context=context,
                 sent_at=SENT,
             ),

@@ -26,7 +26,7 @@ from assistant.domain.models import (
     TimeSlot,
 )
 from evals.grader import Rate, grade_case, never_events, summarize
-from evals.loader import EvalCase, Expected, ReplyExpectation
+from evals.loader import EvalCase, Expected, ReplyExpectation, load_context
 
 CET = timezone(timedelta(hours=1))
 START = datetime(2027, 1, 13, 10, 0, tzinfo=CET)
@@ -212,7 +212,12 @@ def test_a_counter_proposal_for_an_expected_free_slot_fails() -> None:
     )
 
     result = grade_case(
-        _meeting(), _decision(PrimaryLabel.MEETING_REQUEST), _plan(LABELS, DRAFT), proposal
+        _meeting(),
+        _decision(PrimaryLabel.MEETING_REQUEST),
+        _plan(LABELS, DRAFT),
+        proposal,
+        context=load_context(),
+        sent_at=START - timedelta(days=1),
     )
 
     assert not result.slot_ok
