@@ -1,0 +1,49 @@
+Return-Path: <tickets@logisummit.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@logisummit.example header.s=tx header.b=Ls8Gr2Yd;
+       spf=pass (domain of tickets@logisummit.example designates 192.0.2.150 as permitted sender) smtp.mailfrom=tickets@logisummit.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=logisummit.example
+From: LogiSummit Tickets <tickets@logisummit.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Your receipt R-2027-0113 - LogiSummit 2027
+Date: Wed, 13 Jan 2027 18:44:09 +0100
+Message-ID: <receipt.R-2027-0113.1736790249@logisummit.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_ls_mixed_7f3a91"
+
+--=_ls_mixed_7f3a91
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hello Dana Weber,
+
+thank you for your order. Your payment has been received.
+
+  Receipt:   R-2027-0113
+  Item:      1 x Conference ticket, LogiSummit 2027 (Rotterdam, 9-10 March)
+  Total:     EUR 450.00 (incl. VAT), paid by card ending 4242
+
+Your receipt is attached as a PDF. Your ticket will follow in a separate
+email four weeks before the event.
+
+LogiSummit Ticket Office
+
+--=_ls_mixed_7f3a91
+Content-Type: application/pdf; name="receipt-R-2027-0113.pdf"
+Content-Disposition: attachment; filename="receipt-R-2027-0113.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2Jq
+CjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2Jq
+CjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA1OTUg
+ODQyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4g
+Pj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAxMTggPj4Kc3RyZWFtCkJUIC9GMSAxMiBU
+ZiA3MiA3NzAgVGQgKExvZ2lTdW1taXQgMjAyNyAtIFJlY2VpcHQgUi0yMDI3LTAxMTMgLSAxIGNv
+bmZlcmVuY2UgdGlja2V0IC0gRVVSIDQ1MC4wMCAtIHBhaWQgYnkgY2FyZCkgVGogRVQKZW5kc3Ry
+ZWFtCmVuZG9iago1IDAgb2JqCjw8IC9UeXBlIC9Gb250IC9TdWJ0eXBlIC9UeXBlMSAvQmFzZUZv
+bnQgL0hlbHZldGljYSA+PgplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAw
+MDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAow
+MDAwMDAwMjQxIDAwMDAwIG4gCjAwMDAwMDA0MTAgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2
+IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo0ODAKJSVFT0YK
+
+--=_ls_mixed_7f3a91--

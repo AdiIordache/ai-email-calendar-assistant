@@ -1,0 +1,29 @@
+Return-Path: <sophie.laurent@fernhill.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@fernhill.example header.s=sel1 header.b=k3Jd9QwE;
+       spf=pass (domain of sophie.laurent@fernhill.example designates 198.51.100.23 as permitted sender) smtp.mailfrom=sophie.laurent@fernhill.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=fernhill.example
+From: Sophie Laurent <sophie.laurent@fernhill.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Scope of the data-sharing pilot: call on Wednesday?
+Date: Mon, 11 Jan 2027 09:12:40 +0100
+Message-ID: <a3f1c2e4-77b1-4c1e-9b0a-1f2e3d4c5b6a@mail.fernhill.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+Thanks again for the good conversation at the partner day in December. I'd
+like to walk you through the scope we drafted for the data-sharing pilot and
+agree on next steps.
+
+Would Wed 13 Jan at 10:00 work for a 30-minute video call? I'll send a link
+as soon as you confirm.
+
+Best regards,
+Sophie
+
+--
+Sophie Laurent
+Head of Partnerships, Fernhill Analytics

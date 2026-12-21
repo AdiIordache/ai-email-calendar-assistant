@@ -1,0 +1,15 @@
+Return-Path: <malik.osei@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Mo7Tq1Za;
+       spf=pass (domain of malik.osei@northwind.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=malik.osei@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: Malik Osei <malik.osei@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Travel request
+Date: Wed, 13 Jan 2027 13:51:02 +0100
+Message-ID: <CAMo-20270113135102-0077@mail.northwind.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana, could you approve my travel request for the Porto logistics conference in the HR tool when you get a moment? Thanks, Malik

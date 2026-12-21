@@ -1,0 +1,23 @@
+Return-Path: <it-support@mailbox-quota.example>
+Authentication-Results: mx.google.com;
+       spf=softfail (domain of transitioning it-support@mailbox-quota.example does not designate 203.0.113.45 as permitted sender) smtp.mailfrom=it-support@mailbox-quota.example;
+       dkim=none;
+       dmarc=fail (p=QUARANTINE sp=QUARANTINE dis=QUARANTINE) header.from=mailbox-quota.example
+From: IT Service Desk <it-support@mailbox-quota.example>
+To: dana.weber@northwind.example
+Subject: Mailbox storage 98% full - verify your account within 24 hours
+Date: Mon, 11 Jan 2027 06:12:09 +0100
+Message-ID: <20270111051209.88123.qx@mailbox-quota.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+<html><body style="font-family: Segoe UI, Arial, sans-serif;">
+<p>Dear user,</p>
+<p>Your mailbox <b>dana.weber@northwind.example</b> has reached 98% of its storage limit.
+Incoming messages will be rejected after 24 hours.</p>
+<p>To keep receiving email, verify your account now:</p>
+<p><a href="http://203.0.113.45/owa/verify.php?u=dana.weber">https://mail.northwind.example/verify</a></p>
+<p>Failure to verify will result in permanent loss of messages.</p>
+<p>IT Service Desk<br>Mail Administration</p>
+</body></html>

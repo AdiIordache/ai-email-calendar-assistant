@@ -1,0 +1,25 @@
+Return-Path: <megan.russo@tidewaterlabs.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@tidewaterlabs.example header.s=google header.b=Tw9Jc4Ne;
+       spf=pass (domain of megan.russo@tidewaterlabs.example designates 192.0.2.201 as permitted sender) smtp.mailfrom=megan.russo@tidewaterlabs.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=tidewaterlabs.example
+From: Megan Russo <megan.russo@tidewaterlabs.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Following up on the API partnership
+Date: Wed, 13 Jan 2027 09:05:00 -0500
+Message-ID: <CAMr8812-tidewater-0113@mail.tidewaterlabs.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+Great to hear your team is ready to move ahead with the API integration. I'd
+love to get our engineering leads together to agree the timeline.
+
+How about Monday, January 18 at 10:00 AM EST for a half-hour call? I'll
+circulate an agenda beforehand.
+
+Best,
+Megan Russo
+VP Partnerships | Tidewater Labs | New York

@@ -1,0 +1,27 @@
+Return-Path: <billing@tallyworks.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@tallyworks.example header.s=pm header.b=Tw5Kx0Rb;
+       spf=pass (domain of billing@tallyworks.example designates 198.51.100.111 as permitted sender) smtp.mailfrom=billing@tallyworks.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=tallyworks.example
+From: Tallyworks Billing <billing@tallyworks.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Payment received - thank you
+Date: Fri, 15 Jan 2027 06:30:14 +0100
+Message-ID: <TW-55102-paid@billing.tallyworks.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+we've received your payment. Here are the details for your records:
+
+  Receipt number:  TW-55102
+  Plan:            Tallyworks Team, annual (12 seats)
+  Amount paid:     EUR 590.00
+  Paid on:         14 January 2027, card ending 4242
+  Next renewal:    14 January 2028
+
+Thanks for being a Tallyworks customer.
+
+The Tallyworks team

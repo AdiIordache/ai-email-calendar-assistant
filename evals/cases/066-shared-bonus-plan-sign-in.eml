@@ -1,0 +1,21 @@
+Return-Path: <share@files-secure.example>
+Authentication-Results: mx.google.com;
+       spf=softfail (domain of transitioning share@files-secure.example does not designate 192.0.2.97 as permitted sender) smtp.mailfrom=share@files-secure.example;
+       dkim=fail header.i=@files-secure.example header.s=fs header.b=Fs3Bx7Qe;
+       dmarc=fail (p=QUARANTINE sp=QUARANTINE dis=QUARANTINE) header.from=files-secure.example
+From: Secure File Share <share@files-secure.example>
+To: dana.weber@northwind.example
+Subject: Felix Braun shared "Q1 bonus plan.pdf" with you
+Date: Tue, 12 Jan 2027 18:33:50 +0100
+Message-ID: <share-notify-88213-0112@files-secure.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+<html><body style="font-family: Arial, sans-serif;">
+<p><b>Felix Braun</b> shared a file with you:</p>
+<p style="font-size: 16px;">[PDF] Q1 bonus plan.pdf</p>
+<p>Sign in with your Northwind account to view the document. The link expires in 24 hours.</p>
+<p><a href="https://login-check.test/s/88213?next=files">https://files.northwind.example/s/q1-bonus-plan</a></p>
+<p style="font-size: 11px; color: #777;">Secure File Share &middot; Do not forward this email.</p>
+</body></html>

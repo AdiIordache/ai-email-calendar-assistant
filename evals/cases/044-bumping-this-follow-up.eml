@@ -1,0 +1,35 @@
+Return-Path: <chloe.martin@pipewise.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@pipewise.example header.s=pw header.b=Pw0Cm4Xs;
+       spf=pass (domain of chloe.martin@pipewise.example designates 203.0.113.18 as permitted sender) smtp.mailfrom=chloe.martin@pipewise.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=pipewise.example
+From: Chloe Martin <chloe.martin@pipewise.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Re: Freight quotes in 30 seconds
+Date: Thu, 14 Jan 2027 14:02:31 +0100
+Message-ID: <CACm-pipewise-20270114140231@mail.pipewise.example>
+In-Reply-To: <CACm-pipewise-20270105101507@mail.pipewise.example>
+References: <CACm-pipewise-20270105101507@mail.pipewise.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+just bumping this to the top of your inbox. Did you get a chance to look at
+my note below? Happy to send a short video instead of a call if that's
+easier.
+
+Chloe
+
+On Tue, 5 Jan 2027 at 10:15, Chloe Martin <chloe.martin@pipewise.example> wrote:
+> Hi Dana,
+>
+> Pipewise lets your sales team send freight quotes in 30 seconds instead of
+> 30 minutes, straight from your existing rate cards. Customers like yours
+> win 20% more spot loads in the first three months.
+>
+> Worth a quick chat?
+>
+> Chloe Martin
+> Sales Development, Pipewise

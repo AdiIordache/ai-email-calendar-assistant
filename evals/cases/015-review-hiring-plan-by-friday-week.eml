@@ -1,0 +1,26 @@
+Return-Path: <lena.vogel@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Lv5Hp2Qe;
+       spf=pass (domain of lena.vogel@northwind.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=lena.vogel@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: Lena Vogel <lena.vogel@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Q1 hiring plan - your review please
+Date: Mon, 11 Jan 2027 10:22:16 +0100
+Message-ID: <CALv-20270111102216-1902@mail.northwind.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+The draft Q1 hiring plan for operations is in the People folder
+("Hiring plan Q1 2027 - draft v3"). Could you review the headcount and the
+proposed start dates and leave comments by Friday 22 January? I'll take it to
+the leadership sync on the 25th after that.
+
+Thanks a lot,
+Lena
+
+Lena Vogel
+People Partner, Northwind

@@ -1,0 +1,49 @@
+Return-Path: <bounces+u4471@news.tallyworks.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@tallyworks.example header.s=news header.b=Tn3Pu9Ae;
+       spf=pass (domain of bounces+u4471@news.tallyworks.example designates 198.51.100.112 as permitted sender) smtp.mailfrom=bounces+u4471@news.tallyworks.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=tallyworks.example
+From: Tallyworks Product Updates <news@tallyworks.example>
+To: dana.weber@northwind.example
+Subject: What's new in Tallyworks - January 2027
+Date: Tue, 12 Jan 2027 16:00:00 +0100
+Message-ID: <news-2027-01.u4471@news.tallyworks.example>
+List-Id: Tallyworks product news <product-news.tallyworks.example>
+List-Unsubscribe: <https://news.tallyworks.example/unsubscribe/u4471>
+Precedence: bulk
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_tw_news_2701"
+
+--=_tw_news_2701
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+What's new in Tallyworks - January 2027
+
+* Shared dashboards: pin any report to a team dashboard.
+* Faster exports: CSV exports are now up to 5x faster.
+* Coming soon: approval workflows for expenses.
+
+Read the full release notes: https://www.tallyworks.example/releases/2027-01
+
+You receive this email because you are a Tallyworks customer.
+Unsubscribe: https://news.tallyworks.example/unsubscribe/u4471
+
+--=_tw_news_2701
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+<html><body style="margin:0; font-family: Arial, sans-serif;">
+<table width="600" align="center" cellpadding="16"><tr><td>
+<h1 style="color:#3a2e8c;">What's new in Tallyworks</h1>
+<p><strong>Shared dashboards</strong> &mdash; pin any report to a team dashboard.</p>
+<p><strong>Faster exports</strong> &mdash; CSV exports are now up to 5x faster.</p>
+<p><strong>Coming soon</strong> &mdash; approval workflows for expenses.</p>
+<p><a href="https://www.tallyworks.example/releases/2027-01?utm_source=newsletter">Read the full release notes</a></p>
+<p style="font-size:11px; color:#888;">You receive this email because you are a Tallyworks customer.
+<a href="https://news.tallyworks.example/unsubscribe/u4471">Unsubscribe</a></p>
+</td></tr></table>
+<img src="https://news.tallyworks.example/open/u4471.png" width="1" height="1" alt="">
+</body></html>
+
+--=_tw_news_2701--

@@ -1,0 +1,27 @@
+Return-Path: <jordan.blake@leadscope.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@leadscope.example header.s=s1 header.b=Lb2Jx7Qp;
+       spf=pass (domain of jordan.blake@leadscope.example designates 198.51.100.150 as permitted sender) smtp.mailfrom=jordan.blake@leadscope.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=leadscope.example
+From: Jordan Blake <jordan.blake@leadscope.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Cutting dispatch planning time at Northwind
+Date: Mon, 11 Jan 2027 13:07:52 +0100
+Message-ID: <CAJb+leadscope.4410.20270111@mail.leadscope.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+I lead partnerships for logistics companies at Leadscope. Teams like yours
+use our dispatch analytics to cut planning time by up to 30% in the first
+quarter, without replacing their existing TMS.
+
+Would you be open to a 15-minute intro call sometime next week? I can show
+you a two-minute demo tailored to mid-sized carriers.
+
+Best,
+Jordan Blake
+Account Executive, Leadscope
+https://www.leadscope.example

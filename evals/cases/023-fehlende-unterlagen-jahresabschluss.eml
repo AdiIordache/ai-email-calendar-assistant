@@ -1,0 +1,28 @@
+Return-Path: <m.brandt@kanzlei-brandt.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@kanzlei-brandt.example header.s=default header.b=Kb9Fm1Uo;
+       spf=pass (domain of m.brandt@kanzlei-brandt.example designates 198.51.100.180 as permitted sender) smtp.mailfrom=m.brandt@kanzlei-brandt.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=kanzlei-brandt.example
+From: Markus Brandt <m.brandt@kanzlei-brandt.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Fehlende Unterlagen Jahresabschluss 2026
+Date: Mon, 11 Jan 2027 15:44:21 +0100
+Message-ID: <20270111154421.KB.0193@kanzlei-brandt.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Sehr geehrte Frau Weber,
+
+für den Jahresabschluss 2026 fehlen uns aus Ihrem Bereich noch folgende
+Unterlagen:
+
+  - die Reisekostenbelege für das vierte Quartal,
+  - die unterschriebene Inventurliste des Lagers Spandau.
+
+Bitte senden Sie uns die Unterlagen bis Ende Januar zu oder laden Sie sie in
+unser Mandantenportal hoch.
+
+Mit freundlichen Grüßen
+Markus Brandt
+Steuerberater, Kanzlei Brandt & Partner

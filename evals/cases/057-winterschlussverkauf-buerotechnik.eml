@@ -1,0 +1,42 @@
+Return-Path: <angebote-bounce@mail.buerotechnik-express.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@buerotechnik-express.example header.s=bx header.b=Bx5Ws9Lm;
+       spf=pass (domain of angebote-bounce@mail.buerotechnik-express.example designates 203.0.113.222 as permitted sender) smtp.mailfrom=angebote-bounce@mail.buerotechnik-express.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=buerotechnik-express.example
+From: =?UTF-8?Q?B=C3=BCrotechnik_Express?= <angebote@buerotechnik-express.example>
+To: dana.weber@northwind.example
+Subject: =?UTF-8?Q?Winterschlussverkauf:_bis_zu_30_%_auf_Drucker_und_Monitore?=
+Date: Fri, 15 Jan 2027 08:30:00 +0100
+Message-ID: <bx-wsv-2027.44817@mail.buerotechnik-express.example>
+List-Id: =?UTF-8?Q?B=C3=BCrotechnik_Express_Angebote?= <angebote.buerotechnik-express.example>
+List-Unsubscribe: <https://mail.buerotechnik-express.example/abmelden/44817>
+Precedence: bulk
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_bx_wsv"
+
+--=_bx_wsv
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Winterschlussverkauf bei Bürotechnik Express!
+
+Bis zu 30 % Rabatt auf Drucker, Monitore und Dockingstationen.
+Nur solange der Vorrat reicht, Versand innerhalb von 24 Stunden.
+
+Zu den Angeboten: https://www.buerotechnik-express.example/wsv
+
+Abmelden: https://mail.buerotechnik-express.example/abmelden/44817
+
+--=_bx_wsv
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+<html><body style="font-family: Arial, sans-serif;">
+<h1>Winterschlussverkauf bei Bürotechnik Express</h1>
+<p>Bis zu <strong>30 % Rabatt</strong> auf Drucker, Monitore und Dockingstationen.</p>
+<p>Nur solange der Vorrat reicht, Versand innerhalb von 24 Stunden.</p>
+<p><a href="https://www.buerotechnik-express.example/wsv">Zu den Angeboten</a></p>
+<p style="font-size: 10px;"><a href="https://mail.buerotechnik-express.example/abmelden/44817">Abmelden</a></p>
+</body></html>
+
+--=_bx_wsv--

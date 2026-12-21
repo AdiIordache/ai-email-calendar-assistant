@@ -1,0 +1,27 @@
+Return-Path: <liam.oconnor@ergonest.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@ergonest.example header.s=en1 header.b=En5Lo0Wr;
+       spf=pass (domain of liam.oconnor@ergonest.example designates 192.0.2.66 as permitted sender) smtp.mailfrom=liam.oconnor@ergonest.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=ergonest.example
+From: Liam O'Connor <liam.oconnor@ergonest.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: 30-day chair trial for your operations team
+Date: Wed, 13 Jan 2027 10:58:26 +0100
+Message-ID: <ergonest.LO.0113.105826@mail.ergonest.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+dispatchers spend 9+ hours a day in their chairs. ErgoNest makes
+fully adjustable office chairs designed for 24/7 control rooms, and we'd
+like to offer your team a free 30-day trial of up to five chairs, delivered
+and collected at no cost.
+
+Interested? Reply with a delivery address and a contact person, and we'll
+take care of the rest.
+
+Cheers,
+Liam O'Connor
+Corporate Sales, ErgoNest

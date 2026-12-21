@@ -1,0 +1,23 @@
+Return-Path: <peter.lindqvist@nordvik.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@nordvik.example header.s=mx header.b=Nv4Gs8Pd;
+       spf=pass (domain of peter.lindqvist@nordvik.example designates 192.0.2.88 as permitted sender) smtp.mailfrom=peter.lindqvist@nordvik.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=nordvik.example
+From: Peter Lindqvist <peter.lindqvist@nordvik.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Meeting while I'm in Berlin
+Date: Thu, 14 Jan 2027 09:58:37 +0100
+Message-ID: <9a8b7c6d-nordvik-20270114@mail.nordvik.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+I'll be in Berlin this weekend and would like to use the chance to discuss
+the warehouse automation study with you in person. Would Saturday 16 January
+at 11:00 work? Half an hour would be enough, at your office or a cafe nearby.
+
+Best regards,
+Peter Lindqvist
+Nordvik Consulting

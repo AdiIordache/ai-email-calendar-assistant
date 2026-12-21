@@ -1,0 +1,27 @@
+Return-Path: <martin.kraus@northwlnd.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwlnd.example header.s=default header.b=Nl0Mk4Ts;
+       spf=pass (domain of martin.kraus@northwlnd.example designates 192.0.2.199 as permitted sender) smtp.mailfrom=martin.kraus@northwlnd.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=northwlnd.example
+From: Martin Kraus <martin.kraus@northwlnd.example>
+Reply-To: Martin Kraus <m.kraus.office@freemail.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Confidential - are you at your desk?
+Date: Wed, 13 Jan 2027 11:52:40 +0100
+Message-ID: <CAMk-0113-115240-xx91@northwlnd.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Dana,
+
+are you at your desk? I need you to handle a confidential payment today for
+an acquisition we are closing this week. Please do not discuss this with
+anyone else until the announcement, not even Finance.
+
+I am in back-to-back meetings and can only use email. Reply to me here and I
+will send you the beneficiary details.
+
+Martin
+
+Sent from my phone

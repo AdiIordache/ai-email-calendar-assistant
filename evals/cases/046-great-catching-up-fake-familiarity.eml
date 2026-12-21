@@ -1,0 +1,26 @@
+Return-Path: <ryan.brooks@shipmetrics.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@shipmetrics.example header.s=sm1 header.b=Sm7Rb1Vc;
+       spf=pass (domain of ryan.brooks@shipmetrics.example designates 198.51.100.92 as permitted sender) smtp.mailfrom=ryan.brooks@shipmetrics.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=shipmetrics.example
+From: Ryan Brooks <ryan.brooks@shipmetrics.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Great catching up last week!
+Date: Fri, 15 Jan 2027 09:14:55 +0100
+Message-ID: <CARb-shipmetrics-20270115091455-8@mail.shipmetrics.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hey Dana!
+
+Great catching up at the conference last week! As promised, here's the info
+on Shipmetrics: we track every pallet in real time and alert your team
+before a delivery window is missed.
+
+I've reserved a free 60-day pilot slot for Northwind, but I can only hold it
+until the end of the month. Want me to lock it in for you?
+
+Talk soon,
+Ryan Brooks
+Growth, Shipmetrics

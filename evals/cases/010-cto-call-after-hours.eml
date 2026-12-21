@@ -1,0 +1,23 @@
+Return-Path: <aisha.bello@orchardsystems.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@orchardsystems.example header.s=s1 header.b=Ob3Yx5Kc;
+       spf=pass (domain of aisha.bello@orchardsystems.example designates 198.51.100.9 as permitted sender) smtp.mailfrom=aisha.bello@orchardsystems.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=orchardsystems.example
+From: Aisha Bello <aisha.bello@orchardsystems.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Call with our CTO about the rollout plan
+Date: Wed, 13 Jan 2027 10:40:51 +0100
+Message-ID: <DB9PR01MB7788F3E4@orchardsystems.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+Our CTO would like to join the discussion about the rollout plan for your
+warehouses. His calendar is packed, and the only opening he has is Tuesday
+19 January at 18:30 your time. Would that work for a 30-minute call?
+
+Thank you,
+Aisha Bello
+Customer Success, Orchard Systems
