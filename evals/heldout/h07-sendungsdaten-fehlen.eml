@@ -1,0 +1,39 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail.medipart-versand.example (mail.medipart-versand.example [203.0.113.88])
+        by mx.google.com with ESMTPS id 20270114si548
+        for <dana.weber@northwind.example>;
+        Thu, 14 Jan 2027 09:18:43 +0100
+Return-Path: <j.halbach@medipart-versand.example>
+Received-SPF: pass (google.com: domain of j.halbach@medipart-versand.example designates 203.0.113.88 as permitted sender)
+        client-ip=203.0.113.88;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@medipart-versand.example header.s=s2026 header.b=K202701q;
+       spf=pass (google.com: domain of j.halbach@medipart-versand.example designates 203.0.113.88 as permitted sender) smtp.mailfrom=j.halbach@medipart-versand.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=medipart-versand.example
+From: =?utf-8?q?J=C3=BCrgen_Halbach?= <j.halbach@medipart-versand.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: =?utf-8?q?Dringend=3A_seit_heute_fr=C3=BCh_keine_Sendungsdaten?=
+Date: Thu, 14 Jan 2027 09:18:43 +0100
+Message-ID: <20270114081843.5e7a@mail.medipart-versand.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Guten Morgen Frau Weber,
+
+seit heute 6 Uhr kommen aus Ihrem System keine Sendungsdaten mehr bei uns an.
+Rund 300 Pakete mit Medizinprodukten stehen bei uns im Versand und k=C3=B6nnen
+nicht raus. Ihre Hotline hat uns zweimal vertr=C3=B6stet, deshalb wende ich m=
+ich
+jetzt direkt an Sie.
+
+Bitte sorgen Sie daf=C3=BCr, dass das heute bis 14 Uhr behoben ist, und nenne=
+n Sie
+mir einen festen Ansprechpartner. Sonst m=C3=BCssen wir unsere Kliniken =C3=
+=BCber den
+Ausfall informieren.
+
+Mit freundlichen Gr=C3=BC=C3=9Fen
+J=C3=BCrgen Halbach
+Leiter Versand, Medipart Versand GmbH
+Tel. 0221 555 0139

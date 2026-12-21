@@ -1,0 +1,36 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail.portside-facilities.example (mail.portside-facilities.example [203.0.113.140])
+        by mx.google.com with ESMTPS id d4-0115-si439
+        for <dana.weber@northwind.example>;
+        Fri, 15 Jan 2027 14:09:36 +0100
+Return-Path: <ruth.calloway@portside-facilities.example>
+Received-SPF: pass (google.com: domain of ruth.calloway@portside-facilities.example designates 203.0.113.140 as permitted sender)
+        client-ip=203.0.113.140;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@portside-facilities.example header.s=s2026 header.b=Kd4-011q;
+       spf=pass (google.com: domain of ruth.calloway@portside-facilities.example designates 203.0.113.140 as permitted sender) smtp.mailfrom=ruth.calloway@portside-facilities.example;
+       dmarc=pass (p=NONE sp=QUARANTINE dis=NONE) header.from=portside-facilities.example
+From: Ruth Calloway <ruth.calloway@portside-facilities.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Dock door 4 is back in service
+Date: Fri, 15 Jan 2027 14:09:36 +0100
+Message-ID: <d4-0115-rc@mail.portside-facilities.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Hello Dana,
+
+I promised to let you know as soon as it was done: our technician replaced
+the motor on dock door 4 this morning, one day earlier than planned. We
+tested it with your shift lead and it is running normally again.
+
+The repair is covered by the maintenance contract, so there is nothing to
+pay and nothing you need to do. I just wanted you to hear it before the
+weekend.
+
+Have a good one,
+Ruth
+
+Ruth Calloway
+Portside Facilities

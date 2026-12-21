@@ -1,0 +1,50 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail.steinfeld-foerdertechnik.example (mail.steinfeld-foerdertechnik.example [203.0.113.17])
+        by mx.google.com with ESMTPS id re00418.si430
+        for <dana.weber@northwind.example>;
+        Tue, 12 Jan 2027 07:58:11 +0100
+Return-Path: <buchhaltung@steinfeld-foerdertechnik.example>
+Received-SPF: pass (google.com: domain of buchhaltung@steinfeld-foerdertechnik.example designates 203.0.113.17 as permitted sender)
+        client-ip=203.0.113.17;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@steinfeld-foerdertechnik.example header.s=s2026 header.b=Kre0041q;
+       spf=pass (google.com: domain of buchhaltung@steinfeld-foerdertechnik.example designates 203.0.113.17 as permitted sender) smtp.mailfrom=buchhaltung@steinfeld-foerdertechnik.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=steinfeld-foerdertechnik.example
+From: =?utf-8?q?Buchhaltung_Steinfeld_F=C3=B6rdertechnik?= <buchhaltung@steinfeld-foerdertechnik.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Rechnung RE-2027-00418
+Date: Tue, 12 Jan 2027 07:58:11 +0100
+Message-ID: <re00418.a91c@mail.steinfeld-foerdertechnik.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="00000000000009f1d2065aa0"
+
+--00000000000009f1d2065aa0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Sehr geehrte Damen und Herren,
+
+anbei erhalten Sie unsere Rechnung RE-2027-00418 zu Ihrer Bestellung 77120
+(2 Palettenhubwagen, Lieferung vom 08.01.2027).
+
+Nettobetrag:   1.180,00 EUR
+USt. 19 %:       224,20 EUR
+Gesamtbetrag:  1.404,20 EUR
+
+Zahlbar innerhalb von 30 Tagen ohne Abzug. Die Bankverbindung finden Sie auf
+der Rechnung.
+
+Vielen Dank f=C3=BCr Ihren Auftrag.
+
+Mit freundlichen Gr=C3=BC=C3=9Fen
+Steinfeld F=C3=B6rdertechnik GmbH
+Buchhaltung
+
+--00000000000009f1d2065aa0
+Content-Type: application/pdf; name="Rechnung_RE-2027-00418.pdf"
+Content-Disposition: attachment; filename="Rechnung_RE-2027-00418.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAv
+Um9vdCAxIDAgUiA+PgolJUVPRgo=
+--00000000000009f1d2065aa0--
