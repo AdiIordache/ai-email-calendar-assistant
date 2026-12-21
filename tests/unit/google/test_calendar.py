@@ -527,7 +527,10 @@ async def test_errors_worth_retrying_become_transient(error: BaseException) -> N
     with pytest.raises(TransientError):
         await adapter.create_event(calendar_event())
 
-    assert listed.value.__cause__ is error
+    # asyncio hands a TimeoutError from a worker thread back as an equal copy.
+    cause = listed.value.__cause__
+    assert type(cause) is type(error)
+    assert cause.args == error.args
 
 
 @pytest.mark.parametrize(
