@@ -17,10 +17,13 @@ from assistant.domain.models import ActionStatus, ActionType, ApprovalStatus, Ou
 
 ELLIPSIS = "…"
 
-# Control characters other than tab and line breaks, and the Unicode direction controls,
-# which can make "invoice\u202efdp.exe" read as "invoiceexe.pdf".
+# Control characters other than tab and line breaks; the Unicode direction controls, which
+# can make "invoice\u202efdp.exe" read as "invoiceexe.pdf"; and characters that show nothing
+# (zero-width space, line separators, word joiner, byte order mark, tags), which can hide
+# text. The zero-width joiners stay: emoji and several scripts need them.
 _HIDDEN = re.compile(
-    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028-\u202e"
+    r"\u2060-\u2064\u2066-\u2069\ufeff\U000e0000-\U000e007f]"
 )
 
 _ACTION_NAMES = {
@@ -56,7 +59,7 @@ _TONES: dict[Status, str] = {
 
 
 def clean(text: str) -> str:
-    """``text`` with control and direction-control characters shown as visible markers.
+    """``text`` with control, direction-control and invisible characters shown as visible markers.
 
     Tab and line breaks stay. The markers make a disguised name visible instead of
     letting it reorder the text around it.
