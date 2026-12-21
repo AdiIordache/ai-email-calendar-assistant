@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import copy
+import email
+import email.policy
 import json
 import ssl
 import threading
@@ -17,6 +19,7 @@ from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from email.message import EmailMessage
 from typing import Any
 
 import httplib2
@@ -27,7 +30,7 @@ from googleapiclient.errors import HttpError
 from googleapiclient.http import HttpMock
 from httplib2.error import ServerNotFoundError
 
-from assistant.domain.models import Email, NewMessages
+from assistant.domain.models import Email, NewMessages, OutgoingEmail, SentMessage
 from assistant.google.gmail import GmailAdapter
 from assistant.ports import PermanentError, TransientError
 
@@ -815,3 +818,319 @@ async def test_a_failed_label_listing_is_not_cached(
     await adapter.modify_labels("m1", ["Finance"], [])
 
     assert _modify_bodies(service) == [{"addLabelIds": ["Label_1"], "removeLabelIds": []}]
+
+
+# --------------------------------------------------------------------------- send
+
+
+def _outgoing(**overrides: Any) -> OutgoingEmail:
+    values: dict[str, Any] = {
+        "to": "Bob Sender <bob@example.com>",
+        "subject": "Re: Termin nächste Woche",
+        "body_text": "Hallo Bob,\n\nGrüße aus Berlin.\n",
+        "message_id": "<reply.abc123@assistant.example.com>",
+        "thread_id": "t1",
+        "in_reply_to": "<orig-1@example.com>",
+        "references": ["<root@example.com>", "<orig-1@example.com>"],
+    }
+    return OutgoingEmail(**(values | overrides))
+
+
+SENT = {"id": "s1", "threadId": "t1", "labelIds": ["SENT"]}
+
+
+def _sent_bytes(service: FakeGmailService) -> bytes:
+    [kwargs] = service.kwargs_of("messages.send")
+    return base64.urlsafe_b64decode(kwargs["body"]["raw"])
+
+
+def _sent_message(service: FakeGmailService) -> EmailMessage:
+    message = email.message_from_bytes(_sent_bytes(service), policy=email.policy.default)
+    assert isinstance(message, EmailMessage)
+    return message
+
+
+async def test_a_reply_is_sent_as_plain_utf8_text_with_threading_headers(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.send", SENT)
+
+    sent = await adapter.send(_outgoing())
+
+    assert sent == SentMessage(message_id="s1", thread_id="t1")
+    [kwargs] = service.kwargs_of("messages.send")
+    assert kwargs["userId"] == "me"
+    assert set(kwargs["body"]) == {"raw", "threadId"}
+    assert kwargs["body"]["threadId"] == "t1"
+    message = _sent_message(service)
+    assert message["To"] == "Bob Sender <bob@example.com>"
+    assert message["Subject"] == "Re: Termin nächste Woche"
+    assert message["Message-ID"].strip() == "<reply.abc123@assistant.example.com>"
+    assert message["In-Reply-To"] == "<orig-1@example.com>"
+    assert message["References"] == "<root@example.com> <orig-1@example.com>"
+    assert message.get_content_type() == "text/plain"
+    assert message.get_content_charset() == "utf-8"
+    assert message.get_content().replace("\r\n", "\n") == "Hallo Bob,\n\nGrüße aus Berlin.\n"
+
+
+async def test_from_date_and_auto_submitted_are_left_out_by_default(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.send", SENT)
+
+    await adapter.send(_outgoing())
+
+    message = _sent_message(service)
+    assert "From" not in message
+    assert "Date" not in message
+    assert "Auto-Submitted" not in message
+
+
+async def test_the_message_uses_crlf_line_endings_and_short_lines(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.send", SENT)
+
+    await adapter.send(_outgoing(body_text="word " * 200))
+
+    lines = _sent_bytes(service).split(b"\r\n")
+    assert all(b"\n" not in line and b"\r" not in line for line in lines)
+    assert max(len(line) for line in lines) <= 78
+
+
+async def test_auto_replies_are_marked_and_extra_headers_are_added(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.send", SENT)
+
+    await adapter.send(_outgoing(auto_submitted=True, extra_headers={"X-Assistant-Token": "tok-1"}))
+
+    message = _sent_message(service)
+    assert message["Auto-Submitted"] == "auto-replied"
+    assert message["X-Assistant-Token"] == "tok-1"
+
+
+async def test_a_message_starting_a_new_thread_has_no_thread_headers(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.send", {"id": "s2", "threadId": "s2"})
+
+    sent = await adapter.send(_outgoing(thread_id=None, in_reply_to=None, references=[]))
+
+    assert sent == SentMessage(message_id="s2", thread_id="s2")
+    [kwargs] = service.kwargs_of("messages.send")
+    assert set(kwargs["body"]) == {"raw"}
+    message = _sent_message(service)
+    assert "In-Reply-To" not in message
+    assert "References" not in message
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"subject": "Hi\r\nBcc: eve@example.net"},
+        {"subject": "Hi\nBcc: eve@example.net"},
+        {"subject": "Hi\rBcc: eve@example.net"},
+        {"subject": "Hi\x00"},
+        {"to": "bob@example.com\r\nBcc: eve@example.net"},
+        {"message_id": "<a@example.com>\r\nBcc: eve@example.net"},
+        {"in_reply_to": "<a@example.com>\nBcc: eve@example.net"},
+        {"references": ["<a@example.com>", "<b@example.com>\rBcc: eve@example.net"]},
+        {"extra_headers": {"X-Assistant-Token": "tok\r\nBcc: eve@example.net"}},
+    ],
+)
+async def test_line_breaks_or_nul_in_a_header_are_refused_before_sending(
+    overrides: dict[str, Any], service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    with pytest.raises(PermanentError):
+        await adapter.send(_outgoing(**overrides))
+    assert service.calls == []
+
+
+@pytest.mark.parametrize(
+    "to",
+    [
+        "",
+        "   ",
+        "bob@example.com, eve@example.net",
+        "bob@example.com; eve@example.net",
+        "bob@example.com eve@example.net",
+        "Bob <bob@example.com> <eve@example.net>",
+        "team: bob@example.com, eve@example.net;",
+        "team: bob@example.com;",
+        "not-an-address",
+        "bob@",
+        "@example.com",
+        "bob@exämple.com",
+        "bøb@example.com",
+    ],
+)
+async def test_the_recipient_must_be_exactly_one_plain_address(
+    to: str, service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    with pytest.raises(PermanentError):
+        await adapter.send(_outgoing(to=to))
+    assert service.calls == []
+
+
+@pytest.mark.parametrize(
+    "to",
+    [
+        "bob@example.com",
+        "Bob <bob@example.com>",
+        '"Doe, Jane" <jane@example.com>',
+        "Jörg <joerg@example.com>",
+    ],
+)
+async def test_a_single_recipient_with_or_without_a_display_name_is_accepted(
+    to: str, service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.send", SENT)
+
+    await adapter.send(_outgoing(to=to))
+
+    assert len(_sent_message(service)["To"].addresses) == 1
+
+
+@pytest.mark.parametrize("name", ["X Token", "X:Token", "", "X-Tökén", "X-Token\n"])
+async def test_extra_header_names_must_be_valid_field_names(
+    name: str, service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    with pytest.raises(PermanentError):
+        await adapter.send(_outgoing(extra_headers={name: "value"}))
+    assert service.calls == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "To",
+        "cc",
+        "BCC",
+        "From",
+        "Sender",
+        "Subject",
+        "Message-ID",
+        "message-id",
+        "In-Reply-To",
+        "References",
+        "Auto-Submitted",
+        "Content-Type",
+        "content-transfer-encoding",
+        "MIME-Version",
+        "Resent-To",
+        "resent-bcc",
+        "Resent-From",
+    ],
+)
+async def test_extra_headers_cannot_set_reserved_headers(
+    name: str, service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    with pytest.raises(PermanentError):
+        await adapter.send(_outgoing(extra_headers={name: "eve@example.net"}))
+    assert service.calls == []
+
+
+@pytest.mark.parametrize(
+    "message_id",
+    [
+        "",
+        "reply@assistant.example.com",
+        "<reply.assistant.example.com>",
+        "<reply@>",
+        "<@assistant.example.com>",
+        "<re ply@assistant.example.com>",
+        '<"reply"@assistant.example.com>',
+        "<a@example.com> <b@example.com>",
+        "<a@b@example.com>",
+    ],
+)
+async def test_the_message_id_must_be_a_bracketed_id_that_find_sent_can_search(
+    message_id: str, service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    with pytest.raises(PermanentError):
+        await adapter.send(_outgoing(message_id=message_id))
+    assert service.calls == []
+
+
+async def test_a_body_that_cannot_be_encoded_is_a_permanent_error(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    with pytest.raises(PermanentError):
+        await adapter.send(_outgoing(body_text="lone surrogate \udcff"))
+    assert service.calls == []
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"), [(http_error(400), PermanentError), (http_error(500), TransientError)]
+)
+async def test_send_failures_are_mapped(
+    error: HttpError, expected: type[Exception], service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.send", error)
+
+    with pytest.raises(expected):
+        await adapter.send(_outgoing())
+
+
+# --------------------------------------------------------------------------- find_sent
+
+
+async def test_find_sent_searches_by_message_id_including_spam_and_trash(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond(
+        "messages.list", {"messages": [{"id": "s1", "threadId": "t1"}], "resultSizeEstimate": 1}
+    )
+
+    found = await adapter.find_sent("<reply.abc123@assistant.example.com>")
+
+    assert found == SentMessage(message_id="s1", thread_id="t1")
+    assert service.kwargs_of("messages.list") == [
+        {
+            "userId": "me",
+            "q": "rfc822msgid:reply.abc123@assistant.example.com",
+            "maxResults": 1,
+            "includeSpamTrash": True,
+        }
+    ]
+
+
+async def test_find_sent_accepts_an_id_without_angle_brackets(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.list", {"resultSizeEstimate": 0})
+
+    await adapter.find_sent("reply.abc123@assistant.example.com")
+
+    [kwargs] = service.kwargs_of("messages.list")
+    assert kwargs["q"] == "rfc822msgid:reply.abc123@assistant.example.com"
+
+
+async def test_find_sent_returns_none_when_nothing_matches(
+    service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    service.respond("messages.list", {"resultSizeEstimate": 0})
+
+    assert await adapter.find_sent("<never-sent@assistant.example.com>") is None
+
+
+@pytest.mark.parametrize(
+    "message_id",
+    [
+        "",
+        "<>",
+        "<a b@example.com>",
+        "<a@example.com>\t",
+        "<a@example.com>\n",
+        '<"a"@example.com>',
+        "<a'@example.com>",
+        "<a@example.com> OR in:inbox",
+    ],
+)
+async def test_find_sent_refuses_ids_that_would_change_the_search(
+    message_id: str, service: FakeGmailService, adapter: GmailAdapter
+) -> None:
+    with pytest.raises(PermanentError):
+        await adapter.find_sent(message_id)
+    assert service.calls == []
