@@ -17,7 +17,7 @@ KIND = "send"
 RESULT: dict[str, Any] = {
     "gmail_id": "18c2f",
     "attempts": 2,
-    "detail": {"ok": True, "ids": ["a", "b"], "ratio": 0.25, "note": None},
+    "detail": {"ok": True, "ids": ["a", "b"], "size": 2**80, "note": None},
 }
 
 
@@ -96,6 +96,10 @@ async def test_completing_twice_keeps_the_first_result(store: Store) -> None:
     [
         pytest.param({"at": datetime(2026, 1, 1, tzinfo=UTC)}, id="datetime"),
         pytest.param({"ids": {"a", "b"}}, id="set"),
+        pytest.param({"ratio": 0.25}, id="float"),
+        pytest.param({"whole": 1.0}, id="whole-float"),
+        pytest.param({"items": [{"deep": (1, 1e23)}]}, id="nested-float"),
+        pytest.param({2.5: "x"}, id="float-key"),
         pytest.param({"ratio": float("nan")}, id="nan"),
         pytest.param({"ratio": float("inf")}, id="infinity"),
         pytest.param({("a", "b"): 1}, id="tuple-key"),
