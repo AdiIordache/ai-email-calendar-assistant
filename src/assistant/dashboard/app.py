@@ -54,7 +54,7 @@ from assistant.dashboard.security import AllowedHosts, SecurityHeaders, security
 from assistant.dashboard.totals import NO_LABEL, WINDOW, is_urgent, summarize
 from assistant.domain.models import ApprovalStatus, AuditEntry, Outcome
 from assistant.ports import PermanentError, Store, TransientError
-from assistant.store.postgres import PostgresStore, create_pool
+from assistant.store.postgres import PostgresStore, create_pool, require_key
 
 logger = logging.getLogger(__name__)
 
@@ -272,10 +272,18 @@ async def _emails(request: Request) -> HTMLResponse:
     )
 
 
+def _storable_id(message_id: str) -> bool:
+    """Whether an entry could exist under this id; the store refuses any other id outright."""
+    try:
+        require_key(message_id=message_id)
+    except PermanentError:
+        return False
+    return True
+
+
 async def _email(request: Request, message_id: str) -> HTMLResponse:
     dashboard = _dashboard(request)
-    # NUL cannot be stored, so no entry has it; asking the store would only fail.
-    entry = None if "\x00" in message_id else await dashboard.store.get_audit(message_id)
+    entry = await dashboard.store.get_audit(message_id) if _storable_id(message_id) else None
     if entry is None:
         raise HTTPException(404, detail="No email with this id has been processed.")
     approvals = [

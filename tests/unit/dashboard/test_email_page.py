@@ -172,7 +172,17 @@ def test_an_urgent_email_is_marked() -> None:
     assert text(find(field(page, "Labels"), ".chip.urgent")) == "URGENT"
 
 
-@pytest.mark.parametrize("path", ["/emails/unknown", "/emails/", "/emails/%00", "/emails/a%00b"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/emails/unknown",
+        "/emails/",
+        "/emails/%00",
+        "/emails/a%00b",
+        "/emails/" + "x" * 1001,  # longer than any id the store keeps
+        "/emails/" + "%C3%A4" * 501,  # 1002 bytes in 501 characters
+    ],
+)
 def test_an_unknown_email_gets_a_404_page(path: str) -> None:
     store = MemoryStore()
     seed(store, [audit_entry("msg-1")])
