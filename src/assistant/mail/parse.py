@@ -357,8 +357,11 @@ _BLOCK_TAGS = [
     "hr", "li", "main", "nav", "ol", "p", "pre", "section", "table", "td", "th", "tr", "ul",
 ]  # fmt: skip
 # Inline styles: a zero opacity or font size hides, as do display:none and
-# visibility:hidden. Values are compared lower-cased and stripped.
-_ZERO = re.compile(r"(?:0+(?:\.0*)?|\.0+)(?:[a-z]+|%)?")
+# visibility:hidden. Values are compared lower-cased and stripped; an invalid value (a
+# unit on an opacity, an unknown unit) is ignored by browsers and hides nothing.
+_ZERO = r"(?:0+(?:\.0*)?|\.0+)"
+_ZERO_OPACITY = re.compile(rf"{_ZERO}%?")
+_ZERO_SIZE = re.compile(rf"{_ZERO}(?:%|px|pt|pc|em|rem|ex|ch|in|cm|mm|q|vw|vh|vmin|vmax)?")
 _CSS_COMMENT = re.compile(r"/\*.*?(?:\*/|$)", re.DOTALL)
 _CSS_NAME = re.compile(r"-?[a-z_][a-z0-9_-]*")
 _IMPORTANT = re.compile(r"\s*!\s*important$")
@@ -389,8 +392,8 @@ def _is_hidden(tag: Tag) -> bool:
     return (
         display == "none"
         or declared.get("visibility") == "hidden"
-        or _ZERO.fullmatch(declared.get("opacity", "1")) is not None
-        or _ZERO.fullmatch(declared.get("font-size", "1")) is not None
+        or _ZERO_OPACITY.fullmatch(declared.get("opacity", "1")) is not None
+        or _ZERO_SIZE.fullmatch(declared.get("font-size", "1")) is not None
     )
 
 
