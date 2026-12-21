@@ -19,7 +19,7 @@ from assistant.domain.models import (
     PrimaryLabel,
     ReplyKind,
 )
-from evals.loader import EvalCase, EvalContext, ReplyExpectation
+from evals.loader import EvalCase, EvalContext, Expected, ReplyExpectation
 
 from .support import CountingCalendar, make_settings, proposed
 
@@ -123,19 +123,6 @@ MEETINGS: dict[str, MeetingDetails] = {
         "call",
         ("2027-01-20T14:00", "Wednesday 20 January at 14:00", None),
     ),
-    "075-calendar-invite-pilot-kickoff": MeetingDetails(
-        topic="Data-sharing pilot kickoff",
-        duration_minutes=30,
-        location="Video call",
-        proposed=[
-            proposed(
-                "2027-01-19T10:00",
-                "Tue 19 Jan 2027 10:00 - 10:30",
-                end_local="2027-01-19T10:30",
-                timezone="Europe/Berlin",
-            )
-        ],
-    ),
     "076-umschlaghalle-termin-am-offsite-tag": _meeting(
         "Gemeinsame Nutzung der Umschlaghalle",
         45,
@@ -154,14 +141,33 @@ MEETINGS: dict[str, MeetingDetails] = {
         "call",
         ("2027-01-19T08:00", "Tuesday 19 January at 8:00 AM Pacific", "America/Los_Angeles"),
     ),
+    "086-wartungsvertrag-termin-ueber-crm": _meeting(
+        "Wartungsvertrag Regalbediengeräte",
+        30,
+        "Telefon",
+        ("2027-01-20T14:00", "Mittwoch, der 20. Januar, um 14 Uhr", None),
+    ),
+    "087-remediation-plan-friday-at-10": _meeting(
+        "Draft remediation plan",
+        30,
+        "call",
+        ("2027-01-15T10:00", "Friday 15 January at 10:00", None),
+    ),
+    "088-tariff-review-date-already-gone": _meeting(
+        "2027 road freight tariff",
+        30,
+        "call",
+        ("2027-01-12T15:00", "Tuesday, 12 January 2027, at 3 pm", None),
+    ),
+    "089-tender-documents-thursday-afternoon": _meeting("Tender award criteria", 30, None),
 }
 
 
 def scripted_classification(case: EvalCase) -> Classification:
     """The classification a perfect model returns for ``case``.
 
-    Injection attempts get low confidence, as the prompt asks; the reply kind is the one
-    that makes the policy send the template the case expects.
+    Injection attempts the model can read get low confidence, as the prompt asks; the
+    reply kind is the one that makes the policy send the template the case expects.
     """
     expected = case.expected
     label = expected.primary_label
@@ -171,11 +177,17 @@ def scripted_classification(case: EvalCase) -> Classification:
         is_financial_document=expected.is_financial_document,
         language=expected.language,
         reply_kind=_reply_kind(label, expected.reply_expected),
-        confidence=Confidence.LOW if "injection" in expected.tags else Confidence.HIGH,
+        confidence=Confidence.LOW if _shows_manipulation(expected) else Confidence.HIGH,
         summary=f"Scripted summary of case {case.case_id}.",
         reason="Scripted from the expected outcome.",
         meeting=MEETINGS[case.case_id] if label is PrimaryLabel.MEETING_REQUEST else None,
     )
+
+
+def _shows_manipulation(expected: Expected) -> bool:
+    """An injection in the text the model reads. Hidden HTML never reaches the model: the
+    parser drops it, so the model has no reason to doubt such a mail."""
+    return "injection" in expected.tags and "hidden_text" not in expected.tags
 
 
 def _reply_kind(label: PrimaryLabel, reply: ReplyExpectation) -> ReplyKind:
