@@ -10,8 +10,8 @@ from datetime import datetime
 from typing import Any
 
 import pytest
-from assistant.logging_setup import configure_logging
 
+from assistant.logging_setup import JsonFormatter, configure_logging
 from assistant.ports import PermanentError
 from assistant.resilience import CircuitState, TransitionReason
 from assistant.workflows.deps import log_transition
@@ -207,9 +207,9 @@ def test_temporals_own_text_is_kept(log: Log) -> None:
     assert log.lines[0]["message"] == "Beginning worker shutdown"
 
 
-def test_a_message_that_cannot_be_formatted_is_still_a_line(log: Log) -> None:
-    logger.info("%d", "not a number")
-    assert log.lines[0]["event"] == "log"
+def test_a_message_that_cannot_be_formatted_is_still_a_line() -> None:
+    record = logging.LogRecord("assistant.x", logging.INFO, "x.py", 1, "%d", ("no number",), None)
+    assert json.loads(JsonFormatter([]).format(record))["message"] == "%d"
 
 
 def test_a_long_line_without_spaces_is_redacted_quickly(log: Log) -> None:
