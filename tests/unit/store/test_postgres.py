@@ -8,7 +8,10 @@ import psycopg
 import pytest
 
 from assistant.domain.models import LedgerState
+from assistant.ports import PermanentError
 from assistant.store.postgres import PostgresStore
+from tests.unit.store.builders import approval
+from tests.unit.store.support import execute, fetch
 
 pytestmark = pytest.mark.postgres
 
@@ -56,3 +59,25 @@ async def test_a_begin_waiting_on_an_uncommitted_intent_sees_how_it_ends(
         entry = await begin
 
     assert entry.state is expected
+
+
+async def test_approval_columns_are_not_repeated_in_the_payload(
+    postgres_store: PostgresStore, migrated_dsn: str
+) -> None:
+    await postgres_store.save_approval(approval(approval_thread_id="thread-9"))
+
+    [(payload,)] = await fetch(migrated_dsn, "SELECT payload FROM approvals")
+
+    assert set(payload) == {"summary", "actions", "draft_subject", "draft_body", "event"}
+
+
+async def test_a_stored_request_that_no_longer_validates_is_a_permanent_error(
+    postgres_store: PostgresStore, migrated_dsn: str
+) -> None:
+    await postgres_store.save_approval(approval(token="secret-token-123"))
+    await execute(migrated_dsn, "UPDATE approvals SET payload = payload - 'summary'")
+
+    with pytest.raises(PermanentError, match="summary") as raised:
+        await postgres_store.get_approval("req-1")
+
+    assert "secret-token-123" not in str(raised.value)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from assistant.ports import Store
-from tests.unit.store.conftest import CONCURRENCY
+from tests.unit.store.support import CONCURRENCY
 
 
 async def test_a_message_is_recorded_only_the_first_time(store: Store) -> None:

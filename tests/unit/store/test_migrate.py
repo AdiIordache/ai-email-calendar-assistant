@@ -8,14 +8,12 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
-import psycopg
 import pytest
 
 from assistant.ports import PermanentError
 from assistant.store.migrate import migrate
-from tests.unit.store.conftest import ScratchSchema
+from tests.unit.store.support import ScratchSchema, execute, fetch
 
 pytestmark = pytest.mark.postgres
 
@@ -24,17 +22,6 @@ ORDERED = SETS / "ordered"
 BROKEN = SETS / "broken"
 ORDERED_NAMES = ["0001_create.sql", "0002_add_name.sql", "0010_seed.sql"]
 APPLICATION_TABLES = {"kv", "processed_messages", "ledger", "approvals", "audit", "auto_replies"}
-
-
-async def fetch(dsn: str, query: str, params: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
-    async with await psycopg.AsyncConnection.connect(dsn) as conn:
-        cursor = await conn.execute(query, params)
-        return await cursor.fetchall()
-
-
-async def execute(dsn: str, query: str) -> None:
-    async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as conn:
-        await conn.execute(query)
 
 
 async def recorded_names(dsn: str) -> list[str]:

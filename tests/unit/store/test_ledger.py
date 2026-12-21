@@ -10,7 +10,7 @@ import pytest
 
 from assistant.domain.models import LedgerEntry, LedgerState
 from assistant.ports import PermanentError, Store
-from tests.unit.store.conftest import CONCURRENCY
+from tests.unit.store.support import CONCURRENCY
 
 KEY = "msg-1:send_template_reply"
 KIND = "send"
