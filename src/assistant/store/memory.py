@@ -191,12 +191,13 @@ class MemoryStore(Store):
             }
         )
         text = encode_json(entry.model_dump(mode="json"), what="audit entry")
-        self._audit[entry.message_id] = text
+        current = self._audit_entry(entry.message_id)
+        if current is None or entry.updated_at >= current.updated_at:
+            self._audit[entry.message_id] = text
 
     async def get_audit(self, message_id: str) -> AuditEntry | None:
         require_key(message_id=message_id)
-        text = self._audit.get(message_id)
-        return None if text is None else AuditEntry.model_validate_json(text)
+        return self._audit_entry(message_id)
 
     async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
         require_page(limit, offset)
@@ -204,6 +205,10 @@ class MemoryStore(Store):
         # Same order as PostgresStore: update time, then message id in byte order.
         entries.sort(key=lambda e: (e.updated_at, e.message_id), reverse=True)
         return entries[offset : offset + limit]
+
+    def _audit_entry(self, message_id: str) -> AuditEntry | None:
+        text = self._audit.get(message_id)
+        return None if text is None else AuditEntry.model_validate_json(text)
 
     # ------------------------------------------------------------------ auto-reply rate limit
 

@@ -154,6 +154,8 @@ SELECT EXISTS (SELECT 1 FROM approvals WHERE request_id = %(request_id)s) AS kno
 
 _AUDIT_COLUMNS = ("message_id", "outcome", "received_at", "updated_at")
 
+# An older write never replaces a newer entry: a timed-out activity attempt can still
+# write after the attempt that replaced it.
 _UPSERT_AUDIT = """
 INSERT INTO audit (message_id, payload, outcome, received_at, updated_at)
 VALUES (%(message_id)s, %(payload)s::jsonb, %(outcome)s, %(received_at)s, %(updated_at)s)
@@ -162,6 +164,7 @@ ON CONFLICT (message_id) DO UPDATE SET
     outcome = EXCLUDED.outcome,
     received_at = EXCLUDED.received_at,
     updated_at = EXCLUDED.updated_at
+WHERE EXCLUDED.updated_at >= audit.updated_at
 """
 
 _SELECT_AUDIT = "SELECT message_id, payload, outcome, received_at, updated_at FROM audit"
