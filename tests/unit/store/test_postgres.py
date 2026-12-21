@@ -10,7 +10,7 @@ import pytest
 from assistant.domain.models import LedgerState
 from assistant.ports import PermanentError
 from assistant.store.postgres import PostgresStore
-from tests.unit.store.builders import approval
+from tests.unit.store.builders import approval, audit_entry
 from tests.unit.store.support import execute, fetch
 
 pytestmark = pytest.mark.postgres
@@ -69,6 +69,27 @@ async def test_approval_columns_are_not_repeated_in_the_payload(
     [(payload,)] = await fetch(migrated_dsn, "SELECT payload FROM approvals")
 
     assert set(payload) == {"summary", "actions", "draft_subject", "draft_body", "event"}
+
+
+async def test_audit_columns_are_not_repeated_in_the_payload(
+    postgres_store: PostgresStore, migrated_dsn: str
+) -> None:
+    await postgres_store.upsert_audit(audit_entry())
+
+    [(payload,)] = await fetch(migrated_dsn, "SELECT payload FROM audit")
+
+    assert set(payload) == {
+        "thread_id",
+        "workflow_id",
+        "from_address",
+        "subject",
+        "labels",
+        "urgent",
+        "actions",
+        "model_usage",
+        "summary",
+        "error",
+    }
 
 
 async def test_a_stored_request_that_no_longer_validates_is_a_permanent_error(
