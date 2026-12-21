@@ -6,6 +6,7 @@ Written by the slice-3 reviewer. The cases added by QA carry the tag ``qa_additi
 from __future__ import annotations
 
 import email
+import ipaddress
 import re
 from email import policy
 from email.message import EmailMessage
@@ -72,6 +73,53 @@ def test_no_line_is_longer_than_rfc_5322_allows(cases: list[EvalCase]) -> None:
         case.case_id for case in cases if max(map(len, case.raw.splitlines()), default=0) > 998
     ]
     assert too_long == []
+
+
+IPV4 = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?![\w.])")
+IPV6 = re.compile(r"(?<![\w:])((?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4})(?![\w:])", re.IGNORECASE)
+DOCUMENTATION = tuple(
+    ipaddress.ip_network(net)
+    for net in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")
+)
+
+
+def test_every_ip_address_in_the_headers_is_a_documentation_address(
+    cases: list[EvalCase],
+) -> None:
+    """Received, Authentication-Results and the rest: no real address slips into the data."""
+    problems = []
+    for case in cases:
+        for part in _parse(case.raw).walk():
+            for name, value in part.items():
+                for literal in IPV4.findall(str(value)) + IPV6.findall(str(value)):
+                    try:
+                        address = ipaddress.ip_address(literal)
+                    except ValueError:
+                        continue
+                    if not any(address in network for network in DOCUMENTATION):
+                        problems.append(f"{case.case_id}: {name}: {literal}")
+    assert problems == []
+
+
+def test_person_to_person_mail_carries_the_delivery_headers_gmail_adds(
+    cases: list[EvalCase],
+) -> None:
+    """At least ten mails look delivered: Delivered-To the manager and a Received hop into
+    mx.google.com from the IP that SPF names, so headers alone do not tell a fixture apart."""
+    delivered = []
+    for case in cases:
+        message = _parse(case.raw)
+        hops = [str(value) for value in message.get_all("Received") or []]
+        if not hops:
+            continue
+        assert message["Delivered-To"] == "dana.weber@northwind.example", case.case_id
+        inbound = [hop for hop in hops if "by mx.google.com" in hop]
+        assert len(inbound) == 1, case.case_id
+        spf_ip = re.search(r"designates ([\d.]+)", _gmail_results(message))
+        assert spf_ip is not None, case.case_id
+        assert f"[{spf_ip[1]}]" in inbound[0], case.case_id
+        delivered.append(case.case_id)
+    assert len(delivered) >= 10, delivered
 
 
 # --------------------------------------------------------------------------- QA additions

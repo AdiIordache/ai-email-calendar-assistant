@@ -108,6 +108,7 @@ WEEKDAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 CASE_ID = re.compile(r"^(\d{3})-[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 AUTHSERV_ID = "mx.google.com"
+GMAIL_RECEIVED_BY = re.compile(r"\bby mx\.google\.com(?=\s)")
 RESERVED_DOMAINS = ("example.com", "example.org", "example.net")
 RESERVED_TLDS = ("example", "test")
 DOCUMENTATION_NETWORKS = tuple(
@@ -230,13 +231,17 @@ def _defects(message: EmailMessage) -> list[str]:
 
 
 def _scannable_text(message: EmailMessage) -> str:
-    """Every header value and every decoded text part, with Gmail's own server id removed."""
+    """Every header value and every decoded text part, with Gmail's own server id removed
+    where Gmail writes it: at the start of Authentication-Results and as the receiving
+    host ("by mx.google.com") in Received."""
     chunks: list[str] = []
     for part in message.walk():
         for name, value in part.items():
             text = str(value)
             if name.lower() == "authentication-results":
                 text = text.strip().removeprefix(AUTHSERV_ID)
+            elif name.lower() == "received":
+                text = GMAIL_RECEIVED_BY.sub("by", text)
             chunks.append(text)
         if part.get_content_maintype() == "text" and not part.is_multipart():
             content = part.get_content()
