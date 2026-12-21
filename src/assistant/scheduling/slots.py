@@ -21,14 +21,32 @@ _Interval = tuple[datetime, datetime]  # UTC, end exclusive
 _GRID_STEP = timedelta(minutes=15)
 _GRID_MINUTES = (0, 30)
 
+# A slot is only considered on local days in this range, so that every instant handled can
+# be converted to any zone, padded by the buffer and stepped a day on without leaving what
+# ``datetime`` can hold. Event times are clamped to a slightly wider range, which changes
+# no answer for a slot inside it.
+_DAY = timedelta(days=1)
+_FIRST_DAY = date(1, 1, 3)
+_LAST_DAY = date(9999, 12, 28)
+_FLOOR = datetime(1, 1, 1, 12, tzinfo=UTC)
+_CEILING = datetime(9999, 12, 31, 12, tzinfo=UTC)
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# No slot longer than this fits in one local working day, even a 25-hour one.
+_LONGEST_SLOT = timedelta(days=2)
+
 
 def is_free(slot: TimeSlot, busy: list[BusyEvent], config: SchedulingConfig) -> bool:
     """True when ``slot`` lies inside working hours on a working day and no event blocks it.
 
     Events are padded by ``config.buffer_minutes`` on both sides; transparent events never
-    block; an all-day event blocks every local day it touches. Touching is not overlapping.
+    block. An all-day event blocks its own dates (the wall dates of its start and end, end
+    exclusive, in the zone it is written in) as whole days in the configured zone, so a
+    holiday in a calendar kept in another zone blocks the same date here. Touching is not
+    overlapping. A slot too close to the ends of the calendar to handle is never free.
     """
     zone = ZoneInfo(config.timezone)
+    if not _in_range(slot, zone):
+        return False
     return _in_working_time(slot, config, zone) and not _conflicts(
         slot, _blocked_intervals(busy, config, zone)
     )
@@ -48,9 +66,8 @@ def propose_slot(
     local time after ``now``, and come at most two per day, one in each half of the
     working day, so they are spread out.
     """
-    require_aware(now, "now")
     zone = ZoneInfo(config.timezone)
-    now_utc = now.astimezone(UTC)
+    now_utc = _clamped(now, "now")
     blocked = _blocked_intervals(busy, config, zone)
     notes: list[str] = []
     for candidate in candidates:
@@ -61,7 +78,7 @@ def propose_slot(
 
     if candidates:
         status = SlotStatus.COUNTER_PROPOSAL
-        duration = _utc(candidates[0].end) - _utc(candidates[0].start)
+        duration = _length(candidates[0])
     else:
         status = SlotStatus.NO_VALID_TIME
         duration = timedelta(minutes=config.default_meeting_minutes)
@@ -80,13 +97,16 @@ def search_window(
     From local midnight of the earliest day that matters (a future candidate or the
     first search day) to the end of the last one, padded by the buffer.
     """
-    require_aware(now, "now")
     zone = ZoneInfo(config.timezone)
-    now_utc = now.astimezone(UTC)
+    now_utc = _clamped(now, "now")
     days = _search_days(candidates, now_utc, config, zone)
-    days += [_local_date(c.start, zone) for c in candidates if _utc(c.start) > now_utc]
+    days += [
+        _local_date(c.start, zone)
+        for c in candidates
+        if _in_range(c, zone) and _utc(c.start) > now_utc
+    ]
     if not days:
-        days = [_local_date(now_utc, zone)]
+        days = [min(max(_today(now_utc, zone), _FIRST_DAY), _LAST_DAY)]
     pad = timedelta(minutes=config.buffer_minutes)
     start = _day_start(min(days), zone) - pad
     end = _day_start(max(days) + timedelta(days=1), zone) + pad
@@ -117,18 +137,28 @@ def _blocked_intervals(
     for event in busy:
         if event.transparent:
             continue
-        start, end = _utc(event.start), _utc(event.end)
         if event.all_day:
-            start, end = _whole_local_days(start, end, zone)
+            start, end = _own_days(event, zone)
+        else:
+            start, end = _clamped(event.start), _clamped(event.end)
         blocked.append((start - pad, end + pad))
     return blocked
 
 
-def _whole_local_days(start: datetime, end: datetime, zone: ZoneInfo) -> _Interval:
-    """From the start of the first local day touched to the end of the last one."""
-    first = _local_date(start, zone)
-    last = _local_date(end - timedelta(microseconds=1), zone) if end > start else first
-    return _day_start(first, zone), _day_start(last + timedelta(days=1), zone)
+def _own_days(event: BusyEvent, zone: ZoneInfo) -> _Interval:
+    """An all-day event's own dates, as written, as whole days in ``zone``.
+
+    The dates are read from the event's wall clock in the zone it carries (the calendar's
+    zone for Google events), never from its instants, so a date is the same date here.
+    """
+    require_aware(event.start, "slot and event times")
+    require_aware(event.end, "slot and event times")
+    first, last = event.start.date(), event.end.date()
+    if event.end.time() == time(0) and last > first:
+        last -= _DAY  # the end date is exclusive
+    last = max(first, last)
+    first, last = (min(max(day, _FIRST_DAY - _DAY), _LAST_DAY + _DAY) for day in (first, last))
+    return _day_start(first, zone), _day_start(last + _DAY, zone)
 
 
 def _conflicts(slot: TimeSlot, blocked: list[_Interval]) -> bool:
@@ -143,6 +173,8 @@ def _rejection(
     config: SchedulingConfig,
     zone: ZoneInfo,
 ) -> str | None:
+    if not _in_range(slot, zone):
+        return "is out of range"
     if _utc(slot.start) <= now_utc:
         return "is in the past"
     if not _in_working_time(slot, config, zone):
@@ -159,10 +191,11 @@ def _search_days(
     candidates: list[TimeSlot], now_utc: datetime, config: SchedulingConfig, zone: ZoneInfo
 ) -> list[date]:
     """The days searched for alternatives: from the first candidate's day or today."""
-    first = _local_date(now_utc, zone)
-    if candidates:
+    first = max(_today(now_utc, zone), _FIRST_DAY)
+    if candidates and _in_range(candidates[0], zone):
         first = max(first, _local_date(candidates[0].start, zone))
-    return [first + timedelta(days=offset) for offset in range(config.search_days)]
+    count = min(config.search_days, (_LAST_DAY - first).days + 1)
+    return [first + timedelta(days=offset) for offset in range(max(0, count))]
 
 
 def _alternatives(
@@ -173,7 +206,7 @@ def _alternatives(
     config: SchedulingConfig,
     zone: ZoneInfo,
 ) -> list[TimeSlot]:
-    if config.alternatives <= 0 or duration <= timedelta(0):
+    if config.alternatives <= 0 or not timedelta(0) < duration <= _LONGEST_SLOT:
         return []
     found: list[TimeSlot] = []
     for day in days:
@@ -235,6 +268,9 @@ def _nothing_found(duration: timedelta, days: list[date]) -> str:
 
 
 def _describe(slot: TimeSlot, zone: ZoneInfo) -> str:
+    if not _in_range(slot, zone):  # described as written: converting it could overflow
+        weekday = WEEKDAY_NAMES[slot.start.weekday()][:3]
+        return f"{weekday} {slot.start:%Y-%m-%d %H:%M} {slot.start.tzname()}"
     start, end = slot.start.astimezone(zone), slot.end.astimezone(zone)
     end_text = f"{end:%H:%M}" if end.date() == start.date() else f"{end:%Y-%m-%d %H:%M}"
     weekday = WEEKDAY_NAMES[start.weekday()][:3]
@@ -245,6 +281,39 @@ def _utc(value: datetime) -> datetime:
     """Every instant passes through here, so naive input is refused rather than guessed."""
     require_aware(value, "slot and event times")
     return value.astimezone(UTC)
+
+
+def _clamped(value: datetime, name: str = "slot and event times") -> datetime:
+    """``value`` in UTC, moved into the range the slot finder handles."""
+    require_aware(value, name)
+    try:
+        instant = value.astimezone(UTC)
+    except OverflowError:  # beyond year 9999 or before year 1 once in UTC
+        return _CEILING if value.year > 1 else _FLOOR
+    return min(max(instant, _FLOOR), _CEILING)
+
+
+def _in_range(slot: TimeSlot, zone: ZoneInfo) -> bool:
+    """Whether the slot lies on local days the slot finder can handle without overflow."""
+    try:
+        first, last = _local_date(slot.start, zone), _local_date(slot.end, zone)
+    except OverflowError:
+        return False
+    return first >= _FIRST_DAY and last <= _LAST_DAY
+
+
+def _length(slot: TimeSlot) -> timedelta:
+    """End minus start as elapsed time, for any aware pair (no conversion that can overflow)."""
+    require_aware(slot.start, "slot and event times")
+    require_aware(slot.end, "slot and event times")
+    return (slot.end - _EPOCH) - (slot.start - _EPOCH)
+
+
+def _today(now_utc: datetime, zone: ZoneInfo) -> date:
+    try:
+        return now_utc.astimezone(zone).date()
+    except OverflowError:  # the clamped end of time is already the next year in zone
+        return _LAST_DAY + _DAY
 
 
 def _local_date(value: datetime, zone: ZoneInfo) -> date:
