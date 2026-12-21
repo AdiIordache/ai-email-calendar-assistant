@@ -277,7 +277,7 @@ async def test_mail_to_the_own_address_also_lands_in_the_inbox(gmail: FakeGmail)
 async def test_sending_the_same_message_id_twice_fails_the_test(gmail: FakeGmail) -> None:
     await gmail.send(_mail())
 
-    with pytest.raises(AssertionError, match="reply-1@assistant.example.com"):
+    with pytest.raises(AssertionError, match="duplicate send"):
         await gmail.send(_mail(body_text="second attempt"))
     assert len(gmail.sent) == 1
 
