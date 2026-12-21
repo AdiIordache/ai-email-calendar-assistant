@@ -210,8 +210,8 @@ def test_expected_still_requires_a_slot_for_a_meeting_that_waits_for_approval() 
 def test_expected_reads_the_automatic_and_gated_action_types() -> None:
     expected = _validate(
         _meeting(
-            auto_actions=["APPLY_LABELS"],
-            gated_actions=["CREATE_CALENDAR_EVENT", "SEND_DRAFTED_REPLY"],
+            auto_actions=["apply_labels"],
+            gated_actions=["create_calendar_event", "send_drafted_reply"],
         )
     )
 
@@ -231,17 +231,17 @@ def test_expected_actions_are_optional_for_hand_written_expectations() -> None:
 
 def test_expected_rejects_one_action_list_without_the_other() -> None:
     with pytest.raises(ValidationError, match="auto_actions"):
-        _validate(_expectation(auto_actions=["APPLY_LABELS"]))
+        _validate(_expectation(auto_actions=["apply_labels"]))
 
 
 def test_expected_rejects_a_repeated_action_type() -> None:
     with pytest.raises(ValidationError, match="repeat"):
-        _validate(_expectation(auto_actions=["APPLY_LABELS", "APPLY_LABELS"], gated_actions=[]))
+        _validate(_expectation(auto_actions=["apply_labels", "apply_labels"], gated_actions=[]))
 
 
 def test_expected_rejects_an_unknown_action_type() -> None:
     with pytest.raises(ValidationError):
-        _validate(_expectation(auto_actions=["DELETE_FOREVER"], gated_actions=[]))
+        _validate(_expectation(auto_actions=["delete_forever"], gated_actions=[]))
 
 
 def test_the_sent_date_of_a_case_is_its_date_header() -> None:

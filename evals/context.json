@@ -43,5 +43,10 @@
     {"summary": "1:1 Dana / Jonas", "start": "2027-01-28T11:00:00+01:00", "end": "2027-01-28T11:30:00+01:00"},
     {"summary": "Team stand-up", "start": "2027-01-29T09:30:00+01:00", "end": "2027-01-29T09:45:00+01:00"},
     {"summary": "Sprint demo", "start": "2027-01-29T15:00:00+01:00", "end": "2027-01-29T16:00:00+01:00"}
-  ]
+  ],
+  "policy": {
+    "sales_decline_mode": "auto",
+    "auto_reply_mode": "auto",
+    "require_approval_for_all_sends": false
+  }
 }
