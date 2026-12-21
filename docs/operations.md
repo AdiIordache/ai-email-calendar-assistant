@@ -100,7 +100,7 @@ rely on its name and fields.
 | `late` | answers to a request that was already closed; one notice per request |
 | `ignored`, `ignored_reasons` | messages that need nothing, and their number by reason |
 | `failed` | messages that could not be routed; each was recorded for review |
-| `more` | more messages are waiting for the next poll |
+| `more` | more messages are waiting for the next poll, or one is tried again there |
 | `duration_ms`, `error` | how long the poll took, and why it did not end `ok` |
 
 Alert when no line with `"outcome": "ok"` appeared for several minutes. The line alone is not
@@ -164,8 +164,8 @@ hanging (Temporal UI)? A hanging poll is ended after 3 hours; terminating it is 
 next one starts from the same place.
 
 **A message was routed wrongly or its routing failed.** It has an audit entry with the error. A
-message that cannot be routed is given up on after 5 unexpected errors, or after ending 10 polls,
-so that it does not block the others.
+message that cannot be routed is given up on after 5 unexpected errors, or after failing in 10
+polls. A poll spends at most 2 minutes on one message and then goes on with the others.
 
 ## Private data
 
