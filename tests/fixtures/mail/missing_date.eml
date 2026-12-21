@@ -1,0 +1,9 @@
+From: alerts@monitoring.example
+To: manager@example.com
+Subject: Disk usage above 90%
+Message-ID: <alert-77@monitoring.example>
+Auto-Submitted: auto-generated
+MIME-Version: 1.0
+Content-Type: text/plain; charset=us-ascii
+
+Disk /var on host db-1 is at 93%.
