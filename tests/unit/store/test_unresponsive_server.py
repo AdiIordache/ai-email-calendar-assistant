@@ -140,7 +140,14 @@ async def until_blocked_by(holder: psycopg.AsyncConnection) -> None:
 
 type Call = Callable[[PostgresStore], Awaitable[object]]
 
+
+async def _locked(store: PostgresStore) -> None:
+    async with store.lock("calendar:primary", wait_seconds=WAIT):
+        pass
+
+
 CALLS: dict[str, Call] = {
+    "lock": _locked,
     "get_cursor": lambda s: s.get_cursor(),
     "ledger_begin": lambda s: s.ledger_begin("msg-1:send", "send"),
     "save_approval": lambda s: s.save_approval(approval()),

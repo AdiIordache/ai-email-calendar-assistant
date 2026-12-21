@@ -136,8 +136,7 @@ async def test_two_workers_share_twelve_messages_without_a_duplicate(
         runs.append(run)
     store, gmail = first.world.store, first.world.gmail
 
-    # A second worker on its own connection. It shares the Activities object, and with it the
-    # booking lock; two processes do not (test_qa_booking.py).
+    # A second worker on its own connection, with its own Activities.
     client = await Client.connect(
         temporal.client.service_client.config.target_host, data_converter=pydantic_data_converter
     )
@@ -145,7 +144,7 @@ async def test_two_workers_share_twelve_messages_without_a_duplicate(
         client,
         task_queue=first.task_queue,
         workflows=[EmailWorkflow],
-        activities=first.world.activities.all(),
+        activities=Activities(first.world.deps).all(),
         max_cached_workflows=0,
     )
 
@@ -157,13 +156,12 @@ async def test_two_workers_share_twelve_messages_without_a_duplicate(
             await run.answer(ApprovalVerdict.APPROVE, request_id=request.request_id)
         results = [await run.handle.result() for run in runs]
 
-    # They all asked for the same half hour: one gets it, the others go to the manager.
-    outcomes = [result.outcome for result in results]
-    assert outcomes.count(Outcome.COMPLETED) == 1
-    assert outcomes.count(Outcome.NEEDS_REVIEW) == len(runs) - 1
+    # They all asked for the same half hour: one gets it, the others are offered other times.
+    assert [result.outcome for result in results] == [Outcome.COMPLETED] * len(runs)
     assert len(first.world.calendar.created) == 1
     assert len(gmail.send_keys) == len(set(gmail.send_keys))
-    assert len([mail for mail in gmail.sent if mail.to != MANAGER]) == 1
+    replies = [mail for mail in gmail.sent if mail.to != MANAGER]
+    assert len({mail.to for mail in replies}) == len(replies) == len(runs)
 
 
 # --------------------------------------------------------------------------- open decisions

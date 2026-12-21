@@ -7,6 +7,7 @@ user labels.
 
 from __future__ import annotations
 
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -23,7 +24,12 @@ from assistant.domain.models import (
     NewMessages,
     OutgoingEmail,
     SentMessage,
+    TimeSlot,
 )
+
+# Seconds a caller waits for a named lock (``Store.lock``) before its step fails and is retried:
+# several calendar round trips, and well inside the time limit of one attempt.
+LOCK_WAIT_SECONDS = 15.0
 
 
 class PermanentError(Exception):
@@ -170,4 +176,22 @@ class Store(Protocol):
         Atomic, so replies prepared at the same time cannot exceed the limit together.
         ``key`` names the reply: asking again for one already counted is True and adds nothing.
         """
+        ...
+
+    # meeting times between the decision and the approval request
+    async def hold_slot(self, message_id: str, slot: TimeSlot, until: datetime) -> None:
+        """Hold one time for the message; a later hold of the same message replaces it."""
+        ...
+
+    async def held_slots(self, now: datetime) -> dict[str, TimeSlot]:
+        """The times held at ``now``, by message. A message with an approval request, whatever
+        its status, holds nothing here: the request itself then says what it holds."""
+        ...
+
+    # one at a time, across processes
+    def lock(
+        self, name: str, *, wait_seconds: float = LOCK_WAIT_SECONDS
+    ) -> AbstractAsyncContextManager[None]:
+        """Hold the named lock for the ``async with`` block. TransientError when it does not
+        come free within ``wait_seconds``. A holder that dies releases it."""
         ...

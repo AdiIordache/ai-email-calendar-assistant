@@ -30,6 +30,7 @@ TABLES = (
     "audit",
     "auto_replies",
     "auto_reply_log",
+    "slot_holds",
 )
 
 

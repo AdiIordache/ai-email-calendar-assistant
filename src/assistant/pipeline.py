@@ -41,6 +41,7 @@ from assistant.domain.models import (
     ActionType,
     ApprovalRequest,
     AuditEntry,
+    BusyEvent,
     CalendarEvent,
     Classification,
     Decision,
@@ -71,6 +72,7 @@ from assistant.scheduling.slots import propose_slot, search_window
 from assistant.scheduling.times import resolve_proposed_times
 
 NO_MEETING_DETAILS_NOTE = "no meeting details were extracted from the email"
+HELD_TIME_NOTE = "another meeting that waits for your approval holds a requested time"
 EVENT_SUMMARY_CHARS = 120
 EVENT_LOCATION_CHARS = 200
 AUDIT_TEXT_CHARS = 500
@@ -191,11 +193,13 @@ async def decide(
     now: datetime,
     settings: Settings,
     auto_reply_block: str = AUTO_REPLY_LIMIT_REACHED,
+    held: Sequence[TimeSlot] = (),
 ) -> Decided:
     """Guardrails, then policy; for a meeting the plan still books, the slot search.
 
     ``recently_auto_replied`` means the sender gets no automatic reply now;
-    ``auto_reply_block`` is the phrase that says why.
+    ``auto_reply_block`` is the phrase that says why. ``held`` are times other meetings that
+    wait for approval would take: they count as busy.
 
     The calendar is read once, and only when the plan still holds meeting actions (a
     blocked meeting request is handed to the manager without them). Calendar errors
@@ -210,7 +214,12 @@ async def decide(
     if not _books_a_meeting(plan):
         return Decided(decision=decision, plan=plan, held_back=held_back)
     proposal = await _find_slot(
-        email, decision.meeting, calendar=calendar, now=now, config=settings.scheduling()
+        email,
+        decision.meeting,
+        held,
+        calendar=calendar,
+        now=now,
+        config=settings.scheduling(),
     )
     return Decided(decision=decision, plan=refine_meeting_plan(plan, proposal), proposal=proposal)
 
@@ -250,6 +259,7 @@ def _books_a_meeting(plan: ActionPlan) -> bool:
 async def _find_slot(
     email: Email,
     meeting: MeetingDetails | None,
+    held: Sequence[TimeSlot],
     *,
     calendar: CalendarPort,
     now: datetime,
@@ -270,8 +280,11 @@ async def _find_slot(
             )
         start, end = search_window(candidates, now=now, config=config)
     busy = await calendar.list_events(start, end)
+    waiting = [BusyEvent(start=slot.start, end=slot.end) for slot in held]
     with _dates_in_range():
-        proposal = propose_slot(candidates, busy, now=now, config=config)
+        proposal = propose_slot(candidates, [*busy, *waiting], now=now, config=config)
+        if waiting and propose_slot(candidates, busy, now=now, config=config).slot != proposal.slot:
+            notes = [*notes, HELD_TIME_NOTE]  # the calendar itself shows nothing there
     return proposal.model_copy(update={"notes": [*notes, *proposal.notes]})
 
 

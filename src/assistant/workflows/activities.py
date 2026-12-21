@@ -7,7 +7,6 @@ what to write is decided in ``assistant.pipeline``.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import time
@@ -15,6 +14,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from enum import StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -43,6 +43,7 @@ from assistant.domain.models import (
     ModelUsage,
     Outcome,
     OutgoingEmail,
+    PrimaryLabel,
     ReplyDraft,
     SentMessage,
     Signals,
@@ -82,6 +83,9 @@ _BRIDGE_WAIT_SECONDS = 1800
 _BRIDGE_HEARTBEAT = timedelta(minutes=2)
 _ERROR_CHARS = 500
 _DAY = timedelta(days=1)
+# How long a proposed time stays held while its reply is drafted; then the approval request
+# holds it. A run that never gets to ask gives the time back after this.
+_HOLD = timedelta(minutes=15)
 # Suspicious links kept in history. A finding holds the whole URL, which the sender writes:
 # unbounded, one mail could exceed Temporal's payload limit (2 MB) and never be processed.
 _MAX_FINDINGS = 50
@@ -166,7 +170,8 @@ class Activities:
     def __init__(self, deps: Deps) -> None:
         self._deps = deps
         self._settings = deps.settings
-        self._booking = asyncio.Lock()  # from the look at the calendar to the insert
+        # Held from the look at the calendar to the insert or the hold, across all workers.
+        self._calendar_lock = f"calendar:{deps.settings.google_calendar_id}"
         self._backoff = retry_schedule(deps.settings)
 
     def all(self) -> list[Callable[..., Any]]:
@@ -241,7 +246,8 @@ class Activities:
         async with self._step("decide", email.message_id):
             now = self._deps.clock()
             block = await self._auto_reply_block(email, now)
-            return await pipeline.decide(
+            decide = partial(
+                pipeline.decide,
                 email,
                 signals,
                 classification,
@@ -251,6 +257,15 @@ class Activities:
                 now=now,
                 settings=self._settings,
             )
+            if classification.primary_label is not PrimaryLabel.MEETING_REQUEST:
+                return await decide()
+            # One meeting at a time, so that two requests decided together see each other.
+            async with self._deps.store.lock(self._calendar_lock):
+                decided = await decide(held=await self._held_slots(email.message_id, now))
+                slot = decided.proposal.slot if decided.proposal else None
+                if slot is not None:
+                    await self._deps.store.hold_slot(email.message_id, slot, now + _HOLD)
+            return decided
 
     @activity.defn
     async def draft(
@@ -269,6 +284,18 @@ class Activities:
             if not mail.body_text.strip():
                 raise PermanentError("the model wrote an empty reply")
             return drafted
+
+    async def _held_slots(self, message_id: str, now: datetime) -> list[TimeSlot]:
+        """The times other messages would take: proposed a moment ago, or waiting for the
+        manager's answer. Holds are read first, since a request replaces its hold."""
+        store = self._deps.store
+        held = await store.held_slots(now)
+        slots = [slot for holder, slot in held.items() if holder != message_id]
+        for request in await store.list_approvals(ApprovalStatus.PENDING):
+            event = request.event
+            if event and request.message_id != message_id and request.expires_at > now:
+                slots.append(TimeSlot(start=event.start, end=event.end))
+        return slots
 
     async def _auto_reply_block(self, email: Email, now: datetime) -> str | None:
         """Why this email gets no automatic reply, or None. An address the store refuses
@@ -398,10 +425,13 @@ class Activities:
 
         The slot is checked in the same attempt as the insert, so retries that take an hour
         cannot book over something new. An event this run already created is recognised
-        first: it must not count as a conflict with itself. One booking at a time in this
-        worker: two runs approved together would both find their common slot free.
+        first: it must not count as a conflict with itself. One booking at a time across all
+        workers: two runs approved together would both find their common slot free.
         """
-        async with self._step("book_event") as fields, self._booking:
+        async with (
+            self._step("book_event") as fields,
+            self._deps.store.lock(self._calendar_lock),
+        ):
             request = await self._approved(request_id)
             fields["message_id"] = request.message_id
             event = request.event
