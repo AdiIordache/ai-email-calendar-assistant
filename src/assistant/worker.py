@@ -91,7 +91,7 @@ from assistant.workflows.deps import Deps, build_deps, log_transition
 from assistant.workflows.email_workflow import EmailWorkflow
 from assistant.workflows.poller import PollerActivities, PollInboxWorkflow, PollSummary
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("assistant.worker")  # also when run as a module
 
 # A backlog after an outage must not hit a provider that has just recovered all at once.
 MAX_CONCURRENT_ACTIVITIES = 4
