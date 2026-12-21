@@ -40,9 +40,16 @@ PROMPT_VERSION = "v1"
 
 _WEEKDAYS_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
-# Angle brackets in untrusted text become single guillemets.
+# Angle brackets in untrusted text become single guillemets, and so do the characters that
+# read as one (fullwidth and small forms, CJK, technical and mathematical angle brackets,
+# ornaments, modifier arrowheads), so no look-alike can forge one of our tags.
 LEFT_MARK = "\u2039"
 RIGHT_MARK = "\u203a"
+_LEFT_LOOK_ALIKES = "<\uff1c\ufe64\u2329\u3008\u27e8\u29fc\u2770\u276e\u02c2"
+_RIGHT_LOOK_ALIKES = ">\uff1e\ufe65\u232a\u3009\u27e9\u29fd\u2771\u276f\u02c3"
+_BRACKETS = str.maketrans(
+    {c: LEFT_MARK for c in _LEFT_LOOK_ALIKES} | {c: RIGHT_MARK for c in _RIGHT_LOOK_ALIKES}
+)
 
 MAX_LINKS = 20
 MAX_LIST_ITEMS = 10
@@ -598,13 +605,17 @@ def _unify_newlines(text: str) -> str:
 
 
 def _strip_invisible(text: str) -> str:
-    """Remove control and format characters (zero-width, bidi overrides, BOM), keep \\n and \\t."""
-    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in {"Cc", "Cf"})
+    """Remove control and format characters (zero-width, bidi overrides, BOM) and lone
+    surrogates (which UTF-8 cannot encode, so no request holding one could be sent); keep
+    \\n and \\t."""
+    return "".join(
+        c for c in text if c in "\n\t" or unicodedata.category(c) not in {"Cc", "Cf", "Cs"}
+    )
 
 
 def _neutralise(text: str) -> str:
-    """No tag from the email can open or close one of our blocks."""
-    return text.replace("<", LEFT_MARK).replace(">", RIGHT_MARK)
+    """No tag from the email can open or close one of our blocks, not even a look-alike."""
+    return text.translate(_BRACKETS)
 
 
 def _replace_urls(text: str) -> str:
@@ -630,7 +641,9 @@ def _list_line(items: list[str]) -> str:
 
 
 def _host(url: str) -> str:
-    candidate = url.strip()
+    # Browsers read a backslash in a web URL as a slash: "https://evil.example\@paypal.com"
+    # opens evil.example, while urlsplit would report paypal.com.
+    candidate = url.strip().replace("\\", "/")
     if "://" not in candidate:
         candidate = f"http://{candidate}"
     try:
