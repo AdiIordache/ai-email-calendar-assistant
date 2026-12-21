@@ -26,22 +26,25 @@ _OFFSET = re.compile(r"(?:(?:UTC|GMT)\s*)?([+\-\u2212])\s*(\d{1,2})(?::?(\d{2}))
 _MAX_OFFSET = timedelta(hours=14)
 
 # Checked before IANA names: tzdata also has zones called CET, EET, EST and MST, and the
-# first two observe summer time, which the abbreviation as written does not.
-_ABBREVIATIONS: dict[str, int] = {
-    "CET": 1,
-    "CEST": 2,
-    "EET": 2,
-    "EEST": 3,
-    "GMT": 0,
-    "BST": 1,
-    "EST": -5,
-    "EDT": -4,
-    "CST": -6,
-    "CDT": -5,
-    "MST": -7,
-    "MDT": -6,
-    "PST": -8,
-    "PDT": -7,
+# first two observe summer time, which the abbreviation as written does not. An abbreviation
+# keeps its fixed offset; the home zone only decides whether a note says it is out of season.
+_ABBREVIATIONS: dict[str, tuple[int, str]] = {
+    "CET": (1, "Europe/Berlin"),
+    "MEZ": (1, "Europe/Berlin"),
+    "CEST": (2, "Europe/Berlin"),
+    "MESZ": (2, "Europe/Berlin"),
+    "EET": (2, "Europe/Athens"),
+    "EEST": (3, "Europe/Athens"),
+    "GMT": (0, "Europe/London"),
+    "BST": (1, "Europe/London"),
+    "EST": (-5, "America/New_York"),
+    "EDT": (-4, "America/New_York"),
+    "CST": (-6, "America/Chicago"),
+    "CDT": (-5, "America/Chicago"),
+    "MST": (-7, "America/Denver"),
+    "MDT": (-6, "America/Denver"),
+    "PST": (-8, "America/Los_Angeles"),
+    "PDT": (-7, "America/Los_Angeles"),
 }
 
 
@@ -184,6 +187,11 @@ def _resolve_one(proposal: ProposedTime, context: _Context, notes: list[str]) ->
             f"{phrase} names {WEEKDAY_NAMES[day]} but {start:%Y-%m-%d} is a "
             f"{WEEKDAY_NAMES[start.weekday()]}, dropped"
         )
+    season_note = _season_note(zone, naive_start, phrase)
+    if season_note:
+        notes.append(season_note)
+    if _happens_twice(naive_start, zone):
+        notes.append(f"{phrase}: {_repeated(naive_start, zone)}")
     return TimeSlot(start=start, end=_end(start, zone, proposal, context, phrase, notes))
 
 
@@ -215,6 +223,8 @@ def _end(
                 f"{MAX_DURATION_MINUTES} minutes, used {minutes} minutes"
             )
         else:
+            if naive_end is not None and _happens_twice(naive_end, zone):
+                notes.append(f"the end of {phrase}: {_repeated(naive_end, zone)}")
             return end
     return (start.astimezone(UTC) + timedelta(minutes=minutes)).astimezone(zone)
 
@@ -263,6 +273,21 @@ def _localize(naive: datetime, zone: tzinfo) -> datetime | None:
     return aware
 
 
+def _happens_twice(naive: datetime, zone: tzinfo) -> bool:
+    """True for a local time that a clock change repeats (the hour turned back)."""
+    first = naive.replace(tzinfo=zone, fold=0)
+    second = naive.replace(tzinfo=zone, fold=1)
+    return first.utcoffset() != second.utcoffset() and _localize(naive, zone) is not None
+
+
+def _repeated(naive: datetime, zone: tzinfo) -> str:
+    first = naive.replace(tzinfo=zone, fold=0)
+    return (
+        f"{naive:%Y-%m-%d %H:%M} happens twice in {_zone_label(zone)} (clock change), "
+        f"used the first (UTC{_offset_label(first.utcoffset())})"
+    )
+
+
 # --------------------------------------------------------------------------- time zones
 
 
@@ -284,7 +309,7 @@ def _known_zone(text: str) -> tzinfo | None:
     if upper in ("UTC", "Z"):
         return UTC
     if upper in _ABBREVIATIONS:
-        return timezone(timedelta(hours=_ABBREVIATIONS[upper]), upper)
+        return timezone(timedelta(hours=_ABBREVIATIONS[upper][0]), upper)
     offset = _parse_offset(text)
     if offset is not None:
         return timezone(offset)
@@ -308,6 +333,28 @@ def _parse_offset(text: str) -> timedelta | None:
 @cache
 def _iana_names() -> dict[str, str]:
     return {name.lower(): name for name in available_timezones()}
+
+
+def _season_note(zone: tzinfo, naive: datetime, phrase: str) -> str | None:
+    """A note when an abbreviation names the other season of its home zone ("CET" in July)."""
+    name = zone.tzname(None) if isinstance(zone, timezone) else None
+    if name not in _ABBREVIATIONS:
+        return None
+    hours, home = _ABBREVIATIONS[name]
+    actual = ZoneInfo(home).utcoffset(naive)
+    if actual is None or actual == timedelta(hours=hours):
+        return None
+    return (
+        f"{phrase}: {name} is UTC{_offset_label(timedelta(hours=hours))}, but {home} is on "
+        f"UTC{_offset_label(actual)} on {naive:%Y-%m-%d}; used the time as written in {name}"
+    )
+
+
+def _offset_label(offset: timedelta | None) -> str:
+    seconds = int((offset or timedelta(0)).total_seconds())
+    sign = "-" if seconds < 0 else "+"
+    hours, rest = divmod(abs(seconds), 3600)
+    return f"{sign}{hours:02d}:{rest // 60:02d}"
 
 
 def _zone_label(zone: tzinfo) -> str:

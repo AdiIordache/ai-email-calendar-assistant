@@ -128,7 +128,8 @@ def test_a_stated_end_inside_the_repeated_hour_gives_the_real_length() -> None:
 
     (slot,) = slots
     assert slot.end.astimezone(UTC) - slot.start.astimezone(UTC) == timedelta(minutes=30)
-    assert notes == []
+    assert len(notes) == 2  # the start and the end both happen twice
+    assert all("happens twice" in note for note in notes)
 
 
 @pytest.mark.parametrize(
@@ -466,3 +467,107 @@ def test_a_stated_end_must_give_5_to_480_minutes(end_local: str, kept_end: str |
         assert "'10 until whenever'" in notes[0]
         assert "5 to 480 minutes" in notes[0]
         assert "used 45 minutes" in notes[0]
+
+
+# --------------------------------------------------------------------------------- zone notes
+
+
+@pytest.mark.parametrize(
+    ("zone", "start_local", "offset", "home"),
+    [
+        ("CET", "2026-07-14T10:00", timedelta(hours=1), "Europe/Berlin"),
+        ("MEZ", "2026-07-14T10:00", timedelta(hours=1), "Europe/Berlin"),
+        ("CEST", "2026-01-14T10:00", timedelta(hours=2), "Europe/Berlin"),
+        ("MESZ", "2026-01-14T10:00", timedelta(hours=2), "Europe/Berlin"),
+        ("EET", "2026-07-14T10:00", timedelta(hours=2), "Europe/Athens"),
+        ("GMT", "2026-07-14T10:00", timedelta(0), "Europe/London"),
+        ("BST", "2026-01-14T10:00", timedelta(hours=1), "Europe/London"),
+        ("EST", "2026-07-14T10:00", timedelta(hours=-5), "America/New_York"),
+        ("EST", "2026-03-10T10:00", timedelta(hours=-5), "America/New_York"),  # after 8 March
+        ("CDT", "2026-01-14T10:00", timedelta(hours=-5), "America/Chicago"),
+        ("MST", "2026-07-14T10:00", timedelta(hours=-7), "America/Denver"),
+        ("PST", "2026-07-14T10:00", timedelta(hours=-8), "America/Los_Angeles"),
+    ],
+)
+def test_an_abbreviation_out_of_season_is_kept_as_written_with_a_note(
+    zone: str, start_local: str, offset: timedelta, home: str
+) -> None:
+    slots, notes = resolve(proposal(start_local, zone=zone, phrase=f"10:00 {zone}"))
+
+    (slot,) = slots
+    assert slot.start.utcoffset() == offset
+    assert len(notes) == 1
+    assert f"'10:00 {zone}'" in notes[0]
+    assert home in notes[0]
+    assert "as written" in notes[0]
+
+
+@pytest.mark.parametrize(
+    ("zone", "start_local", "offset"),
+    [
+        ("CET", "2026-01-14T10:00", timedelta(hours=1)),
+        ("MEZ", "2026-01-14T10:00", timedelta(hours=1)),
+        ("CEST", "2026-07-14T10:00", timedelta(hours=2)),
+        ("MESZ", "2026-07-14T10:00", timedelta(hours=2)),
+        ("mesz", "2026-07-14T10:00", timedelta(hours=2)),
+        ("GMT", "2026-01-14T10:00", timedelta(0)),
+        ("EDT", "2026-07-14T10:00", timedelta(hours=-4)),
+        ("EST", "2026-03-06T10:00", timedelta(hours=-5)),  # before 8 March
+        ("PDT", "2026-07-14T10:00", timedelta(hours=-7)),
+    ],
+)
+def test_an_abbreviation_in_season_needs_no_note(
+    zone: str, start_local: str, offset: timedelta
+) -> None:
+    slots, notes = resolve(proposal(start_local, zone=zone))
+
+    assert [s.start.utcoffset() for s in slots] == [offset]
+    assert notes == []
+
+
+@pytest.mark.parametrize(
+    ("start_local", "zone"),
+    [
+        ("2026-10-25T02:30", "Europe/Berlin"),
+        ("2026-11-01T01:30", "America/New_York"),
+        ("2026-04-05T01:45", "Australia/Lord_Howe"),
+    ],
+)
+def test_a_repeated_local_time_is_resolved_to_the_first_with_a_note(
+    start_local: str, zone: str
+) -> None:
+    slots, notes = resolve(proposal(start_local, zone=zone, phrase="early Sunday"))
+
+    assert len(slots) == 1
+    assert len(notes) == 1
+    assert "'early Sunday'" in notes[0]
+    assert "happens twice" in notes[0]
+    assert "used the first" in notes[0]
+
+
+def test_a_repeated_stated_end_gets_its_own_note() -> None:
+    slots, notes = resolve(
+        proposal("2026-10-25T01:30", end_local="2026-10-25T02:30", phrase="Sunday night")
+    )
+
+    (slot,) = slots
+    assert slot.end.astimezone(UTC) - slot.start.astimezone(UTC) == timedelta(hours=1)
+    assert len(notes) == 1
+    assert notes[0].startswith("the end of 'Sunday night'")
+    assert "happens twice" in notes[0]
+
+
+@pytest.mark.parametrize(
+    ("start_local", "zone"),
+    [
+        ("2026-10-25T01:59", "Europe/Berlin"),
+        ("2026-10-25T03:00", "Europe/Berlin"),
+        ("2026-10-25T02:30", "+02:00"),
+        ("2026-10-25T02:30", "UTC"),
+    ],
+)
+def test_times_that_happen_once_get_no_repeat_note(start_local: str, zone: str) -> None:
+    slots, notes = resolve(proposal(start_local, zone=zone))
+
+    assert len(slots) == 1
+    assert notes == []
