@@ -10,13 +10,16 @@ table is emptied before each test.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
+from datetime import datetime
 from typing import Any
 
+import psycopg
 import pytest
 import pytest_asyncio
 
 from assistant.ports import PermanentError, TransientError
 from assistant.resilience import (
+    BreakerMode,
     BreakerStore,
     CircuitBreaker,
     MemoryBreakerStore,
@@ -25,13 +28,36 @@ from assistant.resilience import (
 from assistant.store.migrate import migrate
 from assistant.store.postgres import create_pool
 from tests.unit.resilience.support import (
-    RESET,
-    THRESHOLD,
+    POLICY,
     BreakerFactory,
     FakeClock,
+    ForceMode,
+    StoreKit,
     UnavailableStore,
 )
 from tests.unit.store.support import ScratchSchema, database_url, scratch_schema
+
+# The operator's statement from docs/resilience.md, with the time as a parameter.
+FORCE_MODE_SQL = """
+INSERT INTO circuit_breakers (name, state, mode, updated_at)
+VALUES (%(name)s, 'closed', %(mode)s, %(now)s)
+ON CONFLICT (name) DO UPDATE SET mode = EXCLUDED.mode, updated_at = EXCLUDED.updated_at
+"""
+
+
+def postgres_force(dsn: str) -> ForceMode:
+    async def force(name: str, mode: BreakerMode, now: datetime) -> None:
+        async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as conn:
+            await conn.execute(FORCE_MODE_SQL, {"name": name, "mode": mode.value, "now": now})
+
+    return force
+
+
+def memory_force(store: MemoryBreakerStore) -> ForceMode:
+    async def force(name: str, mode: BreakerMode, now: datetime) -> None:
+        store.set_mode(name, mode, now=now)
+
+    return force
 
 
 @pytest.fixture(scope="session")
@@ -48,23 +74,34 @@ async def breaker_dsn(breaker_schema: ScratchSchema) -> str:
 
 
 @pytest_asyncio.fixture
-async def postgres_breaker_store(breaker_dsn: str) -> AsyncIterator[PostgresBreakerStore]:
+async def postgres_kit(breaker_dsn: str) -> AsyncIterator[StoreKit]:
     pool = await create_pool(breaker_dsn, min_size=2, max_size=4)
     try:
         async with pool.connection() as conn:
             await conn.execute("TRUNCATE circuit_breakers")
-        yield PostgresBreakerStore(pool)
+        yield StoreKit(PostgresBreakerStore(pool), postgres_force(breaker_dsn))
     finally:
         await pool.close()
 
 
 @pytest.fixture(params=["memory", pytest.param("postgres", marks=pytest.mark.postgres)])
-def breaker_store(request: pytest.FixtureRequest) -> BreakerStore:
+def store_kit(request: pytest.FixtureRequest) -> StoreKit:
     """Each store in turn: the behaviour under test must hold for both."""
     if request.param == "memory":
-        return MemoryBreakerStore()
-    postgres: BreakerStore = request.getfixturevalue("postgres_breaker_store")
+        memory = MemoryBreakerStore()
+        return StoreKit(memory, memory_force(memory))
+    postgres: StoreKit = request.getfixturevalue("postgres_kit")
     return postgres
+
+
+@pytest.fixture
+def breaker_store(store_kit: StoreKit) -> BreakerStore:
+    return store_kit.store
+
+
+@pytest.fixture
+def force_mode(store_kit: StoreKit) -> ForceMode:
+    return store_kit.force
 
 
 @pytest_asyncio.fixture(
@@ -102,16 +139,12 @@ def clock() -> FakeClock:
 
 @pytest.fixture
 def make_breaker(breaker_store: BreakerStore, clock: FakeClock) -> BreakerFactory:
-    """Breakers on the store under test: threshold 3, reset 60 s, the fake clock."""
+    """Breakers on the store under test with the test policy and the fake clock."""
 
     def make(
         name: str = "gmail", store: BreakerStore | None = None, **options: Any
     ) -> CircuitBreaker:
-        settings: dict[str, Any] = {
-            "failure_threshold": THRESHOLD,
-            "reset_seconds": RESET,
-            "clock": clock,
-        }
+        settings: dict[str, Any] = {"policy": POLICY, "clock": clock}
         settings.update(options)
         return CircuitBreaker(name, store if store is not None else breaker_store, **settings)
 

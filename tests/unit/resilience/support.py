@@ -5,23 +5,44 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from assistant.ports import PermanentError, TransientError
 from assistant.resilience import (
     Admission,
+    BreakerMode,
+    BreakerPolicy,
     BreakerStatus,
     BreakerStore,
     CircuitBreaker,
-    CircuitState,
+    FailureKind,
+    Transition,
 )
 
 T0 = datetime(2026, 12, 21, 9, 0, tzinfo=UTC)
 THRESHOLD = 3
 RESET = 60.0
 TRIAL_TIMEOUT = 120.0
+POLICY = BreakerPolicy(
+    failure_threshold=THRESHOLD,
+    failure_window_seconds=600.0,
+    reset_seconds=RESET,
+    reset_max_seconds=900.0,
+    endpoint_error_reset_seconds=900.0,
+    trial_timeout_seconds=TRIAL_TIMEOUT,
+)
 
 type BreakerFactory = Callable[..., CircuitBreaker]
+type ForceMode = Callable[[str, BreakerMode, datetime], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class StoreKit:
+    """A store under test and the operator's way of forcing a mode on it."""
+
+    store: BreakerStore
+    force: ForceMode
 
 
 class FakeClock:
@@ -115,9 +136,14 @@ async def status(store: BreakerStore, name: str = "gmail") -> BreakerStatus:
 
 
 async def admit(store: BreakerStore, now: datetime, name: str = "gmail") -> Admission:
-    return await store.admit(
-        name, now=now, reset_seconds=RESET, trial_timeout_seconds=TRIAL_TIMEOUT
-    )
+    return await store.admit(name, now=now, policy=POLICY)
+
+
+def open_period(current: BreakerStatus) -> float:
+    """Seconds from the opening to the end of the open period."""
+    assert current.opened_at is not None
+    assert current.open_until is not None
+    return (current.open_until - current.opened_at).total_seconds()
 
 
 # ---------------------------------------------------------------------------- store doubles
@@ -128,21 +154,30 @@ class UnavailableStore(BreakerStore):
 
     def __init__(self, error: type[TransientError] | type[PermanentError]) -> None:
         self._error = error
+        self.calls = 0
 
     def _fail(self, operation: str) -> Exception:
+        self.calls += 1
         return self._error(f"{operation} failed: OperationalError: the database is down")
 
-    async def admit(
-        self, name: str, *, now: datetime, reset_seconds: float, trial_timeout_seconds: float
-    ) -> Admission:
+    async def admit(self, name: str, *, now: datetime, policy: BreakerPolicy) -> Admission:
         raise self._fail("admit")
 
-    async def record_success(self, name: str, *, now: datetime, was_trial: bool) -> CircuitState:
+    async def record_success(
+        self, name: str, *, now: datetime, was_trial: bool
+    ) -> Transition | None:
         raise self._fail("record_success")
 
     async def record_failure(
-        self, name: str, *, now: datetime, failure_threshold: int, was_trial: bool
-    ) -> CircuitState:
+        self,
+        name: str,
+        *,
+        now: datetime,
+        policy: BreakerPolicy,
+        was_trial: bool,
+        kind: FailureKind = FailureKind.TRANSIENT,
+        wait_seconds: float = 0.0,
+    ) -> Transition | None:
         raise self._fail("record_failure")
 
     async def release_trial(self, name: str, *, now: datetime, trial_started_at: datetime) -> None:
@@ -158,21 +193,31 @@ class DelegatingStore(BreakerStore):
     def __init__(self, inner: BreakerStore) -> None:
         self.inner = inner
 
-    async def admit(
-        self, name: str, *, now: datetime, reset_seconds: float, trial_timeout_seconds: float
-    ) -> Admission:
-        return await self.inner.admit(
-            name, now=now, reset_seconds=reset_seconds, trial_timeout_seconds=trial_timeout_seconds
-        )
+    async def admit(self, name: str, *, now: datetime, policy: BreakerPolicy) -> Admission:
+        return await self.inner.admit(name, now=now, policy=policy)
 
-    async def record_success(self, name: str, *, now: datetime, was_trial: bool) -> CircuitState:
+    async def record_success(
+        self, name: str, *, now: datetime, was_trial: bool
+    ) -> Transition | None:
         return await self.inner.record_success(name, now=now, was_trial=was_trial)
 
     async def record_failure(
-        self, name: str, *, now: datetime, failure_threshold: int, was_trial: bool
-    ) -> CircuitState:
+        self,
+        name: str,
+        *,
+        now: datetime,
+        policy: BreakerPolicy,
+        was_trial: bool,
+        kind: FailureKind = FailureKind.TRANSIENT,
+        wait_seconds: float = 0.0,
+    ) -> Transition | None:
         return await self.inner.record_failure(
-            name, now=now, failure_threshold=failure_threshold, was_trial=was_trial
+            name,
+            now=now,
+            policy=policy,
+            was_trial=was_trial,
+            kind=kind,
+            wait_seconds=wait_seconds,
         )
 
     async def release_trial(self, name: str, *, now: datetime, trial_started_at: datetime) -> None:
@@ -201,10 +246,19 @@ class SlowReleaseStore(DelegatingStore):
 class FailingRecordStore(DelegatingStore):
     """Admits through ``inner`` but fails to record any result."""
 
-    async def record_success(self, name: str, *, now: datetime, was_trial: bool) -> CircuitState:
+    async def record_success(
+        self, name: str, *, now: datetime, was_trial: bool
+    ) -> Transition | None:
         raise TransientError("record_success failed: OperationalError: the database is down")
 
     async def record_failure(
-        self, name: str, *, now: datetime, failure_threshold: int, was_trial: bool
-    ) -> CircuitState:
+        self,
+        name: str,
+        *,
+        now: datetime,
+        policy: BreakerPolicy,
+        was_trial: bool,
+        kind: FailureKind = FailureKind.TRANSIENT,
+        wait_seconds: float = 0.0,
+    ) -> Transition | None:
         raise TransientError("record_failure failed: OperationalError: the database is down")

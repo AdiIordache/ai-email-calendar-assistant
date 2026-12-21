@@ -1,10 +1,11 @@
 """Random interleavings of calls through two breakers ("workers") sharing one store.
 
-Calls stay in flight until a rule finishes them (success, transient failure, timeout,
-permanent error, bug or cancellation), and the clock moves in steps that hit the reset and
-trial-timeout boundaries. Checked after every step:
+Calls stay in flight until a rule finishes them with any outcome (success, transient
+failure, timeout, endpoint error, server-stated wait, refused content, permanent error, bug,
+cancellation), and the clock moves in steps that hit the period, lease and window
+boundaries. Checked after every step:
 
-- no call is admitted while the circuit is open before its reset time;
+- no call is admitted while the circuit is open before its open period ends;
 - no second trial is admitted while the current trial's lease is fresh;
 - a stored lease always belongs to a trial still in flight (none leaks);
 - the stored row is consistent with its state;
@@ -23,9 +24,15 @@ from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
-from assistant.ports import PermanentError, TransientError
+from assistant.ports import (
+    ContentRefusedError,
+    EndpointUnavailableError,
+    PermanentError,
+    TransientError,
+)
 from assistant.resilience import (
     Admission,
+    BreakerPolicy,
     BreakerStatus,
     CircuitBreaker,
     CircuitOpenError,
@@ -33,6 +40,7 @@ from assistant.resilience import (
     MemoryBreakerStore,
 )
 from tests.unit.resilience.support import (
+    POLICY,
     RESET,
     THRESHOLD,
     TRIAL_TIMEOUT,
@@ -42,8 +50,20 @@ from tests.unit.resilience.support import (
 )
 
 NAME = "llm"
-OUTCOMES = ["ok", "transient", "timeout", "permanent", "bug", "cancel"]
-STEPS = [0.0, 0.001, 1.0, 30.0, 59.999, 60.0, 61.0, 119.999, 120.0, 500.0]
+OUTCOMES = [
+    "ok",
+    "transient",
+    "timeout",
+    "endpoint",
+    "retry_after",
+    "long_wait",
+    "refused",
+    "permanent",
+    "bug",
+    "cancel",
+]
+STEPS = [0.0, 0.001, 1.0, 30.0, 59.999, 60.0, 61.0, 119.999, 120.0, 135.0, 600.0, 601.0, 3600.0]
+LONGEST_PERIOD = max(POLICY.reset_max_seconds, POLICY.endpoint_error_reset_seconds, 3600.0)
 
 
 class RecordingStore(DelegatingStore):
@@ -53,12 +73,8 @@ class RecordingStore(DelegatingStore):
         super().__init__(MemoryBreakerStore())
         self.admissions: list[Admission] = []
 
-    async def admit(
-        self, name: str, *, now: datetime, reset_seconds: float, trial_timeout_seconds: float
-    ) -> Admission:
-        admission = await super().admit(
-            name, now=now, reset_seconds=reset_seconds, trial_timeout_seconds=trial_timeout_seconds
-        )
+    async def admit(self, name: str, *, now: datetime, policy: BreakerPolicy) -> Admission:
+        admission = await super().admit(name, now=now, policy=policy)
         self.admissions.append(admission)
         return admission
 
@@ -77,14 +93,7 @@ class BreakerMachine(RuleBasedStateMachine):
         self.clock = FakeClock()
         self.store = RecordingStore()
         self.workers = [
-            CircuitBreaker(
-                NAME,
-                self.store,
-                failure_threshold=THRESHOLD,
-                reset_seconds=RESET,
-                clock=self.clock,
-            )
-            for _ in range(2)
+            CircuitBreaker(NAME, self.store, POLICY, clock=self.clock) for _ in range(2)
         ]
         self.in_flight: list[Call] = []
 
@@ -102,9 +111,9 @@ class BreakerMachine(RuleBasedStateMachine):
         admission = self.store.admissions[-1]
 
         if before is not None and before.state is CircuitState.OPEN:
-            assert before.opened_at is not None
-            if now < before.opened_at + timedelta(seconds=RESET):
-                assert not admission.admitted, "admitted while open before the reset time"
+            assert before.open_until is not None
+            if now < before.open_until:
+                assert not admission.admitted, "admitted while open before the period ended"
         if admission.is_trial and before is not None and before.trial_started_at is not None:
             lease_end = before.trial_started_at + timedelta(seconds=TRIAL_TIMEOUT)
             assert lease_end <= now, "a second trial was admitted while the lease was fresh"
@@ -136,10 +145,16 @@ class BreakerMachine(RuleBasedStateMachine):
         if status.state is CircuitState.CLOSED:
             assert status.consecutive_failures < THRESHOLD
             assert status.opened_at is None
+            assert status.open_until is None
+            assert status.open_seconds is None
             assert status.trial_started_at is None
-        else:
-            assert status.opened_at is not None
-            assert status.consecutive_failures >= THRESHOLD
+            return
+        assert status.opened_at is not None
+        assert status.open_until is not None
+        assert timedelta(0) < status.open_until - status.opened_at
+        assert status.open_until - status.opened_at <= timedelta(seconds=LONGEST_PERIOD)
+        if status.open_seconds is not None:
+            assert RESET <= status.open_seconds <= LONGEST_PERIOD
         if status.state is CircuitState.OPEN:
             assert status.trial_started_at is None
 
@@ -174,6 +189,10 @@ class BreakerMachine(RuleBasedStateMachine):
         errors: dict[str, Exception] = {
             "transient": TransientError("503"),
             "timeout": TimeoutError("read timed out"),
+            "endpoint": EndpointUnavailableError("401 key rejected"),
+            "retry_after": TransientError("429", retry_after_seconds=30),
+            "long_wait": TransientError("429", retry_after_seconds=5000),
+            "refused": ContentRefusedError("content filter"),
             "permanent": PermanentError("400"),
             "bug": ValueError("bug"),
         }
