@@ -34,8 +34,20 @@ def methods(protocol: type) -> list[str]:
     ]
 
 
-def parameters(protocol: type, method: str) -> list[str]:
-    return list(inspect.signature(getattr(protocol, method)).parameters)[1:]
+def parameters(protocol: type, method: str) -> list[inspect.Parameter]:
+    return list(inspect.signature(getattr(protocol, method)).parameters.values())[1:]
+
+
+def sample_arguments(protocol: type, method: str) -> tuple[list[object], dict[str, object]]:
+    """A distinct value for every parameter, keyword-only ones by name."""
+    positional: list[object] = []
+    named: dict[str, object] = {}
+    for parameter in parameters(protocol, method):
+        if parameter.kind is inspect.Parameter.KEYWORD_ONLY:
+            named[parameter.name] = object()
+        else:
+            positional.append(object())
+    return positional, named
 
 
 EVERY_METHOD = [
@@ -83,17 +95,12 @@ async def test_arguments_and_result_pass_unchanged(protocol: type, guard: Any, m
     returns_nothing = inspect.signature(getattr(protocol, method)).return_annotation == "None"
     answer = None if returns_nothing else object()
     inner = Inner(answer)
-    names = parameters(protocol, method)
-    arguments = [object() for _ in names]
+    args, kwargs = sample_arguments(protocol, method)
 
-    result = await getattr(guard(inner, guarding), method)(*arguments)
+    result = await getattr(guard(inner, guarding), method)(*args, **kwargs)
 
     assert result is answer
-    assert len(inner.calls) == 1
-    called, args, kwargs = inner.calls[0]
-    assert called == method
-    received = dict(zip(names, args, strict=False)) | kwargs
-    assert received == dict(zip(names, arguments, strict=True))
+    assert inner.calls == [(method, tuple(args), kwargs)]
     assert (await status(store)).state is CircuitState.CLOSED
 
 
@@ -103,10 +110,10 @@ async def test_errors_pass_unchanged_and_only_transient_ones_count(
     protocol: type, guard: Any, method: str, error: Exception
 ) -> None:
     guarding, store = breaker()
-    arguments = [object() for _ in parameters(protocol, method)]
+    args, kwargs = sample_arguments(protocol, method)
 
     with pytest.raises(type(error)) as raised:
-        await getattr(guard(Inner(error), guarding), method)(*arguments)
+        await getattr(guard(Inner(error), guarding), method)(*args, **kwargs)
 
     assert raised.value is error
     counted = (await status(store)).consecutive_failures
@@ -120,9 +127,9 @@ async def test_an_open_circuit_refuses_every_method(
     guarding, _ = breaker()
     await fail_times(guarding, THRESHOLD)
     inner = Inner("never")
-    arguments = [object() for _ in parameters(protocol, method)]
+    args, kwargs = sample_arguments(protocol, method)
 
     with pytest.raises(CircuitOpenError):
-        await getattr(guard(inner, guarding), method)(*arguments)
+        await getattr(guard(inner, guarding), method)(*args, **kwargs)
 
     assert inner.calls == []

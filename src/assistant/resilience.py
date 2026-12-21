@@ -32,6 +32,7 @@ from assistant.domain.models import (
     OutgoingEmail,
     SentMessage,
 )
+from assistant.google.transport import DEFAULT_TIMEOUT_SECONDS as GOOGLE_CALL_TIMEOUT_SECONDS
 from assistant.llm.factory import build_llm_client
 from assistant.ports import (
     CalendarPort,
@@ -866,8 +867,8 @@ class GuardedGmail(GmailPort):
     async def send(self, mail: OutgoingEmail) -> SentMessage:
         return await self._breaker.call(lambda: self._inner.send(mail))
 
-    async def find_sent(self, rfc822_message_id: str) -> SentMessage | None:
-        return await self._breaker.call(lambda: self._inner.find_sent(rfc822_message_id))
+    async def find_sent(self, key: str, *, thread_id: str | None = None) -> SentMessage | None:
+        return await self._breaker.call(lambda: self._inner.find_sent(key, thread_id=thread_id))
 
 
 class GuardedCalendar(CalendarPort):
@@ -978,9 +979,6 @@ def _failover_reason(error: Exception) -> FailoverReason:
 
 GMAIL, CALENDAR, LLM, LLM_FALLBACK = "gmail", "calendar", "llm", "llm_fallback"
 
-# The Google client library's own socket timeout, which the adapters leave as it is.
-_GOOGLE_CALL_TIMEOUT_SECONDS = 60.0
-
 
 class Breakers(Mapping[str, CircuitBreaker]):
     """The application's breakers by name, for wiring the ports and exposing their state."""
@@ -1014,9 +1012,7 @@ def build_breakers(
     Their state is in the store, so these model breakers and the ones inside
     ``build_resilient_llm`` act as one; each transition is reported by whichever made it.
     """
-    google = BreakerPolicy.from_settings(
-        settings, call_timeout_seconds=_GOOGLE_CALL_TIMEOUT_SECONDS
-    )
+    google = BreakerPolicy.from_settings(settings, call_timeout_seconds=GOOGLE_CALL_TIMEOUT_SECONDS)
     model = _model_policy(settings)
     policies = {GMAIL: google, CALENDAR: google, LLM: model, LLM_FALLBACK: model}
     return Breakers(
