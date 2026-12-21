@@ -61,5 +61,53 @@ eval-combine: ## Compare repeated runs (pass^k): make eval-combine EVAL_NAME=tie
 	uv run python -m evals.run combine --names $(RUNS) --name $(EVAL_NAME) \
 		--report $(EVAL_DIR)-combined.md
 
+# ---------------------------------------------------------------------------- stack
+# The whole system in containers. See docs/running.md. For a second copy on one machine set
+# COMPOSE_PROJECT_NAME and other host ports.
+SCALE ?= 1
+COMPOSE ?= docker compose
+UP_TIMEOUT ?= 300
+
+.PHONY: up down logs ps stack-check reset stack-env
+
+stack-env:
+	@test -f .env || { echo "There is no .env file. Run: cp .env.example .env, then fill in the lines marked REQUIRED (docs/running.md)."; exit 1; }
+	@docker info >/dev/null 2>&1 || { echo "Docker does not answer. Is it installed and running?"; exit 1; }
+
+up: stack-env ## Build and start everything, and wait until it is healthy: make up [SCALE=3]
+	$(COMPOSE) build worker
+	@echo "Checking the configuration"
+	@out="$$($(COMPOSE) run --rm --no-deps -T worker python -m assistant.worker --check 2>&1)"; \
+	if ! grep -q '^ok *configuration' <<<"$$out"; then \
+		grep '^FAILED *configuration' <<<"$$out" || echo "$$out"; \
+		echo "Nothing was started. Correct .env and run make up again."; exit 1; \
+	fi
+	@$(COMPOSE) up -d --remove-orphans --scale worker=$(SCALE) --wait --wait-timeout $(UP_TIMEOUT) || { \
+		echo; $(COMPOSE) ps -a; echo; $(COMPOSE) logs --no-log-prefix --tail 5 migrate worker dashboard; \
+		echo; echo "The stack did not become healthy. See above, and make logs."; exit 1; }
+	@echo
+	@echo "Dashboard:    http://$$($(COMPOSE) port dashboard 8000 | sed 's/127.0.0.1/localhost/')"
+	@echo "Temporal UI:  http://$$($(COMPOSE) port temporal-ui 8080 | sed 's/127.0.0.1/localhost/')"
+	@echo "Test it with make stack-check, follow it with make logs, stop it with make down."
+
+down: ## Stop everything and keep the data
+	$(COMPOSE) down --remove-orphans
+
+logs: ## Follow the logs: make logs [SERVICE=worker]
+	$(COMPOSE) logs --follow --tail 100 $(SERVICE)
+
+ps: ## Show the state of every container
+	$(COMPOSE) ps -a
+
+stack-check: stack-env ## Test the running stack from end to end (read-only)
+	@COMPOSE="$(COMPOSE)" scripts/stack_check.sh
+
+reset: ## Stop everything and delete the data (asks first; YES=1 does not)
+	@if [ "$(YES)" != "1" ]; then \
+		read -r -p "Delete the database: audit trail, approvals, inbox position and workflow history? [y/N] " answer; \
+		[ "$$answer" = "y" ] || { echo "Nothing was deleted."; exit 1; }; \
+	fi
+	$(COMPOSE) down --volumes --remove-orphans
+
 # Cloud deployment targets (deploy, destroy, tunnel, ...) live next to the Terraform code.
 -include deploy/gcp/gcp.mk

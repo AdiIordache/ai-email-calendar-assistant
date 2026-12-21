@@ -1,6 +1,9 @@
 # The whole system: the agent (worker), the dashboard, Temporal (server + UI) and PostgreSQL.
+# Start it with `make up` (docs/running.md). The cloud deployment runs this same file on one VM.
 # The Temporal part follows Temporal's official compose setup (temporalio/samples-server, MIT):
 # the server image plus a one-shot schema job, not the development-only single binary.
+#
+# The memory limits add up to about 3 GB with one worker, so everything fits on a 4 GB machine.
 
 name: email-assistant
 
@@ -10,61 +13,72 @@ x-logging: &logging
     max-size: "10m"
     max-file: "3"
 
+x-locked-down: &locked-down
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: *logging
+
+# Our own image: not root, nothing writable but /tmp.
 x-app: &app
+  <<: *locked-down
   build: .
   image: email-assistant:local
-  env_file:
-    - .env
-  environment:
-    DATABASE_URL: postgresql://assistant:${APP_DB_PASSWORD:-assistant}@postgresql:5432/assistant
-    TEMPORAL_ADDRESS: temporal:7233
-    TEMPORAL_UI_URL: http://localhost:${TEMPORAL_UI_PORT:-8080}
-  logging: *logging
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+
+x-database-url: &database-url postgresql://assistant:${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}@postgresql:5432/assistant
 
 x-temporal-db: &temporal-db
   DB: postgres12
   DB_PORT: "5432"
   POSTGRES_USER: temporal
-  POSTGRES_PWD: ${POSTGRES_PASSWORD:-temporal}
+  POSTGRES_PWD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
   POSTGRES_SEEDS: postgresql
 
 services:
   postgresql:
-    image: postgres:16
+    image: postgres:16.16
     environment:
       POSTGRES_USER: temporal
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-temporal}
-      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-assistant}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/postgres/init-app-db.sh:/docker-entrypoint-initdb.d/10-init-app-db.sh:ro
     ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U temporal"]
+      # Over TCP: while the first start creates the databases, the server already answers on
+      # its Unix socket, but not yet on the network.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "temporal"]
       interval: 5s
       timeout: 5s
-      retries: 60
-      start_period: 10s
+      retries: 12
+      start_period: 60s
     restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 1g
+    security_opt: ["no-new-privileges:true"]
     logging: *logging
 
   temporal-schema:
+    <<: *locked-down
     image: temporalio/admin-tools:1.33.0
     depends_on:
       postgresql:
         condition: service_healthy
     environment:
       <<: *temporal-db
-      SQL_PASSWORD: ${POSTGRES_PASSWORD:-temporal}
+      SQL_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes:
       - ./deploy/temporal:/scripts:ro
     entrypoint: ["/bin/sh"]
     command: /scripts/setup-postgres.sh
-    restart: on-failure:6
-    logging: *logging
+    restart: on-failure:5
 
   temporal:
+    <<: *locked-down
     image: temporalio/server:1.33.0
     depends_on:
       temporal-schema:
@@ -72,20 +86,24 @@ services:
     environment:
       <<: *temporal-db
       BIND_ON_IP: 0.0.0.0
-      NUM_HISTORY_SHARDS: "${NUM_HISTORY_SHARDS:-512}"
+      # At info one start writes 16,000 lines, which hides everything else in `make logs`.
+      LOG_LEVEL: warn
+      NUM_HISTORY_SHARDS: ${NUM_HISTORY_SHARDS:-512}
       DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/dynamicconfig.yaml
     volumes:
       - ./deploy/temporal/dynamicconfig.yaml:/etc/temporal/config/dynamicconfig/dynamicconfig.yaml:ro
     healthcheck:
-      test: ["CMD", "nc", "-z", "localhost", "7233"]
+      test: ["CMD", "nc", "-z", "127.0.0.1", "7233"]
       interval: 5s
       timeout: 3s
-      retries: 60
-      start_period: 30s
+      retries: 12
+      start_period: 60s
     restart: unless-stopped
-    logging: *logging
+    stop_grace_period: 30s
+    mem_limit: 1g
 
   temporal-namespace:
+    <<: *locked-down
     image: temporalio/admin-tools:1.33.0
     depends_on:
       temporal:
@@ -98,9 +116,9 @@ services:
     entrypoint: ["/bin/sh"]
     command: /scripts/create-namespace.sh
     restart: on-failure:5
-    logging: *logging
 
   temporal-ui:
+    <<: *locked-down
     image: temporalio/ui:2.56.1
     depends_on:
       temporal:
@@ -110,17 +128,27 @@ services:
       TEMPORAL_CORS_ORIGINS: http://localhost:${TEMPORAL_UI_PORT:-8080}
     ports:
       - "127.0.0.1:${TEMPORAL_UI_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
     restart: unless-stopped
-    logging: *logging
+    mem_limit: 128m
 
   migrate:
     <<: *app
     depends_on:
       postgresql:
         condition: service_healthy
+    environment:
+      DATABASE_URL: *database-url
     command: ["python", "-m", "assistant.store.migrate"]
     restart: on-failure:5
 
+  # Any number of these may run: `make up SCALE=3`. So no container name and no host port;
+  # the metrics port has no login and stays inside the compose network.
   worker:
     <<: *app
     depends_on:
@@ -128,24 +156,50 @@ services:
         condition: service_completed_successfully
       temporal-namespace:
         condition: service_completed_successfully
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: *database-url
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_API_KEY: ""
+      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+      METRICS_PORT: "9464"
     command: ["python", "-m", "assistant.worker"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9464/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
     restart: unless-stopped
+    # Running steps get 25 seconds to finish (docs/operations.md); Docker's default kills at 10.
+    stop_grace_period: 40s
+    mem_limit: 512m
 
+  # The dashboard has no login, so it gets only what it reads: no Google and no model key.
   dashboard:
     <<: *app
     depends_on:
       migrate:
         condition: service_completed_successfully
+    environment:
+      DATABASE_URL: *database-url
+      MANAGER_TIMEZONE: ${MANAGER_TIMEZONE:-Europe/Berlin}
+      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+      TEMPORAL_UI_URL: ${TEMPORAL_UI_URL:-http://localhost:${TEMPORAL_UI_PORT:-8080}}
+      DASHBOARD_ALLOWED_HOSTS: ${DASHBOARD_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]},dashboard
     command: ["uvicorn", "assistant.dashboard.app:app", "--host", "0.0.0.0", "--port", "8000"]
     ports:
       - "127.0.0.1:${DASHBOARD_PORT:-8000}:8000"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=3)"]
-      interval: 15s
+      # By the service's own name, which stays allowed whatever DASHBOARD_ALLOWED_HOSTS says.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://dashboard:8000/healthz', timeout=3)"]
+      interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 10s
+      retries: 6
+      start_period: 30s
     restart: unless-stopped
+    mem_limit: 256m
 
 volumes:
   pgdata:
