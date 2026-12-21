@@ -74,10 +74,22 @@ class Cli:
 
     def answer(self, folder: Path, replies: dict[str, Reply] | None = None) -> None:
         """Play the answering process: one answer file per request."""
-        for item in all_cases():
-            if (folder / f"{item.case_id}.request.json").exists():
-                data = (replies or {}).get(item.case_id) or perfect_answer(item)
-                (folder / f"{item.case_id}.answer.json").write_text(json.dumps(data), "utf-8")
+        for name, case_id in index(folder).items():
+            item = next(item for item in all_cases() if item.case_id == case_id)
+            data = (replies or {}).get(case_id) or perfect_answer(item)
+            (folder / f"{name}.answer.json").write_text(json.dumps(data), "utf-8")
+
+
+def index(folder: Path) -> dict[str, str]:
+    """Opaque id to case id, as the export wrote it."""
+    path = folder.with_name(f"{folder.name}.index.json")
+    cases: dict[str, str] = json.loads(path.read_text("utf-8"))["cases"]
+    return cases
+
+
+def named(folder: Path, case_id: str, suffix: str) -> Path:
+    opaque = next(name for name, known in index(folder).items() if known == case_id)
+    return folder / f"{opaque}{suffix}"
 
 
 @pytest.fixture
@@ -114,13 +126,13 @@ def test_missing_and_bad_answers_fail_their_cases_only(
     out = tmp_path / "out"
     cli("export", "--out", out)
     cli.answer(out, {IDS[1]: {"primary_label": "TASK"}})
-    (out / f"{IDS[0]}.answer.json").rename(out / "001-typo.answer.json")
+    named(out, IDS[0], ".answer.json").rename(out / "r-typo.answer.json")
     capsys.readouterr()
 
     assert cli("import", "--answers", out, "--model", "m", "--name", "trial") == 1
     printed = capsys.readouterr()
     assert "Failed to answer: 2" in printed.out
-    assert "001-typo.answer.json" in printed.err
+    assert "r-typo.answer.json" in printed.err
     assert [run.error is None for run in cli.saved("trial").cases] == [False, False, True, True]
 
 
@@ -130,11 +142,22 @@ def test_answers_to_an_older_prompt_are_refused(
     out = tmp_path / "out"
     cli("export", "--out", out)
     cli.answer(out)
-    path = out / f"{IDS[0]}.request.json"
+    path = named(out, IDS[0], ".request.json")
     path.write_text(json.dumps(json.loads(path.read_text("utf-8")) | {"prompt_version": "v0"}))
     assert cli("import", "--answers", out, "--model", "m", "--name", "trial") == 2
     assert "v0" in capsys.readouterr().err
     assert not cli.results.exists()
+
+
+def test_an_import_without_its_index_is_refused(
+    cli: Cli, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "out"
+    cli("export", "--out", out)
+    cli.answer(out)
+    (tmp_path / "out.index.json").unlink()
+    assert cli("import", "--answers", out, "--model", "m", "--name", "trial") == 2
+    assert "out.index.json" in capsys.readouterr().err
 
 
 def test_an_import_never_overwrites_a_live_run(cli: Cli, tmp_path: Path) -> None:
@@ -155,11 +178,10 @@ def test_drafts_by_files(cli: Cli, tmp_path: Path, capsys: pytest.CaptureFixture
     cli("import", "--answers", out, "--model", "m", "--name", "trial")
 
     assert cli("export-drafts", "--name", "trial", "--out", drafts) == 0
-    requests = sorted(drafts.glob("*.request.json"))
-    assert [path.name.removesuffix(".request.json") for path in requests] == IDS
-    for path in requests[:3]:
-        answer = path.with_name(path.name.replace(".request.", ".answer."))
-        answer.write_text(json.dumps(GOOD_DRAFT))
+    assert sorted(index(drafts).values()) == IDS
+    assert len(list(drafts.glob("*.request.json"))) == 4
+    for case_id in IDS[:3]:
+        named(drafts, case_id, ".answer.json").write_text(json.dumps(GOOD_DRAFT))
     capsys.readouterr()
 
     options = ("--drafts", "--answers", drafts, "--name", "trial")
@@ -354,6 +376,7 @@ def test_a_bad_environment_is_a_usage_error_that_shows_no_value(
         ("run",),
         ("run", "--name", "../escape"),
         ("run", "--name", ""),
+        ("run", "--name", "tier.index"),
         ("run", "--name", "x", "--concurrency", "0"),
         ("run", "--name", "x", "--max-total-tokens", "-1"),
         ("run", "--name", "x", "--input-usd-per-mtok", "nan", "--output-usd-per-mtok", "1"),
