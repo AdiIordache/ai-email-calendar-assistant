@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% from "_macros.html" import when, badge, label_chips, subject with context %}
+{% block content %}
+<p class="crumb"><a href="/emails">Emails</a></p>
+<h1 class="subject">{{ subject(entry.subject) }}</h1>
+
+<p class="trace">
+{% if trace %}
+<a href="{{ trace }}" rel="noreferrer">Step-by-step trace in the Temporal UI</a>
+{% else %}
+<span class="muted">No Temporal UI address is configured.</span>
+{% endif %}
+</p>
+
+<dl class="fields">
+<dt>From</dt><dd><bdi>{{ display(entry.from_address) }}</bdi></dd>
+<dt>Received</dt><dd>{{ when(entry.received_at) }}</dd>
+<dt>Last updated</dt><dd>{{ when(entry.updated_at) }}</dd>
+<dt>Labels</dt><dd>{{ label_chips(entry) }}</dd>
+<dt>Urgent</dt><dd>{{ "yes" if is_urgent(entry) else "no" }}</dd>
+<dt>Outcome</dt><dd>{{ badge(entry.outcome) }}</dd>
+<dt>Summary</dt><dd>{% if entry.summary %}<bdi class="prose">{{ display(entry.summary) }}</bdi>{% else %}<span class="muted">none</span>{% endif %}</dd>
+<dt>Error</dt><dd>{% if entry.error %}<bdi class="error">{{ display(entry.error) }}</bdi>{% else %}<span class="muted">none</span>{% endif %}</dd>
+<dt>Message id</dt><dd><code><bdi>{{ display(entry.message_id) }}</bdi></code></dd>
+<dt>Thread id</dt><dd><code><bdi>{{ display(entry.thread_id) }}</bdi></code></dd>
+<dt>Workflow id</dt><dd><code><bdi>{{ display(entry.workflow_id) }}</bdi></code></dd>
+</dl>
+
+<section>
+<h2>Actions</h2>
+{% if entry.actions %}
+<div class="table-wrap">
+<table id="actions">
+<thead><tr><th scope="col">Action</th><th scope="col">Mode</th><th scope="col">Status</th><th scope="col">Detail</th></tr></thead>
+<tbody>
+{% for action in entry.actions %}
+<tr>
+<td>{{ action_name(action.type) }}</td>
+<td>{{ action.mode.value }}</td>
+<td>{{ badge(action.status) }}</td>
+<td>{% if action.detail %}<bdi>{{ display(action.detail) }}</bdi>{% else %}<span class="muted">none</span>{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% else %}
+<p class="empty">No actions were planned for this email.</p>
+{% endif %}
+</section>
+
+<section>
+<h2>Model calls</h2>
+{% if entry.model_usage %}
+<div class="table-wrap">
+<table id="model-calls">
+<thead><tr><th scope="col">Purpose</th><th scope="col">Provider</th><th scope="col">Model</th><th scope="col">Prompt version</th><th scope="col" class="num">Input tokens</th><th scope="col" class="num">Output tokens</th><th scope="col" class="num">Latency (ms)</th></tr></thead>
+<tbody>
+{% for call in entry.model_usage %}
+<tr>
+<td><bdi>{{ display(call.purpose) }}</bdi></td>
+<td><bdi>{{ display(call.provider) }}</bdi></td>
+<td><bdi>{{ display(call.model) }}</bdi></td>
+<td><bdi>{{ display(call.prompt_version) }}</bdi></td>
+<td class="num">{{ call.input_tokens }}</td>
+<td class="num">{{ call.output_tokens }}</td>
+<td class="num">{{ call.latency_ms }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% else %}
+<p class="empty">No model calls were made for this email.</p>
+{% endif %}
+</section>
+
+<section>
+<h2>Approval requests</h2>
+{% if approvals %}
+<div class="table-wrap">
+<table id="approval-requests">
+<thead><tr><th scope="col">Status</th><th scope="col">Created ({{ zone.key }})</th><th scope="col">Expires</th><th scope="col">Decided</th></tr></thead>
+<tbody>
+{% for approval in approvals %}
+<tr>
+<td>{{ badge(approval.status) }}</td>
+<td class="nowrap">{{ when(approval.created_at) }}</td>
+<td class="nowrap">{{ when(approval.expires_at) }}</td>
+<td class="nowrap">{% if approval.decided_at %}{{ when(approval.decided_at) }}{% else %}<span class="muted">not yet</span>{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% else %}
+<p class="empty">This email has no approval request.</p>
+{% endif %}
+</section>
+{% endblock %}

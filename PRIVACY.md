@@ -20,6 +20,8 @@ With the consent of the inbox owner (Google OAuth, scopes `gmail.modify` and
 - **Your configured model provider.** The text of an email is sent to the language model you
   configure (Anthropic, OpenAI or Azure OpenAI) to classify it and, where needed, to draft a
   reply. That provider's terms apply to this processing.
+  When a failover model provider is configured (`LLM_FALLBACK_PROVIDER`), the same text may be
+  sent to that second provider while the first one is failing. Leave it empty to use one provider.
 - **Nowhere else.** The project has no analytics, no telemetry and no third-party sharing.
   Links in emails are never opened and attachments are never downloaded.
 

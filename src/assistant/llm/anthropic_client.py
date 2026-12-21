@@ -7,6 +7,7 @@ built with ``max_retries=0`` (the factory does this).
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -16,10 +17,16 @@ from anthropic import AsyncAnthropic
 from anthropic.types import Message, TextBlock
 
 from assistant.domain.models import LLMRequest, LLMResponse, ModelUsage
-from assistant.llm.schema import is_transient_status, output_token_ceiling, parse_json_object
-from assistant.ports import PermanentError, TransientError
+from assistant.llm.errors import QUOTA, status_error
+from assistant.llm.schema import output_token_ceiling, parse_json_object, provider_text
+from assistant.ports import ContentRefusedError, PermanentError, TransientError
 
 PROVIDER = "anthropic"
+# The monthly spend cap (429) and a spend limit the organization set itself (400).
+SPEND_CAP_CODE = "enforced_spend_limit_reached"
+_SPEND_LIMIT = re.compile(
+    r"(?i)\byou have reached your (?:specified )?(?:workspace )?api usage limit"
+)
 
 
 class AnthropicLLMClient:
@@ -53,12 +60,19 @@ class AnthropicLLMClient:
                 output_config={"format": {"type": "json_schema", "schema": request.json_schema}},
             )
         except anthropic.APIConnectionError as exc:  # timeouts included
-            raise TransientError(f"{PROVIDER}: {type(exc).__name__}: {exc.message}") from exc
+            raise TransientError(
+                f"{PROVIDER}: {type(exc).__name__}: {provider_text(exc.message)}"
+            ) from exc
         except anthropic.APIStatusError as exc:
-            error = TransientError if is_transient_status(exc.status_code) else PermanentError
-            raise error(f"{PROVIDER}: HTTP {exc.status_code}: {exc.message}") from exc
+            raise status_error(
+                PROVIDER,
+                exc.status_code,
+                exc.message,
+                exc.response.headers,
+                problem=_problem(exc),
+            ) from exc
         except anthropic.AnthropicError as exc:
-            raise PermanentError(f"{PROVIDER}: {type(exc).__name__}: {exc}") from exc
+            raise PermanentError(f"{PROVIDER}: {type(exc).__name__}: {provider_text(exc)}") from exc
         latency_ms = round((self._clock() - started) * 1000)
 
         data = _answer(message)
@@ -82,6 +96,16 @@ class AnthropicLLMClient:
         )
 
 
+def _problem(exc: anthropic.APIStatusError) -> str | None:
+    """An exhausted spend cap or spend limit, which only a person can lift."""
+    text = exc.api_message or (exc.body if isinstance(exc.body, str) else "")
+    if exc.status_code == 429 and exc.error_code == SPEND_CAP_CODE:
+        return QUOTA
+    if exc.status_code in (400, 429) and _SPEND_LIMIT.search(text):
+        return QUOTA
+    return None
+
+
 def _answer(message: Message) -> dict[str, Any]:
     """The JSON answer; only a turn that ended normally is parsed."""
     match message.stop_reason:
@@ -89,7 +113,9 @@ def _answer(message: Message) -> dict[str, Any]:
             pass
         case "refusal":
             category = message.stop_details.category if message.stop_details else None
-            raise PermanentError(f"{PROVIDER}: the model refused to answer ({category or 'n/a'})")
+            raise ContentRefusedError(
+                f"{PROVIDER}: the model refused to answer ({category or 'n/a'})"
+            )
         case "max_tokens":
             raise PermanentError(f"{PROVIDER}: the answer was truncated at the output limit")
         case "model_context_window_exceeded":
