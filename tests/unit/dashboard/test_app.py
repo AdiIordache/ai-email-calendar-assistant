@@ -225,6 +225,7 @@ def test_two_apps_keep_separate_metrics() -> None:
     assert "assistant_pending_approvals 0.0" in second
 
 
-def test_an_unknown_manager_time_zone_fails_when_the_app_is_built() -> None:
-    with pytest.raises(ZoneInfoNotFoundError):
+def test_an_unknown_manager_time_zone_fails_before_the_first_request() -> None:
+    # Newer settings refuse the zone themselves (a ValueError); otherwise building the app does.
+    with pytest.raises((ZoneInfoNotFoundError, ValueError)):
         create_app(MemoryStore(), settings(manager_timezone="Mars/Olympus_Mons"))
