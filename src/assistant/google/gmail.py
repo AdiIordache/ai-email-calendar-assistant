@@ -128,7 +128,7 @@ def compose_message(mail: OutgoingEmail) -> bytes:
     """The RFC 5322 bytes Gmail sends for ``mail``: a UTF-8 plain-text message.
 
     From and Date are left to Gmail. Raises PermanentError, before anything is built, for
-    a header that could inject lines or add recipients.
+    a header that could inject lines or add recipients, and for text that cannot be encoded.
     """
     recipient_address(mail.to)
     _check_header_value("Subject", mail.subject)
@@ -141,19 +141,19 @@ def compose_message(mail: OutgoingEmail) -> bytes:
     for name, value in mail.extra_headers.items():
         _check_extra_header(name, value)
 
-    message = EmailMessage(policy=email.policy.SMTP)
-    message["To"] = mail.to
-    message["Subject"] = mail.subject
-    message["Message-ID"] = mail.message_id
-    if mail.in_reply_to:
-        message["In-Reply-To"] = mail.in_reply_to
-    if mail.references:
-        message["References"] = " ".join(mail.references)
-    if mail.auto_submitted:
-        message["Auto-Submitted"] = "auto-replied"
-    for name, value in mail.extra_headers.items():
-        message[name] = value
     try:
+        message = EmailMessage(policy=email.policy.SMTP)
+        message["To"] = mail.to
+        message["Subject"] = mail.subject
+        message["Message-ID"] = mail.message_id
+        if mail.in_reply_to:
+            message["In-Reply-To"] = mail.in_reply_to
+        if mail.references:
+            message["References"] = " ".join(mail.references)
+        if mail.auto_submitted:
+            message["Auto-Submitted"] = "auto-replied"
+        for name, value in mail.extra_headers.items():
+            message[name] = value
         message.set_content(mail.body_text, charset="utf-8")
         return message.as_bytes()
     except ValueError as exc:  # e.g. a lone surrogate that UTF-8 cannot encode
