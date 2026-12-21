@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -545,14 +545,17 @@ class PostgresBreakerStore(BreakerStore):
     Each operation is one short READ COMMITTED transaction holding the breaker's row lock,
     so it is atomic across connections and processes. A whole operation is bounded by
     ``timeout_seconds`` here (the server may be unreachable) and each statement also by the
-    server, so a slow database fails fast and the breaker then steps aside. Driver errors
-    become ``TransientError`` or ``PermanentError`` as in the application store.
+    server, so a slow database fails fast and the breaker then steps aside. The server also
+    ends a transaction left idle that long: a worker cut off in the middle of one must not
+    keep the row locked for the others. Driver errors become ``TransientError`` or
+    ``PermanentError`` as in the application store.
     """
 
     def __init__(self, pool: Pool, *, timeout_seconds: float = 2.0) -> None:
         _require(_positive(timeout_seconds), "timeout_seconds must be positive")
         self._pool = pool
         self._timeout = timeout_seconds
+        self._running: set[asyncio.Task[Any]] = set()
 
     async def admit(self, name: str, *, now: datetime, policy: BreakerPolicy) -> Admission:
         return await self._change("admit", name, now, lambda row: _admit(row, now, policy))
@@ -588,18 +591,15 @@ class PostgresBreakerStore(BreakerStore):
         )
 
     async def snapshot(self) -> dict[str, BreakerStatus]:
-        try:
+        async def read() -> list[dict[str, Any]]:
             async with (
-                asyncio.timeout(self._timeout),
                 self._pool.connection(timeout=self._timeout) as conn,
                 conn.cursor(row_factory=dict_row) as cursor,
             ):
                 await cursor.execute(_SELECT_BREAKERS)
-                rows = await cursor.fetchall()
-        except psycopg.Error as exc:
-            raise database_error(exc, "snapshot") from None
-        except TimeoutError:
-            raise self._too_slow("snapshot") from None
+                return await cursor.fetchall()
+
+        rows = await self._bounded("snapshot", read())
         return {row["name"]: _status_from_row(row) for row in rows}
 
     async def _change[R](
@@ -612,16 +612,17 @@ class PostgresBreakerStore(BreakerStore):
         """Apply ``step`` to the locked row, write the row back if it changed."""
         require_text(name=name)
         require_aware(now=now)
-        try:
+
+        async def change() -> R:
             async with (
-                asyncio.timeout(self._timeout),
                 self._pool.connection(timeout=self._timeout) as conn,
                 conn.transaction(),
                 conn.cursor(row_factory=dict_row) as cursor,
             ):
                 await cursor.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
                 await cursor.execute(
-                    "SELECT set_config('statement_timeout', %(timeout)s, true)",
+                    "SELECT set_config('statement_timeout', %(timeout)s, true), "
+                    "set_config('idle_in_transaction_session_timeout', %(timeout)s, true)",
                     {"timeout": f"{max(1, round(self._timeout * 1000))}ms"},
                 )
                 await cursor.execute(_ENSURE_BREAKER, {"name": name, "now": now})
@@ -633,14 +634,35 @@ class PostgresBreakerStore(BreakerStore):
                 updated, result = step(current)
                 if updated != current:
                     await cursor.execute(_WRITE_BREAKER, _row_params(name, updated))
+            return result
+
+        return await self._bounded(operation, change())
+
+    async def _bounded[R](self, operation: str, work: Coroutine[Any, Any, R]) -> R:
+        """Run ``work`` for at most the timeout, then leave it behind to clean up by itself.
+
+        Not ``asyncio.timeout``: that waits until the cancelled work has ended, and psycopg
+        gives a silent server 10 more seconds to confirm the cancellation of a query.
+        """
+        task = asyncio.create_task(work)
+        self._running.add(task)  # keep a reference until it is done
+        task.add_done_callback(self._ended)
+        try:
+            await asyncio.wait({task}, timeout=self._timeout)
+            if not task.done():
+                raise TransientError(
+                    f"{operation}: no answer from the database in {self._timeout:g} s"
+                )
+            return task.result()
         except psycopg.Error as exc:
             raise database_error(exc, operation) from None
-        except TimeoutError:
-            raise self._too_slow(operation) from None
-        return result
+        finally:
+            task.cancel()  # does nothing once it is done
 
-    def _too_slow(self, operation: str) -> TransientError:
-        return TransientError(f"{operation}: no answer from the database in {self._timeout:g} s")
+    def _ended(self, task: asyncio.Task[Any]) -> None:
+        self._running.discard(task)
+        if not task.cancelled():
+            task.exception()  # seen: an abandoned operation's error is not news
 
 
 def _status_from_row(row: dict[str, Any]) -> BreakerStatus:
@@ -721,7 +743,7 @@ class CircuitBreaker:
         self._clock = clock
         self._on_change = on_change
         self._last_store_warning: datetime | None = None
-        self._releases: set[asyncio.Task[None]] = set()
+        self._bookkeeping: set[asyncio.Task[Any]] = set()
 
     @property
     def name(self) -> str:
@@ -734,8 +756,12 @@ class CircuitBreaker:
     async def call[T](self, fn: Callable[[], Awaitable[T]]) -> T:
         now = self._now()
         admission: Admission | None = None
+        admitting = self._start(self._store.admit(self._name, now=now, policy=self._policy))
         try:
-            admission = await self._store.admit(self._name, now=now, policy=self._policy)
+            admission = await asyncio.shield(admitting)
+        except asyncio.CancelledError:
+            self._start(self._decline(admitting))
+            raise
         except (TransientError, PermanentError) as exc:
             self._store_failed(now, exc)
         if admission is None:  # fail open: the breaker must not be the cause of an outage
@@ -748,19 +774,21 @@ class CircuitBreaker:
             result = await fn()
         except asyncio.CancelledError:
             if lease is not None:
-                await self._release_shielded(lease)
+                await asyncio.shield(self._start(self._release(lease)))
             raise
         except _DEPENDENCY_FAILURES as exc:
-            await self._record_failure(exc, was_trial=admission.is_trial)
+            await asyncio.shield(
+                self._start(self._record_failure(exc, was_trial=admission.is_trial))
+            )
             raise
         except PermanentError:  # the dependency answered: the request was the problem
-            await self._record_success(was_trial=admission.is_trial)
+            await asyncio.shield(self._start(self._record_success(was_trial=admission.is_trial)))
             raise
         except Exception:  # a bug, not evidence about the dependency
             if lease is not None:
-                await self._release(lease)
+                await asyncio.shield(self._start(self._release(lease)))
             raise
-        await self._record_success(was_trial=admission.is_trial)
+        await asyncio.shield(self._start(self._record_success(was_trial=admission.is_trial)))
         return result
 
     def _now(self) -> datetime:
@@ -795,12 +823,24 @@ class CircuitBreaker:
             return
         self._report(transition)
 
-    async def _release_shielded(self, lease: datetime) -> None:
-        """Give the lease back even if the cancelled caller is cancelled again meanwhile."""
-        release = asyncio.create_task(self._release(lease))
-        self._releases.add(release)  # keep a reference until it is done
-        release.add_done_callback(self._releases.discard)
-        await asyncio.shield(release)
+    def _start[R](self, work: Coroutine[Any, Any, R]) -> asyncio.Task[R]:
+        """Run a store operation as a task of its own. Awaited through ``asyncio.shield`` it
+        finishes even if the caller is cancelled meanwhile, so no trial's lease is left behind."""
+        task = asyncio.create_task(work)
+        self._bookkeeping.add(task)  # keep a reference until it is done
+        task.add_done_callback(self._bookkeeping.discard)
+        return task
+
+    async def _decline(self, admitting: asyncio.Task[Admission]) -> None:
+        """The caller was cancelled while asking: give back the lease it may have been given."""
+        try:
+            admission = await admitting
+        except (TransientError, PermanentError) as exc:
+            self._store_failed(self._now(), exc)
+            return
+        self._report(admission.transition)
+        if admission.trial_started_at is not None:
+            await self._release(admission.trial_started_at)
 
     async def _release(self, lease: datetime) -> None:
         now = self._now()
