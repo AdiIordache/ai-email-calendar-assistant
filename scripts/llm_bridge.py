@@ -45,6 +45,7 @@ def main(argv: list[str] | None = None) -> int:
 async def run(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
+        _check_folders(args)
         dsn = Settings().database_url
         async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as conn:
             match args.command:
@@ -61,6 +62,14 @@ async def run(argv: list[str] | None = None) -> int:
     except psycopg.Error as exc:
         print(f"error: cannot use the database: {exc}", file=sys.stderr)
     return 1
+
+
+def _check_folders(args: argparse.Namespace) -> None:
+    """Folder mistakes are reported before the database is touched."""
+    if args.command == "answer-dir" and not args.dir.is_dir():
+        raise PermanentError(f"--dir {args.dir} is not a folder")
+    if args.command == "pending" and args.out.exists() and not args.out.is_dir():
+        raise PermanentError(f"--out {args.out} exists and is not a folder")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -117,10 +126,13 @@ async def _status(conn: Connection) -> int:
 
 
 def _write_requests(out: Path, pending: list[PendingRequest]) -> None:
-    out.mkdir(parents=True, exist_ok=True)
-    for item in pending:
-        text = json.dumps(item.to_json(), indent=2, ensure_ascii=False)
-        (out / f"{item.id}.json").write_text(text + "\n", encoding="utf-8")
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        for item in pending:
+            text = json.dumps(item.to_json(), indent=2, ensure_ascii=False)
+            (out / f"{item.id}.json").write_text(text + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise PermanentError(f"cannot write to {out}: {exc.strerror or exc}") from exc
 
 
 def _read_answer(path: Path) -> dict[str, Any]:
