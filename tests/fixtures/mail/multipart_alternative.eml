@@ -1,0 +1,28 @@
+From: "Clara Weber" <clara.weber@partner.example>
+To: manager@example.com
+Subject: Quarterly report draft
+Date: Thu, 05 Dec 2024 09:00:00 +0100
+Message-ID: <alt-55@partner.example>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alt-boundary"
+
+--alt-boundary
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Hi,
+
+the draft of the quarterly report is ready: https://docs.partner.example/q4-dra=
+ft
+
+Could you review it by Monday?
+
+Clara
+--alt-boundary
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+<html><body><p>Hi,</p><p>the draft of the quarterly report is <a href=3D"htt=
+ps://docs.partner.example/q4-draft">ready</a>.</p><p>Could you review it by=
+ Monday?</p><p>Clara</p></body></html>
+--alt-boundary--

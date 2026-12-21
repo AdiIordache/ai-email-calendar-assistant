@@ -1,0 +1,22 @@
+Received: from mail.example.org (mail.example.org [192.0.2.20])
+        by mx.google.com; Wed, 04 Dec 2024 08:15:02 -0800 (PST)
+From: Ben Ortiz <ben.ortiz@example.org>
+Reply-To: Ben Ortiz <Ben@Example.org>
+To: manager@example.com
+Subject: Re: Project kickoff
+Date: Wed, 04 Dec 2024 17:15:00 +0100
+Message-ID: <reply-3@mail.example.org>
+In-Reply-To: <kickoff-2@example.com>
+References: <kickoff-1@example.com>
+ <kickoff-2@example.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Monday works for me, see you at 10.
+
+On Tue, Dec 3, 2024 at 9:00 AM Manager <manager@example.com> wrote:
+> Shall we start the project on Monday at 10:00?
+>
+> Best,
+> M

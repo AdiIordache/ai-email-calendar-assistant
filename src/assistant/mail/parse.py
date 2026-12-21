@@ -1,0 +1,445 @@
+"""Turn a raw RFC 822 message into the ``Email`` snapshot the rest of the system uses.
+
+Pure and deterministic: no I/O, no clock. Broken or hostile mail degrades to whatever
+could be read; the only error is a message without any usable date.
+"""
+
+from __future__ import annotations
+
+import codecs
+import email
+import email.policy
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.errors import HeaderParseError
+from email.header import decode_header, make_header
+from email.message import EmailMessage, Message
+from email.parser import BytesParser
+from email.utils import getaddresses, parsedate_to_datetime
+
+from bs4 import BeautifulSoup, NavigableString, PageElement, Tag
+
+from assistant.domain.models import Email, Link
+from assistant.ports import PermanentError
+
+_POLICY = email.policy.default
+
+_FOLD = re.compile(r"\r?\n")
+# Everything str.splitlines() breaks on. Kept out of header values so the "\n"-joined
+# header map has exactly one line per header occurrence.
+_LINE_BREAKS = re.compile(r"[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]+")
+_MESSAGE_ID = re.compile(r"<[^<>\s]+>")
+
+
+def parse_rfc822(
+    raw: bytes,
+    *,
+    message_id: str,
+    thread_id: str,
+    label_ids: list[str],
+    internal_date: datetime | None = None,
+) -> Email:
+    """Parse a raw message (Gmail ``format=raw``) into an Email.
+
+    ``internal_date`` (Gmail's receive time) is used when the Date header is missing or
+    unparseable; with neither, PermanentError is raised. Nothing else raises.
+    """
+    if internal_date is not None and internal_date.utcoffset() is None:
+        raise ValueError("internal_date must be timezone-aware")
+    msg = _parse_message(raw)
+    date = _header_date(msg) or internal_date
+    if date is None:
+        raise PermanentError("message has no usable Date header and no internal date")
+    senders = _addresses(msg, "From")
+    from_name, from_address = senders[0] if senders else ("", "")
+    reply_to = _addresses(msg, "Reply-To")
+    body = _read_body(msg)
+    return Email(
+        message_id=message_id,
+        thread_id=thread_id,
+        rfc822_message_id=_one_line(_first(msg, "Message-ID")).strip() or None,
+        references=_references(msg),
+        from_name=from_name or None,
+        from_address=from_address,
+        reply_to=reply_to[0][1] if reply_to else None,
+        to=[address for _, address in _addresses(msg, "To")],
+        cc=[address for _, address in _addresses(msg, "Cc")],
+        subject=_decoded("Subject", _first(msg, "Subject")).strip(),
+        date=date,
+        body_text=body.text,
+        links=body.links,
+        attachment_names=body.attachment_names,
+        headers=_header_map(msg),
+        label_ids=list(label_ids),
+    )
+
+
+def _parse_message(raw: bytes) -> EmailMessage:
+    try:
+        return email.message_from_bytes(raw, policy=_POLICY)
+    except RecursionError:
+        # MIME nesting deeper than the stdlib parser can follow: keep the headers only.
+        return BytesParser(policy=_POLICY).parsebytes(raw, headersonly=True)
+
+
+def _safely[T](read: Callable[[], T], fallback: T) -> T:
+    """Call a stdlib accessor that parses headers, which raises on some hostile input."""
+    try:
+        return read()
+    except Exception:  # the stdlib header parser raises assorted error types
+        return fallback
+
+
+# --------------------------------------------------------------------------- headers
+
+
+def _raw_values(msg: Message, name: str) -> list[str]:
+    """Unfolded, undecoded values of every ``name`` header, in order of appearance."""
+    wanted = name.lower()
+    return [_FOLD.sub("", str(value)) for key, value in msg.raw_items() if key.lower() == wanted]
+
+
+def _first(msg: Message, name: str) -> str:
+    values = _raw_values(msg, name)
+    return values[0] if values else ""
+
+
+def _header_map(msg: Message) -> dict[str, str]:
+    grouped: dict[str, list[str]] = {}
+    for name, value in msg.raw_items():
+        grouped.setdefault(name.lower(), []).append(_decoded(name, _FOLD.sub("", str(value))))
+    return {name: "\n".join(values) for name, values in grouped.items()}
+
+
+def _decoded(name: str, raw: str) -> str:
+    """A header value as text on one line, with RFC 2047 encoded words decoded."""
+    value = _safely(lambda: str(_POLICY.header_factory(name, raw)), None)
+    return _one_line(_decode_words(raw) if value is None else value)
+
+
+def _decode_words(raw: str) -> str:
+    """Fallback RFC 2047 decoding; the raw text when even that fails."""
+    try:
+        return str(make_header(decode_header(raw)))
+    except (HeaderParseError, LookupError, ValueError):
+        return raw
+
+
+def _one_line(text: str) -> str:
+    return _LINE_BREAKS.sub(" ", _clean(text))
+
+
+def _clean(text: str) -> str:
+    """Proper text from parser output: undecodable bytes (kept by the parser as surrogate
+    escapes) are read as UTF-8 with replacement, and NUL characters are dropped."""
+    try:
+        data = text.encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:
+        data = text.encode("utf-8", "replace")
+    return data.decode("utf-8", "replace").replace("\x00", "")
+
+
+def _addresses(msg: Message, name: str) -> list[tuple[str, str]]:
+    """(display name, lower-cased address) for each address in every ``name`` header."""
+    pairs: list[tuple[str, str]] = []
+    for raw in _raw_values(msg, name):
+        for display_name, address in _header_addresses(name, raw):
+            cleaned = _one_line(address).strip().lower()
+            if cleaned:
+                pairs.append((_one_line(display_name).strip(), cleaned))
+    return pairs
+
+
+def _header_addresses(name: str, raw: str) -> list[tuple[str, str]]:
+    """Addresses as the stdlib parser reads them; the legacy parser when that one fails."""
+    parsed: list[tuple[str, str]] | None = _safely(
+        lambda: [
+            (a.display_name, a.addr_spec) for a in _POLICY.header_factory(name, raw).addresses
+        ],
+        None,
+    )
+    if parsed is None:
+        return [(_decode_words(display_name), a) for display_name, a in getaddresses([raw])]
+    return parsed
+
+
+def _references(msg: Message) -> list[str]:
+    for name in ("References", "In-Reply-To"):
+        value = _one_line(_first(msg, name))
+        ids = _MESSAGE_ID.findall(value) or value.split()
+        if ids:
+            return ids
+    return []
+
+
+def _header_date(msg: Message) -> datetime | None:
+    value = _first(msg, "Date").strip()
+    if not value:
+        return None
+    try:
+        parsed = parsedate_to_datetime(value)
+    except (ValueError, TypeError, OverflowError, IndexError):
+        return None
+    return parsed if parsed.utcoffset() is not None else parsed.replace(tzinfo=UTC)
+
+
+# --------------------------------------------------------------------------- body
+
+
+@dataclass(frozen=True)
+class _Body:
+    text: str
+    links: list[Link]
+    attachment_names: list[str]
+
+
+def _read_body(msg: EmailMessage) -> _Body:
+    """Text, links and attachment names. The text is the text/plain body, or the readable
+    text of the HTML body when there is no plain text. Links are the HTML anchors plus the
+    bare URLs in that text. Attachments contribute their filenames only."""
+    leaves = _leaf_parts(msg)
+    plain = _text_part(leaves, "text/plain")
+    html = _text_part(leaves, "text/html")
+    text = _normalise_plain(_part_text(plain)) if plain is not None else ""
+    anchors: list[Link] = []
+    bare_urls = _bare_urls(text)
+    if html is not None:
+        rendering = _render(_visible_soup(_part_text(html)))
+        anchors = rendering.anchors
+        if not text:
+            text, bare_urls = rendering.text, rendering.unlinked_urls
+    names = [
+        name
+        for part in leaves
+        if part is not plain and part is not html and (name := _filename(part))
+    ]
+    links = _unique([*anchors, *(Link(url=url) for url in bare_urls)])
+    return _Body(text=text, links=links[:_MAX_LINKS], attachment_names=names)
+
+
+def _leaf_parts(msg: EmailMessage) -> list[EmailMessage]:
+    """Non-multipart parts in document order. Attached messages count as leaves: they are
+    never opened."""
+    leaves: list[EmailMessage] = []
+    stack: list[EmailMessage] = [msg]
+    while stack:
+        part = stack.pop()
+        children = part.get_payload()
+        if _content_type(part).startswith("multipart/") and isinstance(children, list):
+            stack.extend(reversed([child for child in children if isinstance(child, EmailMessage)]))
+        else:
+            leaves.append(part)
+    return leaves
+
+
+def _content_type(part: EmailMessage) -> str:
+    return _safely(part.get_content_type, "application/octet-stream")
+
+
+def _text_part(leaves: list[EmailMessage], content_type: str) -> EmailMessage | None:
+    """The first inline part of this type; text attachments are never the body."""
+    for part in leaves:
+        if _content_type(part) == content_type and not _safely(part.is_attachment, True):
+            return part
+    return None
+
+
+def _part_text(part: EmailMessage) -> str:
+    payload = _safely(lambda: part.get_payload(decode=True), None)
+    if not isinstance(payload, bytes):
+        return ""
+    return _decode_bytes(payload, _safely(part.get_content_charset, None))
+
+
+def _decode_bytes(data: bytes, charset: str | None) -> str:
+    """Decode with the declared charset; never fails.
+
+    Unknown, missing and non-text charsets fall back to UTF-8, and so does ASCII, because
+    UTF-8 mislabelled as ASCII is common and UTF-8 is a superset of it.
+    """
+    try:
+        codec = codecs.lookup(charset or "utf-8").name
+        return data.decode("utf-8" if codec == "ascii" else codec, "replace")
+    except (LookupError, ValueError):  # unknown or non-text codec, or one without "replace"
+        return data.decode("utf-8", "replace")
+
+
+def _normalise_plain(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "").strip()
+
+
+def _filename(part: EmailMessage) -> str:
+    name = _safely(part.get_filename, None)
+    return _one_line(name).strip() if name else ""
+
+
+# --------------------------------------------------------------------------- links
+
+_MAX_LINKS = 50
+_BARE_URL = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
+_SENTENCE_PUNCTUATION = ".,;:!?"
+_OPENERS = {")": "(", "]": "["}
+
+
+def _bare_urls(text: str) -> list[str]:
+    urls = []
+    for match in _BARE_URL.finditer(text):
+        url = _trim_url(match.group())
+        if url.partition("://")[2]:
+            urls.append(url)
+    return urls
+
+
+def _trim_url(url: str) -> str:
+    """Drop punctuation that ends the sentence rather than the URL; a closing bracket stays
+    when the URL also contains its opener, as in .../Foo_(bar)."""
+    while url:
+        last = url[-1]
+        unbalanced = last in _OPENERS and url.count(last) > url.count(_OPENERS[last])
+        if last not in _SENTENCE_PUNCTUATION and not unbalanced:
+            break
+        url = url[:-1]
+    return url
+
+
+def _unique(links: list[Link]) -> list[Link]:
+    """Links without repeats of the same (url, text), in first-seen order."""
+    seen: set[tuple[str, str]] = set()
+    unique = []
+    for link in links:
+        if (link.url, link.text) not in seen:
+            seen.add((link.url, link.text))
+            unique.append(link)
+    return unique
+
+
+# --------------------------------------------------------------------------- html
+
+# Never rendered as text.
+_DROPPED_TAGS = ["head", "script", "style", "template", "title"]
+# Rendered on their own lines.
+_BLOCK_TAGS = [
+    "address", "article", "aside", "blockquote", "dd", "div", "dl", "dt", "fieldset",
+    "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header",
+    "hr", "li", "main", "nav", "ol", "p", "pre", "section", "table", "td", "th", "tr", "ul",
+]  # fmt: skip
+# Inline styles that hide an element, matched on the lower-cased style without whitespace.
+_ZERO = r"(?:0+(?:\.0*)?|\.0+)"
+_HIDDEN_STYLE = re.compile(
+    rf"(?:^|;)(?:display:none|visibility:hidden|opacity:{_ZERO}|font-size:{_ZERO}(?:[a-z]+|%)?)"
+    r"(?:!important)?(?:;|$)"
+)
+_WHITESPACE = re.compile(r"\s+")
+
+
+def _visible_soup(html: str) -> BeautifulSoup:
+    """Parsed HTML without what a reader never sees: scripts, styles, the head and hidden
+    elements. Hidden text is a common way to smuggle instructions to a model."""
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in [*soup.find_all(_DROPPED_TAGS), *soup.find_all(_is_hidden)]:
+        if not tag.decomposed:
+            tag.decompose()
+    return soup
+
+
+def _is_hidden(tag: Tag) -> bool:
+    if tag.has_attr("hidden"):
+        return True
+    style = tag.get("style")
+    if not isinstance(style, str):
+        return False
+    return _HIDDEN_STYLE.search(_WHITESPACE.sub("", style).lower()) is not None
+
+
+@dataclass(frozen=True)
+class _Rendering:
+    """What a reader of an HTML body sees."""
+
+    text: str
+    anchors: list[Link]
+    unlinked_urls: list[str]  # URLs written as text outside anchors; mail clients link them
+
+
+def _render(soup: BeautifulSoup) -> _Rendering:
+    """Text, anchors and unlinked URLs of the HTML, in one pass over the tree.
+
+    One line per block element or <br>; whitespace in the source, line breaks included,
+    collapses to a space. An anchor's text runs until it ends or the next anchor starts,
+    because browsers never nest anchors. Iterative and linear on purpose: hostile mail can
+    nest elements far deeper than the recursion limit.
+    """
+    chunks: list[str] = []
+    anchors: list[Link] = []
+    urls: list[str] = []
+    open_anchor: tuple[Tag, str, int] | None = None  # element, href, index of its first chunk
+    stack: list[tuple[PageElement, bool]] = [(soup, False)]
+    while stack:
+        node, leaving = stack.pop()
+        if isinstance(node, Tag):
+            if node.name in _BLOCK_TAGS or node.name == "br":
+                chunks.append("\n")
+            if node.name == "a" and open_anchor and (not leaving or open_anchor[0] is node):
+                _, href, start = open_anchor
+                anchors.extend(_anchor_link(href, chunks[start:]))
+                open_anchor = None
+            if not leaving:
+                target = node.get("href") if node.name == "a" else None
+                if isinstance(target, str):
+                    open_anchor = (node, target, len(chunks))
+                stack.append((node, True))
+                stack.extend((child, False) for child in reversed(node.contents))
+        elif type(node) is NavigableString:  # not comments, doctypes or CDATA
+            chunks.append(_WHITESPACE.sub(" ", node))
+            if open_anchor is None:
+                urls.extend(_bare_urls(node))
+    lines = (line.strip() for line in "".join(chunks).split("\n"))
+    return _Rendering(
+        text="\n".join(line for line in lines if line), anchors=anchors, unlinked_urls=urls
+    )
+
+
+def _anchor_link(href: str, chunks: list[str]) -> list[Link]:
+    """The anchor as a link, or nothing for an empty or mailto: target."""
+    url = href.strip()
+    if not url or url.lower().startswith("mailto:"):
+        return []
+    return [Link(url=url, text=" ".join("".join(chunks).split()))]
+
+
+# --------------------------------------------------------------------------- quoted replies
+
+# A line that opens quoted history: "On ... wrote:", "Am ... schrieb ...:" or an Outlook
+# separator. "On" and "Am" are matched case-sensitively so ordinary sentences don't match.
+_QUOTE_HEADER = re.compile(
+    r"(?:On\s.+\swrote:"
+    r"|Am\s.+\sschrieb\b.*:"
+    r"|-{2,}\s*(?i:original message|ursprüngliche nachricht)\s*-{2,})\s*"
+)
+# Mail clients wrap long attribution lines; such a line starts like this.
+_ATTRIBUTION_START = re.compile(r"(?:On|Am)\s")
+
+
+def strip_quoted_reply(body_text: str) -> str:
+    """The text above the first quoted block, right-stripped; unchanged if nothing is quoted.
+
+    Used to trim history from replies (approval answers, prompt budget).
+    """
+    lines = body_text.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        following = lines[index + 1] if index + 1 < len(lines) else ""
+        if _opens_quote(line, following):
+            return "".join(lines[:index]).rstrip()
+    return body_text
+
+
+def _opens_quote(line: str, following: str) -> bool:
+    if line.startswith(">"):
+        return True
+    text = line.strip()
+    if _QUOTE_HEADER.fullmatch(text):
+        return True
+    return bool(
+        _ATTRIBUTION_START.match(text) and _QUOTE_HEADER.fullmatch(f"{text} {following.strip()}")
+    )

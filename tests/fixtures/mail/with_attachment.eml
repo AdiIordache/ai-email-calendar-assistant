@@ -1,0 +1,47 @@
+From: Accounts <accounts@supplier.example>
+To: manager@example.com
+Subject: Invoice 2024-117
+Date: Fri, 06 Dec 2024 08:30:00 +0100
+Message-ID: <invoice-117@supplier.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mixed-boundary"
+
+This is a multi-part message in MIME format.
+
+--mixed-boundary
+Content-Type: multipart/alternative; boundary="alt-boundary"
+
+--alt-boundary
+Content-Type: text/plain; charset=utf-8
+
+Dear customer,
+
+please find attached invoice 2024-117 for December.
+
+Kind regards
+Supplier Accounts
+--alt-boundary
+Content-Type: text/html; charset=utf-8
+
+<p>Dear customer,</p><p>please find attached invoice 2024-117 for December.</p><p>Kind regards<br>Supplier Accounts</p>
+--alt-boundary--
+
+--mixed-boundary
+Content-Type: application/pdf
+Content-Disposition: attachment; filename*=UTF-8''Rechnung%202024-117%20%C3%9Cbersicht.pdf
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJWZha2UgdGVzdCBkb2N1bWVudAo=
+--mixed-boundary
+Content-Type: text/plain; charset=utf-8; name="notes.txt"
+Content-Disposition: attachment; filename="notes.txt"
+
+Attachment text that must never become the body.
+--mixed-boundary
+Content-Type: image/png; name="=?UTF-8?B?bG9nb19ncsO8bi5wbmc=?="
+Content-Disposition: inline; filename="=?UTF-8?B?bG9nb19ncsO8bi5wbmc=?="
+Content-ID: <logo@supplier.example>
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgo=
+--mixed-boundary--

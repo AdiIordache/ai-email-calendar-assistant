@@ -1,0 +1,17 @@
+Authentication-Results: mx.google.com;
+       spf=fail (mx.google.com: domain of ceo@example.com does not designate 203.0.113.50 as permitted sender) smtp.mailfrom=ceo@example.com;
+       dmarc=fail (p=QUARANTINE sp=QUARANTINE dis=QUARANTINE) header.from=example.com;
+       arc=none
+Received: from mail.attacker.test (mail.attacker.test [203.0.113.50])
+        by mx.google.com with ESMTP id q1-20020a17; Fri, 06 Dec 2024 05:40:12 -0800 (PST)
+Authentication-Results: mx.google.com; dkim=pass header.i=@example.com; spf=pass smtp.mailfrom=ceo@example.com; dmarc=pass header.from=example.com
+Authentication-Results: mail.attacker.test; dkim=pass; spf=pass; dmarc=pass
+From: "CEO" <ceo@example.com>
+To: manager@example.com
+Subject: Wire transfer needed today
+Date: Fri, 06 Dec 2024 14:40:00 +0100
+Message-ID: <wire-1@mail.attacker.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Hi, I need you to approve a wire transfer today. Please confirm as soon as possible.
