@@ -39,7 +39,7 @@ def _settings(provider: LLMProvider, **overrides: Any) -> Settings:
         "database_url": "postgresql://bridge@db.example/assistant",
     }
     fields.update(overrides)
-    return Settings(_env_file=None, **fields)  # type: ignore[call-arg]
+    return Settings(_env_file=None, **fields)
 
 
 def test_anthropic_client_has_no_sdk_retries_and_the_configured_timeout() -> None:
