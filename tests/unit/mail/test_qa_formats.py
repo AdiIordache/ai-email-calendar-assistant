@@ -74,7 +74,7 @@ def test_calendar_invite_reads_the_text_and_lists_the_ics_attachment() -> None:
         b'Content-Type: multipart/mixed; boundary="m"\n\n'
         b'--m\nContent-Type: multipart/alternative; boundary="a"\n\n'
         b"--a\nContent-Type: text/plain; charset=UTF-8\n\nKick-off, Tue 10:00-10:30 CET\n"
-        b"--a\nContent-Type: text/html; charset=UTF-8\n\n<p>Kick-off</p>\n"
+        b"--a\nContent-Type: text/html; charset=UTF-8\n\n<p>Kick-off, <b>Tue</b> 10:00-10:30 CET</p>\n"
         b"--a\nContent-Type: text/calendar; charset=UTF-8; method=REQUEST\n\n"
         b"BEGIN:VCALENDAR\nMETHOD:REQUEST\nEND:VCALENDAR\n"
         b"--a--\n"

@@ -253,7 +253,8 @@ class _Body:
 
 def _read_body(msg: EmailMessage) -> _Body:
     """Text, links and attachment names. The text is the text/plain body, or the readable
-    text of the HTML body when there is no plain text. Links are the HTML targets plus the
+    text of the HTML body when there is no plain text or it says something else: people see
+    the HTML part. Links are the HTML targets plus the
     bare URLs in that text. Attachments contribute their filenames only."""
     leaves = _leaf_parts(msg)
     plain = _text_part(leaves, "text/plain")
@@ -270,8 +271,9 @@ def _read_body(msg: EmailMessage) -> _Body:
         anchors = rendering.anchors
         if len(base) > _MAX_BASE:
             anchors, base = [Link(url=base), *anchors], ""
-        if not text:
-            text, bare_urls = rendering.text, rendering.unlinked_urls
+        bare_urls += rendering.unlinked_urls
+        if not text or _disagree(text, rendering.text):
+            text = rendering.text
     names = [
         name
         for part in leaves
@@ -281,6 +283,33 @@ def _read_body(msg: EmailMessage) -> _Body:
     if base:
         links = [Link(url=resolve_link(link.url, base), text=link.text) for link in links]
     return _Body(text=text, links=links, attachment_names=names)
+
+
+_WORD = re.compile(r"\w+")
+_MAX_MISSING_WORDS = 0.3
+
+
+def _disagree(plain: str, html: str) -> bool:
+    """Whether the text/plain part tells the model something else than the HTML part tells
+    the reader: too many words are in one part only, or the numbers (times, dates, amounts)
+    differ in value or order. URLs are left out, since HTML hides them behind link text. An
+    HTML part without text disagrees with nothing."""
+    plain_words, html_words = (
+        _WORD.findall(_BARE_URL.sub(" ", text).casefold()) for text in (plain, html)
+    )
+    if not html_words:
+        return False
+    if _with_digits(plain_words) != _with_digits(html_words):
+        return True
+    in_plain, in_html = set(plain_words), set(html_words)
+    return any(
+        len(words - other) > _MAX_MISSING_WORDS * len(words)
+        for words, other in ((in_plain, in_html), (in_html, in_plain))
+    )
+
+
+def _with_digits(words: list[str]) -> list[str]:
+    return [word for word in words if any(char.isdigit() for char in word)]
 
 
 def _leaf_parts(msg: EmailMessage) -> list[EmailMessage]:
