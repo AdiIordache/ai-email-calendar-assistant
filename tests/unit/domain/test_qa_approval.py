@@ -176,7 +176,10 @@ def test_times_before_and_after_the_spring_change_use_the_right_offset() -> None
     )
     _, body = render_approval_request(request(event=change), email(), decision(), None, timezone=TZ)
 
-    assert "  When: Sunday, 28 March 2027, 01:30 to 03:30 (Europe/Berlin)" in body.splitlines()
+    # Changed on purpose: each end now shows its own UTC offset across a clock change.
+    assert (
+        "  When: Sunday, 28 March 2027, 01:30 (UTC+01:00) to 03:30 (UTC+02:00), Europe/Berlin"
+    ) in body.splitlines()
 
 
 def test_times_render_in_a_zone_far_from_utc() -> None:
@@ -184,7 +187,7 @@ def test_times_render_in_a_zone_far_from_utc() -> None:
         request(), email(), decision(), None, timezone="Pacific/Kiritimati"
     )
 
-    assert "  When: Wednesday, 13 January 2027, 03:00 to 03:30 (Pacific/Kiritimati)" in (
+    assert "  When: Wednesday, 13 January 2027, 03:00 to 03:30 (UTC+14:00), Pacific/Kiritimati" in (
         body.splitlines()
     )
 
