@@ -9,6 +9,7 @@ and then reports an error, the case the side-effect ledger exists for.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -43,6 +44,12 @@ _PORT_METHODS: Final = frozenset(
     }
 )
 _DRAFT: Final = "DRAFT"
+# Reply and forward prefixes Gmail ignores when it compares subjects (English, German,
+# Dutch, Scandinavian, full-width), any number of them, with optional "[n]" counters.
+_SUBJECT_PREFIX: Final = re.compile(
+    r"^(?:\s*(?:re|aw|antw(?:ort)?|sv|fwd?|wg|vs|\uff52\uff45)(?:\[\d+\])?\s*[:\uff1a])+",
+    re.IGNORECASE,
+)
 
 
 def _utc_now() -> datetime:
@@ -87,9 +94,20 @@ class FakeGmail(GmailPort):
         return message_id
 
     def reply_from(
-        self, address: str, to_thread_id: str, body_text: str, labels: list[str] | None = None
+        self,
+        address: str,
+        to_thread_id: str,
+        body_text: str,
+        labels: list[str] | None = None,
+        *,
+        headers: dict[str, str] | None = None,
     ) -> str:
-        """Simulate a reply from ``address`` arriving in a thread; returns its message id."""
+        """Simulate a reply from ``address`` arriving in a thread; returns its message id.
+
+        ``headers`` are added to the reply's headers (names lower-cased, as the parser
+        stores them) and win over the generated ones, e.g. Authentication-Results for an
+        external manager's reply.
+        """
         thread = [s.email for s in self._mailbox.values() if s.email.thread_id == to_thread_id]
         if not thread:
             raise ValueError(f"thread {to_thread_id} is not in the mailbox")
@@ -97,10 +115,11 @@ class FakeGmail(GmailPort):
         if not subject.lower().startswith("re:"):
             subject = f"Re: {subject}"
         references = list(parent.references)
-        headers: dict[str, str] = {}
+        reply_headers: dict[str, str] = {}
         if parent.rfc822_message_id:
             references.append(parent.rfc822_message_id)
-            headers["in-reply-to"] = parent.rfc822_message_id
+            reply_headers["in-reply-to"] = parent.rfc822_message_id
+        reply_headers.update({name.lower(): value for name, value in (headers or {}).items()})
         message_id = self._new_id()
         reply = Email(
             message_id=message_id,
@@ -112,7 +131,7 @@ class FakeGmail(GmailPort):
             subject=subject,
             date=self._clock(),
             body_text=body_text,
-            headers=headers,
+            headers=reply_headers,
             label_ids=list(labels or [SYS_INBOX]),
         )
         return self.deliver(reply)
@@ -194,7 +213,7 @@ class FakeGmail(GmailPort):
             raise PermanentError(f"thread {mail.thread_id} not found")
         recipient = recipient_address(mail.to)
         message_id = self._new_id()
-        thread_id = mail.thread_id or message_id
+        thread_id = mail.thread_id if self._joins_thread(mail) else message_id
         self._add(
             Email(
                 message_id=message_id,
@@ -219,7 +238,9 @@ class FakeGmail(GmailPort):
     async def find_sent(self, rfc822_message_id: str) -> SentMessage | None:
         self._raise_injected("find_sent")
         wanted = bare_message_id(rfc822_message_id)
-        for stored in self._mailbox.values():  # like Gmail search: spam and trash included
+        # Like Gmail search: spam and trash included, newest first (the adapter takes the
+        # first result).
+        for stored in reversed(self._mailbox.values()):
             found = stored.email.rfc822_message_id
             if found and found.removeprefix("<").removesuffix(">") == wanted:
                 return SentMessage(
@@ -252,6 +273,21 @@ class FakeGmail(GmailPort):
     def _thread_ids(self) -> set[str]:
         return {stored.email.thread_id for stored in self._mailbox.values()}
 
+    def _joins_thread(self, mail: OutgoingEmail) -> bool:
+        """Gmail's rule for a sent mail with a threadId: it joins that thread only when
+        In-Reply-To or References name a message of the thread and the subject matches
+        that message's once reply prefixes are removed; otherwise it starts a new thread."""
+        if not mail.thread_id:
+            return False
+        named = {*mail.references, *([mail.in_reply_to] if mail.in_reply_to else [])}
+        subject = _base_subject(mail.subject)
+        return any(
+            stored.email.thread_id == mail.thread_id
+            and stored.email.rfc822_message_id in named
+            and _base_subject(stored.email.subject) == subject
+            for stored in self._mailbox.values()
+        )
+
     def _label(self, name: str) -> str:
         """The label's canonical name, registering a new user label under this spelling."""
         if name.upper() in SYSTEM_LABELS:  # the adapter finds "inbox" as INBOX in labels.list
@@ -267,6 +303,11 @@ class FakeGmail(GmailPort):
     @staticmethod
     def _view(stored: _Stored) -> Email:
         return stored.email.model_copy(update={"label_ids": sorted(stored.labels)}, deep=True)
+
+
+def _base_subject(subject: str) -> str:
+    """The subject without reply or forward prefixes, case and runs of white space."""
+    return " ".join(_SUBJECT_PREFIX.sub("", subject).split()).casefold()
 
 
 def _in_full_sync(stored: _Stored) -> bool:
