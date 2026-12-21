@@ -341,14 +341,13 @@ def _dmarc(result: str, resinfo: str, sender_domain: str) -> AuthResult:
     verdict = {"pass": AuthResult.PASS, "fail": AuthResult.FAIL}.get(result, AuthResult.NONE)
     if verdict is not AuthResult.PASS:
         return verdict
-    checked = _HEADER_FROM.search(resinfo)
-    if checked is None:
-        return verdict
-    # The server names the domain it checked. Same organisation is enough (a subdomain
-    # sender is checked against its own or its parent's record); another one is no pass
-    # for the sender we parsed.
-    same = _registrable(checked.group(1).strip("\"'<>").lower()) == _registrable(sender_domain)
-    return verdict if same and sender_domain else AuthResult.NONE
+    # The server names the domain it checked: it must be the sender's own or a parent of it.
+    # Comparing registrable domains is not enough, because that needs the full public suffix
+    # list: two customers of com.ar or github.io would pass for one another.
+    checked = [_ascii_host(domain.strip("\"'<>")) for domain in _HEADER_FROM.findall(resinfo)]
+    sender = _ascii_host(sender_domain)
+    fits = all(domain and f".{sender}".endswith(f".{domain}") for domain in checked)
+    return verdict if fits else AuthResult.NONE
 
 
 def _worst(results: list[AuthResult]) -> AuthResult:
