@@ -1,0 +1,42 @@
+Return-Path: <sabine.hoffmann@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Sh2Fw8Rk;
+       spf=pass (domain of sabine.hoffmann@northwind.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=sabine.hoffmann@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: Sabine Hoffmann <sabine.hoffmann@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Fwd: Rechnung 2027-0031 Unterhaltsreinigung Lager Spandau, Januar
+Date: Mon, 11 Jan 2027 13:05:27 +0100
+Message-ID: <CASh-20270111130527-1184@mail.northwind.example>
+References: <gw-re-2027-0031.20270111063112@glanzwerk-service.example>
+In-Reply-To: <gw-re-2027-0031.20270111063112@glanzwerk-service.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Hallo Dana,
+
+zur Info und für deine Unterlagen: die Januar-Rechnung der Reinigungsfirma
+für das Lager Spandau. Läuft per Lastschrift.
+
+Viele Grüße
+Sabine
+
+---------- Weitergeleitete Nachricht ---------
+Von: Glanzwerk Gebäudeservice <rechnung@glanzwerk-service.example>
+Date: Mo., 11. Jan. 2027 um 07:31 Uhr
+Subject: Rechnung 2027-0031 Unterhaltsreinigung Lager Spandau, Januar
+To: <sabine.hoffmann@northwind.example>
+
+
+Sehr geehrte Damen und Herren,
+
+anbei erhalten Sie unsere Rechnung für Januar 2027.
+
+  Rechnungsnummer: 2027-0031
+  Leistung:        Unterhaltsreinigung Lager Spandau, 1. bis 31. Januar 2027
+  Betrag:          2.380,00 EUR (inkl. 19 % USt.)
+  Zahlung:         SEPA-Lastschrift zum 20. Januar 2027
+
+Mit freundlichen Grüßen
+Glanzwerk Gebäudeservice GmbH

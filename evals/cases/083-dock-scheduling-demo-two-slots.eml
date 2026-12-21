@@ -1,0 +1,31 @@
+Return-Path: <nina.hartmann@dockpilot.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@dockpilot.example header.s=dp1 header.b=Dp7Nh3Kw;
+       spf=pass (domain of nina.hartmann@dockpilot.example designates 203.0.113.157 as permitted sender) smtp.mailfrom=nina.hartmann@dockpilot.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=dockpilot.example
+From: Nina Hartmann <nina.hartmann@dockpilot.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: 20-minute demo: dock appointments without the phone calls
+Date: Wed, 13 Jan 2027 08:52:31 +0100
+Message-ID: <CANh-dockpilot-20270113085231-17@mail.dockpilot.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+warehouses your size lose hours every week to phone calls about dock
+appointments. DockPilot lets carriers book their own slots online and cuts
+truck waiting times by a third on average.
+
+I've held two demo slots for you:
+
+  - Tuesday 19 January, 10:00 CET
+  - Wednesday 20 January, 14:00 CET
+
+Just reply with the one that suits you and I'll send the invite. If neither
+works, a 20-minute call any other day is fine too.
+
+Best,
+Nina Hartmann
+Account Executive, DockPilot

@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from evals.loader import Expected, ReplyExpectation, load_cases, load_context
 from pydantic import ValidationError
 
 from assistant.config import SchedulingConfig
 from assistant.domain.models import BusyEvent, Language, PrimaryLabel, SlotStatus
+from evals.loader import Expected, ReplyExpectation, load_cases, load_context
 
 RAW = b"From: A <a@example.com>\nSubject: hi\n\nbody\n"
 

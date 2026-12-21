@@ -1,0 +1,30 @@
+Return-Path: <ethan.cole@sitkaridge.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@sitkaridge.example header.s=google header.b=Rf5Ec1Vn;
+       spf=pass (domain of ethan.cole@sitkaridge.example designates 198.51.100.214 as permitted sender) smtp.mailfrom=ethan.cole@sitkaridge.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=sitkaridge.example
+From: Ethan Cole <ethan.cole@sitkaridge.example>
+To: Dana Weber <dana.weber@northwind.example>
+Cc: Maya Torres <maya.torres@sitkaridge.example>
+Subject: Intro call with our ops lead
+Date: Tue, 12 Jan 2027 08:30:00 -0800
+Message-ID: <CAEc-sitkaridge-20270112083000-44@mail.sitkaridge.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+now that the contract for the European fulfilment is signed, I'd like to
+introduce you to Maya, who runs operations for us and will be your
+day-to-day contact.
+
+Would Tuesday 19 January at 8:00 AM Pacific work for a 30-minute call? I
+know that is late in your day, so let us know if another time is easier.
+
+Thanks,
+Ethan
+
+Ethan Cole
+Director, International Partnerships
+Sitka Ridge Freight, Seattle
