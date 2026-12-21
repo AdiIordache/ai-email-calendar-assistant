@@ -147,3 +147,27 @@ async def test_a_connection_the_server_dropped_is_replaced(migrated_dsn: str) ->
         assert await PostgresStore(pool).get_cursor() is None
     finally:
         await pool.close()
+
+
+@pytest.mark.usefixtures("postgres_store")  # for its truncated tables
+async def test_listing_pending_requests_reads_only_the_pending_index(migrated_dsn: str) -> None:
+    await execute(
+        migrated_dsn,
+        "INSERT INTO approvals (request_id, token, message_id, workflow_id, status, payload,"
+        " created_at, expires_at)"
+        " SELECT 'req-' || n, 'tok-' || n, 'msg', 'wf',"
+        " CASE WHEN n % 100 = 0 THEN 'pending' ELSE 'approved' END, '{}',"
+        " now() - n * interval '1 minute', now() FROM generate_series(1, 5000) n;"
+        " ANALYZE approvals",
+    )
+
+    plan = await fetch(
+        migrated_dsn,
+        "EXPLAIN SELECT * FROM approvals WHERE status = %s"
+        " ORDER BY created_at DESC, request_id DESC LIMIT %s",
+        ("pending", None),
+    )
+
+    lines = [line for (line,) in plan]
+    assert any("Index Scan using approvals_pending_newest_idx" in line for line in lines), lines
+    assert not any("Sort" in line for line in lines), lines

@@ -136,7 +136,7 @@ def a_call(rng: random.Random) -> tuple[str, tuple[Any, ...]]:
             status = rng.choice(list(ApprovalStatus))
             return name, (rng.choice(IDS), status, rng.choice([None, a_moment(rng)]))
         case "list_approvals":
-            return name, (rng.choice([None, *ApprovalStatus]),)
+            return name, (rng.choice([None, *ApprovalStatus]), rng.choice([None, 0, 1, 2, -1]))
         case "upsert_audit":
             entry = audit_entry(
                 rng.choice(MESSAGES),
