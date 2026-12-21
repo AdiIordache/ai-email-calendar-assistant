@@ -46,8 +46,9 @@ _ABBREVIATIONS: dict[str, int] = {
 
 WEEKDAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
-# Full names match as a word prefix, so plurals and German compounds count too
-# ("Mondays", "montags", "Dienstagvormittag").
+# Full names count on word boundaries, with a plural or adverbial "s" and the German
+# time-of-day compounds ("Mondays", "montags", "Dienstagvormittag"), but not as the start of
+# another word ("Montage", "Montagetermin").
 _FULL_WEEKDAYS: dict[str, int] = {
     "monday": 0,
     "tuesday": 1,
@@ -65,20 +66,26 @@ _FULL_WEEKDAYS: dict[str, int] = {
     "sonnabend": 5,
     "sonntag": 6,
 }
+_FULL_NAME_ENDINGS = r"(?:s|vormittags?|nachmittags?|mittags?|abends?|morgens?|nachts?|früh)?"
+# English short forms count only capitalised or in capitals ("Sat", "SAT"), so that
+# "I sat", "C'mon" and "the sun" are not read as weekdays.
 _SHORT_WEEKDAYS: dict[str, int] = {
-    "mon": 0,
-    "tue": 1,
-    "tues": 1,
-    "wed": 2,
-    "thu": 3,
-    "thur": 3,
-    "thurs": 3,
-    "fri": 4,
-    "sat": 5,
-    "sun": 6,
+    "Mon": 0,
+    "Tue": 1,
+    "Tues": 1,
+    "Wed": 2,
+    "Thu": 3,
+    "Thur": 3,
+    "Thurs": 3,
+    "Fri": 4,
+    "Sat": 5,
+    "Sun": 6,
 }
-# German two-letter forms count only when capitalised and followed by ".", "," or a space
-# and a digit, so that "so gegen 15 Uhr" and "Do you" are not read as weekdays.
+_SHORT_WEEKDAY_FORMS: dict[str, int] = _SHORT_WEEKDAYS | {
+    name.upper(): day for name, day in _SHORT_WEEKDAYS.items()
+}
+# German two-letter forms count only capitalised and directly before a day-of-month date
+# ("Fr., 16.1.", "So 18.1."), so that "So, dann", "Fr. Schmidt" and "So 15 Uhr" are not.
 _GERMAN_TWO_LETTER: dict[str, int] = {"Mo": 0, "Di": 1, "Mi": 2, "Do": 3, "Fr": 4, "Sa": 5, "So": 6}
 
 
@@ -86,9 +93,11 @@ def _pattern(names: dict[str, int]) -> str:
     return "|".join(sorted(names, key=len, reverse=True))
 
 
-_FULL_WEEKDAY_RE = re.compile(rf"\b({_pattern(_FULL_WEEKDAYS)})", re.IGNORECASE)
-_SHORT_WEEKDAY_RE = re.compile(rf"\b({_pattern(_SHORT_WEEKDAYS)})\b", re.IGNORECASE)
-_GERMAN_TWO_LETTER_RE = re.compile(rf"\b({_pattern(_GERMAN_TWO_LETTER)})(?=[.,]|\s\d)")
+_FULL_WEEKDAY_RE = re.compile(
+    rf"\b({_pattern(_FULL_WEEKDAYS)}){_FULL_NAME_ENDINGS}\b", re.IGNORECASE
+)
+_SHORT_WEEKDAY_RE = re.compile(rf"\b({_pattern(_SHORT_WEEKDAY_FORMS)})\b")
+_GERMAN_TWO_LETTER_RE = re.compile(rf"\b({_pattern(_GERMAN_TWO_LETTER)})(?=\.?,?\s*\d{{1,2}}\.)")
 
 
 class _Dropped(Exception):
@@ -160,11 +169,14 @@ def _resolve_one(proposal: ProposedTime, context: _Context, notes: list[str]) ->
             "date, dropped"
         )
     named = _named_weekdays(proposal.source_phrase)
-    if named and start.weekday() not in named:
-        days = " or ".join(WEEKDAY_NAMES[d] for d in sorted(named))
+    if len(named) > 1:  # a range or a choice ("Mon-Fri", "Monday or Tuesday")
+        days = ", ".join(WEEKDAY_NAMES[d] for d in sorted(named))
+        notes.append(f"{phrase} names several weekdays ({days}); the date was not checked")
+    elif named and start.weekday() not in named:
+        (day,) = named
         raise _Dropped(
-            f"{phrase} names {days} but {start:%Y-%m-%d} is a {WEEKDAY_NAMES[start.weekday()]}"
-            ", dropped"
+            f"{phrase} names {WEEKDAY_NAMES[day]} but {start:%Y-%m-%d} is a "
+            f"{WEEKDAY_NAMES[start.weekday()]}, dropped"
         )
     return TimeSlot(start=start, end=_end(start, zone, proposal, context, phrase, notes))
 
@@ -198,7 +210,7 @@ def _end(
 def _named_weekdays(phrase: str) -> set[int]:
     """Weekdays (Monday = 0) named in ``phrase``, in English or German."""
     named = {_FULL_WEEKDAYS[m.lower()] for m in _FULL_WEEKDAY_RE.findall(phrase)}
-    named |= {_SHORT_WEEKDAYS[m.lower()] for m in _SHORT_WEEKDAY_RE.findall(phrase)}
+    named |= {_SHORT_WEEKDAY_FORMS[m] for m in _SHORT_WEEKDAY_RE.findall(phrase)}
     named |= {_GERMAN_TWO_LETTER[m] for m in _GERMAN_TWO_LETTER_RE.findall(phrase)}
     return named
 
