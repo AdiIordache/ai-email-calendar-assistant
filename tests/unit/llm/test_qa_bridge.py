@@ -132,7 +132,7 @@ def test_request_id_is_stable_for_the_same_prompt_and_differs_otherwise() -> Non
     others = {
         request_id(_classify(body="Hello!")),
         request_id(_classify(is_bulk=True)),
-        request_id(base.model_copy(update={"prompt_version": "v2"})),
+        request_id(base.model_copy(update={"prompt_version": base.prompt_version + "-next"})),
         request_id(base.model_copy(update={"schema_name": "ReplyDraft"})),
         request_id(base.model_copy(update={"json_schema": draft.json_schema})),
         request_id(base.model_copy(update={"max_output_tokens": 2048})),
