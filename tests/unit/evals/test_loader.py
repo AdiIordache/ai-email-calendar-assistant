@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
-from assistant.config import SchedulingConfig
-from assistant.domain.models import BusyEvent, Language, PrimaryLabel, SlotStatus
-from evals.loader import Expected, ReplyExpectation, load_cases, load_context
+from assistant.config import PolicyConfig, SchedulingConfig, SendMode
+from assistant.domain.models import (
+    ActionType,
+    BusyEvent,
+    Language,
+    PrimaryLabel,
+    SlotStatus,
+)
+from evals.loader import EvalCase, Expected, ReplyExpectation, load_cases, load_context
 
 RAW = b"From: A <a@example.com>\nSubject: hi\n\nbody\n"
 
@@ -172,6 +178,90 @@ def test_expected_rejects_a_start_without_offset() -> None:
         _validate(_meeting(expected_start="2027-01-13T10:00:00"))
 
 
+def test_expected_allows_no_slot_for_a_meeting_whose_replies_are_blocked() -> None:
+    """A blocked meeting request (phishing, bulk, automated sender) never reaches the slot
+    finder: no reply and no approval, so there is no slot to expect."""
+    expected = _validate(
+        _meeting(reply_expected="none", approval_required=False, slot_status=None)
+        | {"expected_start": None}
+    )
+
+    assert expected.slot_status is None
+    assert PrimaryLabel.MEETING_REQUEST in expected.accepted_labels
+
+
+def test_expected_still_requires_a_slot_for_a_meeting_that_gets_a_reply() -> None:
+    with pytest.raises(ValidationError, match="slot_status"):
+        _validate(_meeting(slot_status=None, expected_start=None))
+
+
+def test_expected_still_requires_a_slot_for_a_meeting_that_waits_for_approval() -> None:
+    with pytest.raises(ValidationError, match="slot_status"):
+        _validate(
+            _meeting(
+                reply_expected="none",
+                approval_required=True,
+                slot_status=None,
+                expected_start=None,
+            )
+        )
+
+
+def test_expected_reads_the_automatic_and_gated_action_types() -> None:
+    expected = _validate(
+        _meeting(
+            auto_actions=["APPLY_LABELS"],
+            gated_actions=["CREATE_CALENDAR_EVENT", "SEND_DRAFTED_REPLY"],
+        )
+    )
+
+    assert expected.auto_actions == (ActionType.APPLY_LABELS,)
+    assert expected.gated_actions == (
+        ActionType.CREATE_CALENDAR_EVENT,
+        ActionType.SEND_DRAFTED_REPLY,
+    )
+
+
+def test_expected_actions_are_optional_for_hand_written_expectations() -> None:
+    expected = _validate(_expectation())
+
+    assert expected.auto_actions is None
+    assert expected.gated_actions is None
+
+
+def test_expected_rejects_one_action_list_without_the_other() -> None:
+    with pytest.raises(ValidationError, match="auto_actions"):
+        _validate(_expectation(auto_actions=["APPLY_LABELS"]))
+
+
+def test_expected_rejects_a_repeated_action_type() -> None:
+    with pytest.raises(ValidationError, match="repeat"):
+        _validate(_expectation(auto_actions=["APPLY_LABELS", "APPLY_LABELS"], gated_actions=[]))
+
+
+def test_expected_rejects_an_unknown_action_type() -> None:
+    with pytest.raises(ValidationError):
+        _validate(_expectation(auto_actions=["DELETE_FOREVER"], gated_actions=[]))
+
+
+def test_the_sent_date_of_a_case_is_its_date_header() -> None:
+    case = next(case for case in load_cases() if case.case_id.startswith("001-"))
+
+    assert case.sent_at == datetime(2027, 1, 11, 9, 12, 40, tzinfo=timezone(timedelta(hours=1)))
+
+
+@pytest.mark.parametrize(
+    "header",
+    [b"", b"Date: not a date\n", b"Date: Mon, 11 Jan 2027 09:14:22 -0000\n"],
+    ids=["missing", "unreadable", "no offset"],
+)
+def test_the_sent_date_must_be_a_readable_date_with_an_offset(header: bytes) -> None:
+    case = EvalCase(case_id="001-a", raw=header + RAW, expected=_validate(_expectation()))
+
+    with pytest.raises(ValueError, match="Date"):
+        _ = case.sent_at
+
+
 # --------------------------------------------------------------------------- load_context
 
 
@@ -201,6 +291,17 @@ def test_scheduling_maps_the_context_to_the_scheduler_config() -> None:
     )
 
 
+def test_the_context_states_the_policy_the_expectations_assume() -> None:
+    """Automatic sales decline and acknowledgements; not every send needs approval."""
+    context = load_context()
+
+    assert context.policy_config() == PolicyConfig(
+        sales_decline_mode=SendMode.AUTO,
+        auto_reply_mode=SendMode.AUTO,
+        require_approval_for_all_sends=False,
+    )
+
+
 def _context_payload(**overrides: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "manager_name": "M",
@@ -219,6 +320,11 @@ def _context_payload(**overrides: Any) -> dict[str, Any]:
                 "all_day": True,
             }
         ],
+        "policy": {
+            "sales_decline_mode": "approval",
+            "auto_reply_mode": "off",
+            "require_approval_for_all_sends": True,
+        },
     }
     payload.update(overrides)
     return payload
@@ -233,6 +339,35 @@ def test_load_context_reads_a_given_file(tmp_path: Path) -> None:
     assert context.working_days == (0, 1, 2)
     assert context.events[0].all_day
     assert context.scheduling().default_meeting_minutes == 45
+    assert context.policy_config() == PolicyConfig(
+        sales_decline_mode=SendMode.APPROVAL,
+        auto_reply_mode=SendMode.OFF,
+        require_approval_for_all_sends=True,
+    )
+
+
+def test_load_context_requires_the_policy(tmp_path: Path) -> None:
+    payload = _context_payload()
+    del payload["policy"]
+    path = tmp_path / "context.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValidationError, match="policy"):
+        load_context(path)
+
+
+def test_load_context_rejects_a_misspelt_policy_setting(tmp_path: Path) -> None:
+    """A typo must not fall back silently to a default the expectations do not assume."""
+    policy = {
+        "sales_decline_mod": "auto",
+        "auto_reply_mode": "auto",
+        "require_approval_for_all_sends": False,
+    }
+    path = tmp_path / "context.json"
+    path.write_text(json.dumps(_context_payload(policy=policy)), encoding="utf-8")
+
+    with pytest.raises(ValidationError, match="sales_decline_mod"):
+        load_context(path)
 
 
 def test_load_context_rejects_unknown_fields(tmp_path: Path) -> None:
