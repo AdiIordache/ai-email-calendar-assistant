@@ -18,7 +18,7 @@ The exception is the short notices to the manager (below).
 | # | Activity | What it does |
 |---|---|---|
 | 1 | `load_options` | Reads the timeouts, the retry policy and the reminder time from the settings. They are then part of the run's history: a configuration change applies to new runs and cannot disturb one that is waiting |
-| 2 | `fetch_and_analyse` | Reads the email, computes the signals on the full email, then trims the copy kept in history |
+| 2 | `fetch_and_analyse` | Reads the email, computes the signals on the full email, then trims the copy kept in history. At most 50 suspicious links of 1000 characters are kept: Temporal refuses a payload over 2 MB |
 | 3 | `classify` | Model call 1. Reads the email from Gmail again, because the trimmed copy may lack text |
 | 4 | `decide` | Rate limit, guardrails, policy, and the slot search for a meeting |
 | 5 | `change_labels`, `send_template_reply`, `notify_manager` | The automatic actions, in the order of the plan, one activity each |
@@ -94,12 +94,18 @@ after it. What a new attempt finds decides what it does:
 Each further send needs its own second look. Looks and repeated sends are ledger rows
 (`...:absent:<n>`, `...:resend:<n>`), so the rule also holds across crashes and workers.
 
+The `NeedsReview` label of a failed run has no ledger row: applying it again is harmless, and it must
+work while the database is down.
+
 Limits: outside the thread, `find_sent` gives up after 100 newer sent mails or at sent mail older
 than three days. A mail that went out but cannot be found within those bounds would be sent again.
 
 **Calendar events** have an id derived from the message and the time, so a second insert is
 recognised by Google. An event that the manager deleted meanwhile is not created again: the
-action fails and the manager is told.
+action fails and the manager is told. One worker makes one booking at a time, from the look at the
+calendar to the insert, so two requests for the same time that are approved together cannot both be
+booked. Nothing protects two worker processes from each other here: with several workers a double
+booking is possible when both check the calendar within the same moment.
 
 An automatic reply starts the sender's rate-limit window only after it was sent. The limit is
 checked when the plan is made, so two mails from one sender handled in the same seconds can both
@@ -134,7 +140,9 @@ An attempt that runs into its time limit is cancelled inside the worker about 5 
 | `Transient` | timeout, 429, 5xx, and any unexpected exception (only its type is reported) | yes |
 
 When the error states a wait (an open circuit, a server's `Retry-After`), the next attempt runs
-after that wait plus 0 to 10 s of jitter, but never later than `RETRY_MAX_INTERVAL_SECONDS`.
+after that wait plus 0 to 10 s of jitter, but never sooner than the normal wait for that attempt (a
+server that keeps answering `Retry-After: 1` must not use up the 30 attempts in minutes) and never
+later than `RETRY_MAX_INTERVAL_SECONDS`.
 Temporal caps the delay in the same way; the activity does it itself so that this does not depend
 on the server's version. Example, pinned by a test: after a `Retry-After` of one hour the step is
 tried every 5 minutes, the circuit refuses each attempt without calling the provider, and the step
