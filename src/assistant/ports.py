@@ -72,6 +72,10 @@ class CalendarPort(Protocol):
         """Create the event and return its id. An existing event with the same id is success."""
         ...
 
+    async def event_exists(self, event_id: str) -> bool:
+        """True when an event with this id exists and is not cancelled (deleted)."""
+        ...
+
 
 class LLMClient(Protocol):
     async def complete(self, request: LLMRequest) -> LLMResponse:
