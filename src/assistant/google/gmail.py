@@ -8,10 +8,12 @@ whether to retry. Label arguments are final label names; no prefix is added here
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import ssl
 import threading
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 from google.auth.exceptions import RefreshError, TransportError
@@ -21,6 +23,12 @@ from httplib2.error import ServerNotFoundError  # type: ignore[import-untyped]
 from assistant.domain.models import Email, NewMessages
 from assistant.ports import GmailPort, PermanentError, TransientError
 
+# Gmail system labels: their names are their ids. Every other name is a user label.
+SYSTEM_LABELS: Final = frozenset(
+    {"INBOX", "SPAM", "STARRED", "UNREAD", "IMPORTANT", "TRASH", "SENT"}
+)
+
+_EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 _MAX_PAGE_SIZE: Final = 500  # Gmail's limit for maxResults
 _RATE_LIMIT_REASONS: Final = frozenset(
     {"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"}
@@ -39,6 +47,18 @@ def parse_history_cursor(cursor: str) -> int:
     if not (cursor.isascii() and cursor.isdigit()):
         raise PermanentError(f"invalid Gmail history cursor {cursor!r}: expected digits")
     return int(cursor)
+
+
+def _decode_raw(raw: str) -> bytes:
+    """Decode Gmail's base64url ``raw`` field, which may come without padding."""
+    try:
+        return base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+    except ValueError as exc:  # binascii.Error, or non-ASCII input
+        raise PermanentError(f"Gmail returned an undecodable raw message: {exc}") from exc
+
+
+def _unique(values: list[str]) -> list[str]:
+    return list(dict.fromkeys(values))
 
 
 # --------------------------------------------------------------------------- errors
@@ -130,6 +150,7 @@ class GmailAdapter(GmailPort):
         # was still running.
         self._lock = asyncio.Lock()
         self._thread_lock = threading.Lock()
+        self._label_cache: dict[str, str] | None = None  # case-folded name -> label id
 
     # ----------------------------------------------------------------------- plumbing
 
@@ -177,7 +198,7 @@ class GmailAdapter(GmailPort):
     async def _history_since(self, start: int) -> NewMessages:
         """Messages added after ``start``, drafts excluded; not filtered by INBOX on purpose:
         a manager who is the inbox itself replies with mail that only has the SENT label."""
-        message_ids: dict[str, None] = {}  # insertion-ordered set
+        message_ids: list[str] = []
         newest = start
         params: dict[str, Any] = {
             "userId": self._user_id,
@@ -192,10 +213,10 @@ class GmailAdapter(GmailPort):
                 for added in record.get("messagesAdded", []):
                     message = added["message"]
                     if "DRAFT" not in message.get("labelIds", []):
-                        message_ids.setdefault(message["id"], None)
+                        message_ids.append(message["id"])
             page_token = page.get("nextPageToken")
             if not page_token:
-                return NewMessages(message_ids=list(message_ids), cursor=str(newest))
+                return NewMessages(message_ids=_unique(message_ids), cursor=str(newest))
             params["pageToken"] = page_token
 
     async def _full_sync(self) -> NewMessages:
@@ -212,3 +233,83 @@ class GmailAdapter(GmailPort):
         # the result is oldest first like the history listing.
         message_ids = [message["id"] for message in reversed(listing.get("messages", []))]
         return NewMessages(message_ids=message_ids, cursor=str(profile["historyId"]))
+
+    async def get_message(self, message_id: str) -> Email:
+        message = await self._execute(
+            self._users().messages().get(userId=self._user_id, id=message_id, format="raw"),
+            "messages.get",
+        )
+        return self._parser(
+            _decode_raw(message["raw"]),
+            message_id=message_id,
+            thread_id=message["threadId"],
+            label_ids=list(message.get("labelIds", [])),
+            internal_date=_EPOCH + timedelta(milliseconds=int(message["internalDate"])),
+        )
+
+    # ----------------------------------------------------------------------- labels
+
+    async def modify_labels(self, message_id: str, add: list[str], remove: list[str]) -> None:
+        if not add and not remove:
+            return
+        add_ids = [await self._label_id_creating(name) for name in add]
+        remove_ids: list[str] = []
+        for name in remove:
+            # Never create a label just to remove it: an unknown label is on no message.
+            label_id = await self._existing_label_id(name)
+            if label_id is not None:
+                remove_ids.append(label_id)
+        if not add_ids and not remove_ids:
+            return
+        body = {"addLabelIds": _unique(add_ids), "removeLabelIds": _unique(remove_ids)}
+        await self._execute(
+            self._users().messages().modify(userId=self._user_id, id=message_id, body=body),
+            "messages.modify",
+        )
+
+    async def _labels(self, *, reload: bool = False) -> dict[str, str]:
+        """Label ids by case-folded name, from one cached labels.list."""
+        if self._label_cache is None or reload:
+            listing = await self._execute(
+                self._users().labels().list(userId=self._user_id), "labels.list"
+            )
+            self._label_cache = {
+                str(label["name"]).casefold(): str(label["id"])
+                for label in listing.get("labels", [])
+            }
+        return self._label_cache
+
+    async def _existing_label_id(self, name: str) -> str | None:
+        if name in SYSTEM_LABELS:
+            return name
+        return (await self._labels()).get(name.casefold())
+
+    async def _label_id_creating(self, name: str) -> str:
+        """The id of label ``name``, creating it (parents first, for nested names) if needed."""
+        existing = await self._existing_label_id(name)
+        if existing is not None:
+            return existing
+        parent, _, _ = name.rpartition("/")
+        if parent:
+            await self._label_id_creating(parent)
+        return await self._create_label(name)
+
+    async def _create_label(self, name: str) -> str:
+        body = {"name": name, "labelListVisibility": "labelShow", "messageListVisibility": "show"}
+        try:
+            created = await self._execute(
+                self._users().labels().create(userId=self._user_id, body=body), "labels.create"
+            )
+        except _ClientError as exc:
+            if exc.status != 409:
+                raise
+            # Created by someone else since the listing was cached: look again.
+            label_id = (await self._labels(reload=True)).get(name.casefold())
+            if label_id is None:
+                raise PermanentError(
+                    f"Gmail label {name!r} conflicts with an existing label"
+                ) from exc
+            return label_id
+        label_id = str(created["id"])
+        (await self._labels())[name.casefold()] = label_id
+        return label_id
