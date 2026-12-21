@@ -68,6 +68,13 @@ MOMENT_CALLS: dict[str, MomentCall] = {
     "save_approval-decided_at": lambda s, m: s.save_approval(approval("req-2", decided_at=m)),
     "set_approval_status": lambda s, m: s.set_approval_status("req-1", ApprovalStatus.APPROVED, m),
     "record_auto_reply": lambda s, m: s.record_auto_reply("dana@example.com", m),
+    "count_auto_replies": lambda s, m: s.count_auto_replies("dana@example.com", m),
+    "reserve_auto_reply": lambda s, m: s.reserve_auto_reply(
+        "m", "dana@example.com", m, since=NOW, limit=1
+    ),
+    "reserve_auto_reply-since": lambda s, m: s.reserve_auto_reply(
+        "m", "dana@example.com", NOW, since=m, limit=1
+    ),
 }
 
 
@@ -224,6 +231,13 @@ TEXT_CALLS: dict[str, TextCall] = {
     "get_audit": lambda s, t: s.get_audit(t),
     "last_auto_reply_at": lambda s, t: s.last_auto_reply_at(t),
     "record_auto_reply": lambda s, t: s.record_auto_reply(t, NOW),
+    "count_auto_replies": lambda s, t: s.count_auto_replies(t, NOW),
+    "reserve_auto_reply-key": lambda s, t: s.reserve_auto_reply(
+        t, "a@b.c", NOW, since=NOW, limit=1
+    ),
+    "reserve_auto_reply-address": lambda s, t: s.reserve_auto_reply(
+        "m", t, NOW, since=NOW, limit=1
+    ),
 }
 
 

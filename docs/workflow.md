@@ -7,11 +7,10 @@ One Temporal workflow handles one Gmail message, from the fetch to the audit ent
 |---|---|
 | `src/assistant/workflows/email_workflow.py` | the order of the steps, the wait for the manager, the endings |
 | `src/assistant/workflows/activities.py` | every read, model call and side effect, each guarded against repetition |
-| `src/assistant/workflows/deps.py` | the production dependencies: `async with build_deps(settings) as deps` |
+| `src/assistant/workflows/deps.py` | the production dependencies: `async with build_deps(settings) as deps`, with optional callbacks for circuit changes and failovers |
 | `src/assistant/workflows/contracts.py` | names and payloads shared with the poller |
 
 What to do with an email, and the wording of what is sent, is decided in `assistant.pipeline`.
-The exception is the short notices to the manager (below).
 
 ## Steps
 
@@ -20,7 +19,7 @@ The exception is the short notices to the manager (below).
 | 1 | `load_options` | Reads the timeouts, the retry policy and the reminder time from the settings. They are then part of the run's history: a configuration change applies to new runs and cannot disturb one that is waiting |
 | 2 | `fetch_and_analyse` | Reads the email, computes the signals on the full email, then trims the copy kept in history. At most 50 suspicious links of 1000 characters are kept: Temporal refuses a payload over 2 MB |
 | 3 | `classify` | Model call 1. Reads the email from Gmail again, because the trimmed copy may lack text |
-| 4 | `decide` | Rate limit, guardrails, policy, and the slot search for a meeting |
+| 4 | `decide` | Limits on automatic replies, guardrails, policy, and the slot search for a meeting |
 | 5 | `change_labels`, `send_template_reply`, `notify_manager` | The automatic actions, in the order of the plan, one activity each |
 | 6 | `draft` | Model call 2, only when the plan holds a model-written reply. An empty draft is refused |
 | 7 | `prepare_approval` | Builds the request with a new secret token |
@@ -63,10 +62,21 @@ stateDiagram-v2
 - The reminder runs beside the wait: when mail cannot be sent, an answer is still acted on at once.
 - Before each attempt to create the event, the calendar is read again. When the time is taken
   or already past, nothing is booked, no reply is sent, and the manager gets a mail.
-- When a run fails before it waits for an answer, its request is closed as `expired`, so a late
-  answer finds no open request.
+- A reply that offers other times is checked in the same way right before it is sent. If any offered
+  time is past or taken, it is not sent (the approved text is not true any more), the message is
+  marked `NeedsReview`, and the manager gets a mail that names the time.
+- When a run fails before it waits for an answer, its request may already be in the manager's inbox.
+  It is closed as `expired`, the manager gets a mail that it was withdrawn, and the audit entry says so.
 
-The notices (reminder, expired, slot taken, not carried out) are replies in the thread of the
+**Two requests for the same time.** When a meeting request is decided, times that other requests
+would take count as busy: the event of each pending request until it expires, and a time proposed
+within the last 15 minutes whose request is not mailed yet (table `slot_holds`). So the second sender
+is offered other times, also when both mails arrive in one poll, and the approval request says why.
+Only the time to be booked is held, not the alternatives a counter-proposal offers: two senders may
+be offered the same ones. A rejected, expired or finished request holds nothing. The check at
+approval looks at the calendar only, so a request never blocks itself.
+
+The notices (reminder, expired, slot taken, offer outdated, withdrawn, not carried out) are replies in the thread of the
 approval request, because an answer is only recognised there. Their text is written by code:
 no text from the email's body or from the model. They are never retried past the budget and
 their failure does not change the outcome.
@@ -102,14 +112,34 @@ than three days. A mail that went out but cannot be found within those bounds wo
 
 **Calendar events** have an id derived from the message and the time, so a second insert is
 recognised by Google. An event that the manager deleted meanwhile is not created again: the
-action fails and the manager is told. One worker makes one booking at a time, from the look at the
-calendar to the insert, so two requests for the same time that are approved together cannot both be
-booked. Nothing protects two worker processes from each other here: with several workers a double
-booking is possible when both check the calendar within the same moment.
+action fails and the manager is told.
 
-An automatic reply starts the sender's rate-limit window only after it was sent. The limit is
-checked when the plan is made, so two mails from one sender handled in the same seconds can both
-be answered.
+**One booking at a time, across all workers.** From the look at the calendar to the insert (and to the
+hold, when a meeting is decided) a step holds the lock `calendar:<calendar id>` in the store, a
+PostgreSQL advisory lock inside an open transaction. PostgreSQL releases it when the transaction ends
+or the holder's connection is lost, so a killed worker leaves nothing behind. A step waits at most 15 s
+for it, then fails as `Transient` and is retried. A connection pooler in transaction mode is fine. If
+the database drops the connection while a booking is under way, another worker can take the lock
+before the insert is finished: only then could two bookings still clash.
+
+## Automatic replies
+
+Fixed-text replies that go out without an approval (declines, acknowledgements, thank-yous):
+
+1. **One per thread, ever.** The ledger row `thread:<thread id>:auto_reply` names the message whose
+   reply took the place.
+2. **At most `AUTO_REPLY_DAILY_LIMIT` (10) per sender address in any 24 hours**, one row per reply in
+   `auto_reply_log`.
+3. Never to automatic, bulk or no-reply mail; ours carry `Auto-Submitted: auto-replied`.
+
+Both limits are checked when the plan is made and taken, atomically, right before the send, so mails
+handled at the same time cannot exceed them together. A reply counts before it is sent: one that then
+fails still counts, which can only mean fewer replies. A reply the manager approved does not count.
+
+This cannot become a mail loop: a well-behaved autoresponder does not answer mail marked
+`Auto-Submitted`, and its own mail is recognised by the same header; one that ignores the header but
+stays in the thread meets rule 1; one that opens a new thread each time meets rule 2.
+`AUTO_REPLY_WINDOW_DAYS` (one reply per sender in 7 days) is gone; if it is still set, it is ignored.
 
 ## Timeouts and retries
 
@@ -117,15 +147,17 @@ Defaults; the variables are described in `docs/resilience.md`.
 
 | What | Value |
 |---|---|
-| All attempts of one step (`schedule_to_close`) | `RETRY_BUDGET_SECONDS`, 1 hour |
+| All attempts of one step (`schedule_to_close`) | `RETRY_BUDGET_SECONDS`, 1 hour, and once more if it runs out |
 | One attempt, Gmail, calendar, store | 150 s: two Google calls of 60 s each and a margin |
 | One attempt, model steps | 60 s + 2 x `LLM_TIMEOUT_SECONDS` + 30 s = 210 s: the Gmail read, the primary and the fallback endpoint |
 | One attempt, development bridge | 1890 s, and a heartbeat at least every 2 minutes |
 | Waits between attempts | 2, 4, 8 ... 256 s, then 300 s |
 | Attempt cap | 30, only a safety net |
 
-The budget includes time in which no worker is running: a step that was scheduled when the
-workers stopped for more than an hour ends in review. Waiting for an approval has no such limit.
+The budget includes time in which no worker is running. A step that runs out of time or attempts
+therefore gets one fresh budget, once: a stop or an outage of up to about two hours does not send the
+mail to manual review. The audit entry (`retried_steps`) and the dashboard name the steps that needed
+it. Errors that are not retried get no second budget. Waiting for an approval has no such limit.
 
 An attempt that runs into its time limit is cancelled inside the worker about 5 s later.
 
@@ -145,8 +177,8 @@ server that keeps answering `Retry-After: 1` must not use up the 30 attempts in 
 later than `RETRY_MAX_INTERVAL_SECONDS`.
 Temporal caps the delay in the same way; the activity does it itself so that this does not depend
 on the server's version. Example, pinned by a test: after a `Retry-After` of one hour the step is
-tried every 5 minutes, the circuit refuses each attempt without calling the provider, and the step
-ends in review after one hour with one request made.
+tried every 5 minutes and the circuit refuses each attempt without calling the provider: one request
+in the first hour, and the step's second budget then gets the answer.
 
 `CircuitOpen` names why the circuit opened in the breaker's own words (`endpoint unavailable:
 authentication`, `5 failures in a row`), also when another run opened it. When an earlier attempt of
@@ -161,13 +193,18 @@ cancels it.
 
 | Outcome | When |
 |---|---|
-| `completed` | everything in the plan was done, or the manager rejected it, or it expired. Also when the message was deleted before it was processed (noted in the summary) |
+| `completed` | everything in the plan was done, or the manager rejected it, or it expired. Also when the message was deleted before its labels were applied (noted in the summary) |
 | `needs_review` | the policy asked for a review, or a step failed for good and the `NeedsReview` label was applied |
 | `failed` | a step failed for good and the label could not be applied either, or the final audit entry could not be written |
 
 After a failure the entry holds the step and the error on one line. Actions done before it stay
 `done`, the failing one is `failed`, later ones are `skipped`. `failed` on a send means it could
 not be confirmed: after a timeout the mail may still have gone out.
+
+`block_reasons` says why a reply or booking that was due was held back ("bulk mail", "automatic reply
+limit reached", "one automatic reply per thread", "the approved time is no longer free", ...). The
+phrases are fixed in `assistant.pipeline`, never text from the mail or a provider. The dashboard shows
+them as "Held back because". It is empty when no reply was due.
 
 ## What an operator sees in the Temporal UI
 

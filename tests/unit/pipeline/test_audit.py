@@ -58,7 +58,7 @@ async def _decided(classification: Classification, **signals: Any) -> Decided:
     )
 
 
-def _entry(email: Email, decided: Decided | None, **overrides: Any) -> AuditEntry:
+def _entry(email: Email | None, decided: Decided | None, **overrides: Any) -> AuditEntry:
     values: dict[str, Any] = {
         "workflow_id": "email-18c2f0a1b2c3",
         "actions": ACTIONS,
@@ -187,3 +187,16 @@ async def test_the_entry_never_holds_the_body_text() -> None:
 def test_a_naive_now_is_refused() -> None:
     with pytest.raises(PermanentError, match="now"):
         _entry(make_email(), None, outcome=Outcome.FAILED, now=datetime(2027, 1, 11, 9, 7))
+
+
+def test_an_unread_message_gets_an_entry_with_the_note_and_the_label() -> None:
+    entry = _entry(None, None, message_id="gone", note="It was deleted.", marked=True)
+
+    assert (entry.message_id, entry.from_address, entry.received_at) == ("gone", "", NOW)
+    assert (entry.summary, entry.labels) == ("It was deleted.", ["NeedsReview"])
+
+
+async def test_the_review_label_is_listed_once() -> None:
+    decided = await _decided(make_classification(primary_label="TASK", confidence="low"))
+
+    assert _entry(make_email(), decided, marked=True).labels == ["TASK", "NeedsReview"]

@@ -157,6 +157,58 @@ async def test_a_recent_automatic_reply_suppresses_the_next_template() -> None:
     assert decided.decision.replies_blocked
 
 
+@pytest.mark.parametrize(
+    ("signals", "reason"),
+    [
+        ({"suspicious_links": ["raw_ip_host:http://198.51.100.7/x"]}, "suspicious link"),
+        ({"dmarc": "fail"}, "sender not authenticated (DMARC)"),
+        ({"reply_to_mismatch": True}, "answers would go to another domain (Reply-To)"),
+        ({"is_bulk": True}, "bulk mail"),
+        ({"is_auto_submitted": True}, "automatic mail"),
+        ({"sender_is_noreply": True}, "no-reply sender"),
+        ({"is_from_self": True}, "sent by the assistant's own address"),
+    ],
+)
+@pytest.mark.parametrize("label", ["SALES_OUTREACH", "MEETING_REQUEST"])
+async def test_the_reason_a_reply_was_held_back_is_a_fixed_phrase(
+    label: str, signals: dict[str, object], reason: str
+) -> None:
+    decided = await _decide(
+        make_classification(primary_label=label), signals=make_signals(**signals)
+    )
+
+    assert not {a.type for a in decided.plan.actions} & {
+        ActionType.SEND_TEMPLATE_REPLY,
+        ActionType.SEND_DRAFTED_REPLY,
+    }
+    assert decided.held_back == [reason]
+
+
+async def test_an_uncertain_classification_is_named_as_the_reason() -> None:
+    decided = await _decide(make_classification(primary_label="SALES_OUTREACH", confidence="low"))
+
+    assert decided.held_back == ["the classification is uncertain"]
+
+
+@pytest.mark.parametrize("label", ["TASK", "MARKETING", "SPAM"])
+async def test_nothing_was_held_back_where_no_reply_was_due(label: str) -> None:
+    decided = await _decide(
+        make_classification(primary_label=label), signals=make_signals(is_bulk=True)
+    )
+
+    assert decided.held_back == []
+
+
+async def test_a_reply_the_configuration_turns_off_was_not_held_back() -> None:
+    decided = await _decide(
+        make_classification(primary_label="SALES_OUTREACH"),
+        signals=make_signals(is_bulk=True),
+        sales_decline_mode="off",
+    )
+
+    assert decided.held_back == []
+
+
 async def test_guardrails_run_before_the_policy_and_force_spam() -> None:
     signals = make_signals(dmarc=AuthResult.FAIL, suspicious_links=["ip_host:http://192.0.2.7/"])
     calendar = CountingCalendar()

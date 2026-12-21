@@ -5,14 +5,18 @@ both, and the same rules refuse what PostgreSQL would refuse (``require_key``,
 ``require_text``, ``require_aware``, ``encode_json``). Values are kept as JSON text and
 models rebuilt on every read, so callers never share mutable objects with the store.
 
-No method awaits, so each runs to completion without interleaving; that makes the store
+No method but ``lock`` awaits, so each runs to completion without interleaving; that makes the store
 safe for concurrent tasks on one event loop (it is not meant for threads).
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+from collections import defaultdict
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -23,12 +27,15 @@ from assistant.domain.models import (
     AuditEntry,
     LedgerEntry,
     LedgerState,
+    TimeSlot,
 )
-from assistant.ports import PermanentError, Store
+from assistant.ports import LOCK_WAIT_SECONDS, PermanentError, Store
 from assistant.store.postgres import (
     as_utc,
+    auto_reply_key,
     encode_json,
     encode_ledger_result,
+    in_process_lock,
     require_aware,
     require_key,
     require_page,
@@ -60,7 +67,9 @@ class MemoryStore(Store):
         self._ledger: dict[str, _Intent] = {}
         self._approvals: dict[str, str] = {}  # request id -> the request as JSON
         self._audit: dict[str, str] = {}  # message id -> the entry as JSON
-        self._auto_replies: dict[str, datetime] = {}  # lower-cased address -> last reply
+        self._holds: dict[str, tuple[TimeSlot, datetime]] = {}  # message id -> (slot, until)
+        self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._auto_replies: dict[str, tuple[str, datetime]] = {}  # key -> (address, time)
 
     # ------------------------------------------------------------------ cursor
 
@@ -214,20 +223,62 @@ class MemoryStore(Store):
         text = self._audit.get(message_id)
         return None if text is None else AuditEntry.model_validate_json(text)
 
-    # ------------------------------------------------------------------ auto-reply rate limit
+    # ------------------------------------------------------------------ automatic replies
 
     async def last_auto_reply_at(self, address: str) -> datetime | None:
-        key = address.lower()
-        require_key(address=key)
-        return self._auto_replies.get(key)
+        return max(self._replies_to(address), default=None)
 
     async def record_auto_reply(self, address: str, at: datetime) -> None:
-        key = address.lower()
-        require_key(address=key)
+        address = address.lower()
+        require_key(address=address)
         require_aware(at=at)
-        current = self._auto_replies.get(key)
-        if current is None or at > current:
-            self._auto_replies[key] = as_utc(at)
+        self._auto_replies.setdefault(auto_reply_key(address, at), (address, as_utc(at)))
+
+    async def count_auto_replies(self, address: str, since: datetime) -> int:
+        require_aware(since=since)
+        return sum(sent_at > since for sent_at in self._replies_to(address))
+
+    async def reserve_auto_reply(
+        self, key: str, address: str, at: datetime, *, since: datetime, limit: int
+    ) -> bool:
+        require_key(key=key)
+        require_aware(at=at, since=since)
+        recent = [sent_at for sent_at in self._replies_to(address) if sent_at > since]
+        if key not in self._auto_replies and len(recent) < limit:
+            self._auto_replies[key] = (address.lower(), as_utc(at))
+        return key in self._auto_replies
+
+    def _replies_to(self, address: str) -> list[datetime]:
+        address = address.lower()
+        require_key(address=address)
+        return [sent_at for to, sent_at in self._auto_replies.values() if to == address]
+
+    # ------------------------------------------------------------------ held times
+
+    async def hold_slot(self, message_id: str, slot: TimeSlot, until: datetime) -> None:
+        require_key(message_id=message_id)
+        require_aware(start=slot.start, end=slot.end, until=until)
+        held = TimeSlot(start=as_utc(slot.start), end=as_utc(slot.end))
+        self._holds[message_id] = (held, until)
+
+    async def held_slots(self, now: datetime) -> dict[str, TimeSlot]:
+        require_aware(now=now)
+        asked = {request.message_id for request in self._all_approvals()}
+        return {
+            message_id: slot.model_copy()
+            for message_id, (slot, until) in self._holds.items()
+            if until > now and message_id not in asked
+        }
+
+    # ------------------------------------------------------------------ lock
+
+    @asynccontextmanager
+    async def lock(
+        self, name: str, *, wait_seconds: float = LOCK_WAIT_SECONDS
+    ) -> AsyncIterator[None]:
+        require_key(name=name)
+        async with in_process_lock(self._locks[name], name, wait_seconds):
+            yield
 
 
 def _approval_json(request: ApprovalRequest) -> str:
