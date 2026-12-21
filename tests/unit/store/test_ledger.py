@@ -17,7 +17,7 @@ KIND = "send"
 RESULT: dict[str, Any] = {
     "gmail_id": "18c2f",
     "attempts": 2,
-    "detail": {"ok": True, "ids": ["a", "b"], "ratio": 0.25, "note": None},
+    "detail": {"ok": True, "ids": ["a", "b"], "size": 2**80, "note": None},
 }
 
 
@@ -96,6 +96,10 @@ async def test_completing_twice_keeps_the_first_result(store: Store) -> None:
     [
         pytest.param({"at": datetime(2026, 1, 1, tzinfo=UTC)}, id="datetime"),
         pytest.param({"ids": {"a", "b"}}, id="set"),
+        pytest.param({"ratio": 0.25}, id="float"),
+        pytest.param({"whole": 1.0}, id="whole-float"),
+        pytest.param({"items": [{"deep": (1, 1e23)}]}, id="nested-float"),
+        pytest.param({2.5: "x"}, id="float-key"),
         pytest.param({"ratio": float("nan")}, id="nan"),
         pytest.param({"ratio": float("inf")}, id="infinity"),
         pytest.param({("a", "b"): 1}, id="tuple-key"),
@@ -160,3 +164,12 @@ async def test_concurrent_begins_after_completion_all_see_the_result(store: Stor
 
     assert all(entry.state is LedgerState.DONE for entry in entries)
     assert all(entry.result == RESULT for entry in entries)
+
+
+async def test_a_result_that_contains_itself_is_a_permanent_error(store: Store) -> None:
+    await store.ledger_begin(KEY, KIND)
+    result: dict[str, Any] = {}
+    result["self"] = result
+
+    with pytest.raises(PermanentError):
+        await store.ledger_complete(KEY, result)

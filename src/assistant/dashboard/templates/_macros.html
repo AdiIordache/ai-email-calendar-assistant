@@ -37,7 +37,7 @@
 {%- endmacro %}
 
 {% macro subject(text, limit=None) -%}
-{% if text %}<bdi>{{ display(text, limit) }}</bdi>{% else %}<span class="muted">(no subject)</span>{% endif %}
+{% if text.strip() %}<bdi>{{ display(text, limit) }}</bdi>{% else %}<span class="muted">(no subject)</span>{% endif %}
 {%- endmacro %}
 
 {% macro email_table(entries) %}

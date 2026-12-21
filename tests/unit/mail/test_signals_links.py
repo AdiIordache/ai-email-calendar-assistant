@@ -85,7 +85,6 @@ def test_userinfo_before_the_host_is_suspicious(url: str) -> None:
         "https://www.example.org/a?b=c#d",
         "/relative/path",
         "#top",
-        "javascript:void(0)",
         "tel:+493012345",
         "mailto:anna@example.org",
         "",

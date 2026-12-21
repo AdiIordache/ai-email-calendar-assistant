@@ -1,6 +1,7 @@
 """Two wording rules added after the model-layer review."""
 
 import re
+from pathlib import Path
 
 from assistant.llm.prompts import CLASSIFY_SYSTEM_PROMPT
 
@@ -20,3 +21,22 @@ def test_a_german_uhr_time_is_read_as_24_hour() -> None:
 def test_the_financial_flag_is_about_the_email_itself() -> None:
     assert "the email itself is the document" in CLASSIFY
     assert "asks for a sign-off" in CLASSIFY
+
+
+def test_every_link_finding_the_signals_can_produce_has_readable_wording() -> None:
+    from assistant.llm.prompts import _LINK_REASONS
+    from assistant.mail import signals
+
+    source = Path(signals.__file__).read_text()
+    produced = set(re.findall(r'findings\.append\(f?"([a-z_]+):', source))
+
+    assert produced, "the signals module no longer builds findings this way"
+    assert produced <= set(_LINK_REASONS)
+
+
+def test_a_script_link_is_described_without_a_made_up_host() -> None:
+    from assistant.llm.prompts import _suspicious_link
+
+    shown = _suspicious_link("dangerous_scheme:javascript:alert(1)")
+
+    assert shown == "link that runs code or opens a local file instead of a web page"

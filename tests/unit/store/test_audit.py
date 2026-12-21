@@ -8,7 +8,7 @@ import pytest
 
 from assistant.domain.models import ActionStatus, Outcome
 from assistant.ports import PermanentError, Store
-from tests.unit.store.builders import NOW, audit_entry
+from tests.unit.store.builders import BERLIN, NOW, audit_entry
 
 
 async def test_a_saved_entry_reads_back_equal(store: Store) -> None:
@@ -128,5 +128,34 @@ async def test_reads_return_copies_not_shared_objects(store: Store) -> None:
     first = await store.get_audit("msg-1")
     assert first is not None
     first.labels.append("changed by reader")
+
+    assert await store.get_audit("msg-1") == audit_entry()
+
+
+async def test_an_older_write_never_replaces_a_newer_entry(store: Store) -> None:
+    # A timed-out activity attempt can still write after the attempt that replaced it.
+    newer = audit_entry(outcome=Outcome.COMPLETED, updated_at=NOW + timedelta(hours=1))
+    await store.upsert_audit(newer)
+
+    await store.upsert_audit(audit_entry(outcome=Outcome.AWAITING_APPROVAL, updated_at=NOW))
+
+    assert await store.get_audit("msg-1") == newer
+
+
+async def test_a_write_with_the_same_time_replaces_the_entry(store: Store) -> None:
+    await store.upsert_audit(audit_entry(outcome=Outcome.AWAITING_APPROVAL))
+
+    await store.upsert_audit(audit_entry(outcome=Outcome.COMPLETED))
+
+    assert await store.get_audit("msg-1") == audit_entry(outcome=Outcome.COMPLETED)
+
+
+async def test_audit_times_in_other_zones_compare_as_instants(store: Store) -> None:
+    # 09:30 in Berlin is 08:30 UTC: older than NOW (09:00 UTC) although it reads later.
+    await store.upsert_audit(audit_entry())
+
+    await store.upsert_audit(
+        audit_entry(summary="older", updated_at=datetime(2026, 3, 2, 9, 30, tzinfo=BERLIN))
+    )
 
     assert await store.get_audit("msg-1") == audit_entry()

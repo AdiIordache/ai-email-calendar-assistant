@@ -13,9 +13,10 @@ import socket
 
 import psycopg
 import pytest
+from psycopg_pool import AsyncConnectionPool
 
 from assistant.ports import PermanentError, TransientError
-from assistant.store.postgres import PostgresStore, create_pool, database_error
+from assistant.store.postgres import Pool, PostgresStore, create_pool, database_error
 from tests.unit.store.builders import approval, audit_entry
 from tests.unit.store.support import ScratchSchema, execute, fetch
 
@@ -62,10 +63,13 @@ async def test_qa_a_statement_timeout_is_transient(
 async def test_qa_a_serialization_failure_is_transient(
     session_schema: ScratchSchema, migrated_dsn: str
 ) -> None:
-    # A server whose default isolation is REPEATABLE READ: the row changes under the
-    # statement while it waits for the lock.
+    # A pool that does not pin READ COMMITTED (create_pool does), on a REPEATABLE READ
+    # default: the row changes under the statement while it waits for the lock.
     await execute(migrated_dsn, "INSERT INTO kv VALUES ('gmail_history_cursor', '100')")
-    pool = await create_pool(session_schema.dsn("default_transaction_isolation=repeatable\\ read"))
+    pool: Pool = AsyncConnectionPool(
+        session_schema.dsn("default_transaction_isolation=repeatable\\ read"), open=False
+    )
+    await pool.open(wait=True)
     try:
         async with await psycopg.AsyncConnection.connect(migrated_dsn) as holder:
             await holder.execute("UPDATE kv SET value = '150'")

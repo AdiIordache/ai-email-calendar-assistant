@@ -142,6 +142,9 @@ class Settings(BaseSettings):
     temporal_task_queue: str = "assistant"
     temporal_ui_url: str = "http://localhost:8080"
     dashboard_port: int = 8000
+    # Host names the dashboard answers to (it has no login): local access, and the compose
+    # service name for a metrics scraper. "*" allows any host.
+    dashboard_allowed_hosts: str = "localhost,127.0.0.1,[::1],dashboard"
     metrics_port: int = 9464
     log_level: str = "INFO"
 
@@ -206,6 +209,17 @@ class Settings(BaseSettings):
         """Fail at startup, not at the first meeting request."""
         self.scheduling()
         return self
+
+    @model_validator(mode="after")
+    def _check_dashboard_hosts(self) -> Settings:
+        if not self.dashboard_hosts():
+            raise ValueError("DASHBOARD_ALLOWED_HOSTS must name at least one host (or *)")
+        return self
+
+    def dashboard_hosts(self) -> frozenset[str]:
+        """The allowed Host names, lower case, without ports."""
+        names = (name.strip().lower() for name in self.dashboard_allowed_hosts.split(","))
+        return frozenset(name for name in names if name)
 
     def policy(self) -> PolicyConfig:
         return PolicyConfig(

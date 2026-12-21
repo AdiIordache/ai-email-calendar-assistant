@@ -18,6 +18,7 @@ import psycopg
 from psycopg.rows import TupleRow
 
 from assistant.config import get_settings
+from assistant.store.connection import BoundedConnection, answer_limit, bounded_conninfo
 from assistant.store.postgres import database_error
 
 # Key of the session advisory lock held for a whole run: concurrent starts queue up.
@@ -31,12 +32,27 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 """
 
 
-async def migrate(dsn: str, *, directory: Path | None = None) -> list[str]:
-    """Apply the pending migrations and return their names, in the order applied."""
+async def migrate(
+    dsn: str,
+    *,
+    directory: Path | None = None,
+    connect_timeout: float = 5.0,
+    statement_timeout: float = 300.0,
+) -> list[str]:
+    """Apply the pending migrations and return their names, in the order applied.
+
+    ``statement_timeout`` (seconds) bounds each file and the wait for another process that is
+    migrating. Five minutes, not the pool's seconds: building an index on a large table is
+    slow, and giving up halfway would only start it over.
+    """
     source = directory if directory is not None else files("assistant.store") / "migrations"
     applied: list[str] = []
     try:
-        async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as conn:
+        conninfo = bounded_conninfo(
+            dsn, statement_timeout=statement_timeout, connect_timeout=connect_timeout
+        )
+        async with await BoundedConnection.connect(conninfo, autocommit=True) as conn:
+            conn.answer_limit = answer_limit(statement_timeout)
             # Session lock: released when the connection closes, also after a failure.
             await conn.execute("SELECT pg_advisory_lock(%s)", (_LOCK_KEY,))
             await conn.execute(_CREATE_LOG)

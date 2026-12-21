@@ -305,7 +305,7 @@ async def test_qa_a_retried_save_racing_the_thread_update_keeps_the_thread(
 # --------------------------------------------------------------------------- audit, auto-reply
 
 
-async def test_qa_concurrent_audit_upserts_of_one_message_keep_one_entry(
+async def test_qa_concurrent_audit_upserts_of_one_message_keep_the_newest(
     wide: PostgresStore,
 ) -> None:
     for round_ in range(ROUNDS):
@@ -314,10 +314,11 @@ async def test_qa_concurrent_audit_upserts_of_one_message_keep_one_entry(
             audit_entry(message_id, summary=f"v{n}", updated_at=NOW + timedelta(seconds=n))
             for n in range(CALLERS)
         ]
+        shuffled = random.Random(round_).sample(versions, CALLERS)
 
-        await asyncio.gather(*(wide.upsert_audit(v) for v in versions))
+        await asyncio.gather(*(wide.upsert_audit(v) for v in shuffled))
 
-        assert await wide.get_audit(message_id) in versions, round_
+        assert await wide.get_audit(message_id) == versions[-1], round_
     assert len(await wide.list_audit(limit=ROUNDS * 2)) == ROUNDS
 
 
