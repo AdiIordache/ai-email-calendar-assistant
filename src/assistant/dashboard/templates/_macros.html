@@ -10,6 +10,7 @@
 {%- endmacro %}
 
 {% macro label_chips(entry) -%}
+{% if entry.labels or is_urgent(entry) %}
 <ul class="chips">
 {% if is_urgent(entry) %}
 <li class="chip urgent">URGENT</li>
@@ -18,6 +19,9 @@
 <li class="chip"><bdi>{{ display(label, 40) }}</bdi></li>
 {% endfor %}
 </ul>
+{% else %}
+<span class="muted">none</span>
+{% endif %}
 {%- endmacro %}
 
 {% macro action_chips(actions) -%}
