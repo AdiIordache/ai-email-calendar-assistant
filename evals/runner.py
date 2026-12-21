@@ -12,11 +12,14 @@ import asyncio
 import contextlib
 import hashlib
 import json
-from collections.abc import Awaitable, Callable, Sequence
+import os
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from datetime import date as Date
+from pathlib import Path
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from assistant.config import Settings
 from assistant.domain.models import (
@@ -29,14 +32,21 @@ from assistant.domain.models import (
 )
 from assistant.domain.templates import single_line
 from assistant.google.fake_calendar import FakeCalendar
+from assistant.llm.prompts import PROMPT_VERSION
+from assistant.llm.schema import output_token_ceiling
 from assistant.mail.parse import parse_rfc822
 from assistant.mail.signals import compute_signals
 from assistant.pipeline import classify, decide, trim_email
 from assistant.ports import LLMClient, PermanentError, TransientError
-from evals.grader import CaseResult, grade_case, never_events
+from evals.grader import CaseResult, Summary, grade_case, never_events, summarize
 from evals.loader import EvalCase, EvalContext, Expected
+from evals.report import render_markdown
 
 MAX_REASON_CHARS = 300
+
+
+class RunnerError(Exception):
+    """The run cannot be started, resumed or reported as asked; the message says why."""
 
 
 class BudgetExceededError(Exception):
@@ -307,3 +317,252 @@ async def _in_parallel[T, R](
     if stopped:
         raise stopped[0]
     return [results[index] for index in sorted(results)]
+
+
+# --------------------------------------------------------------------------- caps
+
+
+class Tokens(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    input: int = 0
+    output: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.input + self.output
+
+
+@dataclass(frozen=True)
+class Prices:
+    """US dollars per million tokens."""
+
+    input_usd_per_mtok: float
+    output_usd_per_mtok: float
+
+    def cost(self, tokens: Tokens) -> float:
+        return (
+            tokens.input * self.input_usd_per_mtok + tokens.output * self.output_usd_per_mtok
+        ) / 1_000_000
+
+
+def estimate_input_tokens(request: LLMRequest) -> int:
+    """A rough estimate, four characters to a token; no provider's tokenizer is used."""
+    schema = json.dumps(request.json_schema)
+    return (len(request.system) + len(request.user) + len(schema)) // 4
+
+
+class Budget:
+    """What a run has used, and the caps it may not pass. The money cap needs prices."""
+
+    def __init__(
+        self,
+        *,
+        max_total_tokens: int | None = None,
+        max_usd: float | None = None,
+        prices: Prices | None = None,
+        spent: Tokens | None = None,
+    ) -> None:
+        self.spent = spent or Tokens()
+        self._max_total_tokens = max_total_tokens
+        self._max_usd = max_usd
+        self._prices = prices
+
+    @property
+    def cost_usd(self) -> float | None:
+        return None if self._prices is None else self._prices.cost(self.spent)
+
+    def charge(self, *, input_tokens: int, output_tokens: int) -> None:
+        self.spent = Tokens(
+            input=self.spent.input + input_tokens, output=self.spent.output + output_tokens
+        )
+
+    def check(self) -> None:
+        """Raise BudgetExceededError once a cap is reached: any further call would pass it."""
+        cap = self._max_total_tokens
+        if cap is not None and self.spent.total >= cap:
+            raise BudgetExceededError(f"token cap reached: {self.spent.total} of {cap} tokens used")
+        cost = self.cost_usd
+        if cost is not None and self._max_usd is not None and cost >= self._max_usd:
+            raise BudgetExceededError(
+                f"spend cap reached: ${cost:.2f} of ${self._max_usd:.2f} used"
+            )
+
+
+class MeteredLLM:
+    """An ``LLMClient`` that checks the budget before every call and charges it afterwards.
+
+    A call that fails for good reports no usage but may have been billed (an answer cut
+    off at the output limit is the dearest of all), so it is charged at its worst case.
+    """
+
+    def __init__(self, llm: LLMClient, budget: Budget) -> None:
+        self._llm = llm
+        self._budget = budget
+
+    async def complete(self, request: LLMRequest) -> LLMResponse:
+        self._budget.check()
+        try:
+            response = await self._llm.complete(request)
+        except PermanentError:
+            self._budget.charge(
+                input_tokens=estimate_input_tokens(request),
+                output_tokens=output_token_ceiling(request.max_output_tokens),
+            )
+            raise
+        self._budget.charge(
+            input_tokens=response.usage.input_tokens, output_tokens=response.usage.output_tokens
+        )
+        return response
+
+
+# --------------------------------------------------------------------------- results file
+
+
+class RunResults(BaseModel):
+    """Everything one run produced. ``spent`` is what counts against the caps."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    format: Literal[1] = 1
+    name: str
+    provider: str
+    model: str
+    prompt_version: str
+    date: Date
+    spent: Tokens = Tokens()
+    cases: tuple[CaseRun, ...] = Field(default=())
+
+
+class ResultsFile:
+    """A run's results on disk, rewritten as a whole (atomically) after every case."""
+
+    def __init__(self, path: Path, results: RunResults) -> None:
+        self._path = path
+        self.results = results
+
+    @classmethod
+    def load(cls, path: Path) -> ResultsFile:
+        try:
+            return cls(path, RunResults.model_validate_json(path.read_bytes()))
+        except OSError as error:
+            raise RunnerError(f"cannot read {path}: {error.strerror or error}") from error
+        except ValidationError as error:
+            raise RunnerError(f"{path} is not a results file of this version") from error
+
+    def add(self, run: CaseRun, *, spent: Tokens | None = None) -> None:
+        """Record one finished case, replacing an earlier result for it, and save."""
+        runs = {item.case_id: item for item in self.results.cases} | {run.case_id: run}
+        self.results = self.results.model_copy(
+            update={
+                "cases": tuple(runs[case_id] for case_id in sorted(runs)),
+                "spent": self.results.spent if spent is None else spent,
+            }
+        )
+        self.save()
+
+    def save(self) -> None:
+        """Write to a file next to the target, then swap: a cut-off leaves the old version."""
+        partial = self._path.with_name(self._path.name + ".partial")
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            with partial.open("w", encoding="utf-8") as file:
+                file.write(self.results.model_dump_json(indent=1) + "\n")
+                file.flush()
+                os.fsync(file.fileno())
+            partial.replace(self._path)
+        except OSError as error:
+            raise RunnerError(f"cannot write {self._path}: {error.strerror or error}") from error
+
+
+def unfinished(results: RunResults, cases: Sequence[EvalCase]) -> list[EvalCase]:
+    """The cases still to run: those without a result and those a passing error stopped.
+
+    A wrong or refused answer is the model's result; asking again would flatter it.
+    """
+    done = {run.case_id for run in results.cases if not run.retry}
+    return [case for case in cases if case.case_id not in done]
+
+
+def check_same_run(
+    results: RunResults, *, provider: str, model: str, hashes: Mapping[str, str]
+) -> None:
+    """RunnerError unless new answers may join ``results``: same prompts, same model.
+
+    ``hashes`` maps every case of the set to the hash of its request.
+    """
+    if results.prompt_version != PROMPT_VERSION:
+        raise RunnerError(
+            f"run {results.name} used prompt version {results.prompt_version}, the code has "
+            f"{PROMPT_VERSION}: start a run with another name"
+        )
+    if (results.provider, results.model) != (provider, model):
+        raise RunnerError(
+            f"run {results.name} used {results.model} ({results.provider}), not {model} "
+            f"({provider}): start a run with another name"
+        )
+    _check_known(results, hashes)
+    changed = [r.case_id for r in results.cases if r.request_sha256 != hashes[r.case_id]]
+    if changed:
+        raise RunnerError(
+            f"the prompt of {_some(changed)} changed since run {results.name}, although the "
+            "prompt version did not: start a run with another name"
+        )
+
+
+def _check_known(results: RunResults, case_ids: Mapping[str, object]) -> None:
+    unknown = [run.case_id for run in results.cases if run.case_id not in case_ids]
+    if unknown:
+        raise RunnerError(
+            f"run {results.name} holds cases that are not in this set: {_some(unknown)}"
+        )
+
+
+def _some(names: Sequence[str]) -> str:
+    """The first few names; the rest as a count."""
+    shown = ", ".join(names[:5])
+    return shown if len(names) <= 5 else f"{shown} and {len(names) - 5} more"
+
+
+# --------------------------------------------------------------------------- report
+
+
+def summarize_run(results: RunResults, cases: Sequence[EvalCase]) -> Summary:
+    """The numbers over the whole set: a case that was not run counts as wrong."""
+    by_id = {case.case_id: case for case in cases}
+    _check_known(results, by_id)
+    runs = {run.case_id: run for run in results.cases}
+    return summarize(
+        [
+            (case, runs[case_id].grade, list(runs[case_id].never_events))
+            if case_id in runs
+            else (case, ungraded(case.expected, "not run"), [])
+            for case_id, case in by_id.items()
+        ]
+    )
+
+
+def meets_bar(results: RunResults, cases: Sequence[EvalCase]) -> bool:
+    """The release bar, which a run that stopped early never meets."""
+    return len(results.cases) == len(cases) and summarize_run(results, cases).meets_release_bar
+
+
+def render_run(results: RunResults, cases: Sequence[EvalCase]) -> str:
+    """The Markdown report of a run; the same results always give the same text."""
+    summary = summarize_run(results, cases)
+    runs = results.cases
+    title = f"Eval run {results.name}"
+    if len(runs) < len(cases):
+        title += " (INCOMPLETE: the release bar cannot be met until every case has run)"
+    usages = [run.usage for run in runs if run.usage is not None]
+    notes = [
+        f"Prompt version: {results.prompt_version}",
+        f"Date: {results.date.isoformat()}",
+        f"Provider: {results.provider}",
+        f"Cases run: {len(runs)} of {len(cases)}",
+        f"Failed to answer: {sum(run.error is not None for run in runs)} (counted as wrong)",
+        f"Tokens reported: {sum(u.input_tokens for u in usages)} input, "
+        f"{sum(u.output_tokens for u in usages)} output",
+        "Effects (mail sent, events booked) are not measured here; the workflow tests cover them.",
+    ]
+    return render_markdown(summary, title=title, model=results.model, notes=notes)

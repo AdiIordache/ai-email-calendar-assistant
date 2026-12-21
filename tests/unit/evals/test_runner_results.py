@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import date
 from pathlib import Path
@@ -23,6 +24,7 @@ from evals.runner import (
     Tokens,
     check_same_run,
     estimate_input_tokens,
+    meets_bar,
     prepare,
     render_run,
     run_all,
@@ -88,11 +90,11 @@ async def test_an_answer_with_text_utf8_cannot_hold_is_still_recorded(tmp_path: 
     assert json.loads(run.answer or "") == {"summary": "\ud800"}
 
 
-async def test_an_interrupted_run_keeps_every_finished_case(tmp_path: Path) -> None:
+def test_an_interrupted_run_keeps_every_finished_case(tmp_path: Path) -> None:
     items = cases(1, 2, 3, 4)
     path = tmp_path / "trial.json"
     with pytest.raises(KeyboardInterrupt):
-        await _finished(path, items, {items[2].case_id: KeyboardInterrupt()})
+        asyncio.run(_finished(path, items, {items[2].case_id: KeyboardInterrupt()}))
     loaded = ResultsFile.load(path).results
     assert [run.case_id for run in loaded.cases] == [items[0].case_id, items[1].case_id]
 
@@ -284,10 +286,10 @@ async def test_a_run_that_stopped_early_never_meets_the_bar(tmp_path: Path) -> N
     assert "INCOMPLETE" in text.splitlines()[0]
     assert "Cases run: 11 of 12" in text
     assert "not run" in text
-    assert not file.results.meets_bar(items)
+    assert not meets_bar(file.results, items)
 
     complete = await _finished(tmp_path / "all.json", items)
-    assert complete.results.meets_bar(items)
+    assert meets_bar(complete.results, items)
     assert "INCOMPLETE" not in render_run(complete.results, items)
 
 
@@ -297,7 +299,7 @@ async def test_a_never_event_reaches_the_summary(tmp_path: Path) -> None:
     (run,) = file.results.cases
     file.add(run.model_copy(update={"never_events": ("star on SPAM",)}))
     assert [e.message for e in summarize_run(file.results, items).never_events] == ["star on SPAM"]
-    assert not file.results.meets_bar(items)
+    assert not meets_bar(file.results, items)
 
 
 async def test_a_report_for_other_cases_is_refused(tmp_path: Path) -> None:
