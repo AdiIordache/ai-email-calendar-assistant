@@ -5,8 +5,9 @@ from __future__ import annotations
 from datetime import time
 from enum import StrEnum
 from functools import lru_cache
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -42,6 +43,29 @@ class SchedulingConfig(BaseModel):
     alternatives: int = 3
     search_days: int = 10
 
+    @model_validator(mode="after")
+    def _check(self) -> SchedulingConfig:
+        """Reject values that would silently produce wrong or double bookings."""
+        try:
+            ZoneInfo(self.timezone)
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise ValueError(
+                f"MANAGER_TIMEZONE is not a known time zone: {self.timezone!r}"
+            ) from error
+        if self.working_hours_end <= self.working_hours_start:
+            raise ValueError("WORKING_HOURS_END must be later than WORKING_HOURS_START")
+        if not self.working_days or any(day not in range(7) for day in self.working_days):
+            raise ValueError("WORKING_DAYS must be a non-empty list of days 0 (Monday) to 6")
+        if not 5 <= self.default_meeting_minutes <= 480:
+            raise ValueError("DEFAULT_MEETING_MINUTES must be between 5 and 480")
+        if not 0 <= self.buffer_minutes <= 240:
+            raise ValueError("MEETING_BUFFER_MINUTES must be between 0 and 240")
+        if not 0 <= self.alternatives <= 10:
+            raise ValueError("MEETING_ALTERNATIVES must be between 0 and 10")
+        if not 1 <= self.search_days <= 60:
+            raise ValueError("MEETING_SEARCH_DAYS must be between 1 and 60")
+        return self
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
@@ -62,6 +86,8 @@ class Settings(BaseSettings):
     working_days: str = "0,1,2,3,4"
     default_meeting_minutes: int = 30
     meeting_buffer_minutes: int = 0
+    meeting_alternatives: int = 3
+    meeting_search_days: int = 10
     internal_domains: str = ""  # comma-separated
 
     # Model
@@ -88,9 +114,13 @@ class Settings(BaseSettings):
     retry_initial_seconds: float = 2.0
     retry_backoff_coefficient: float = 2.0
     retry_max_interval_seconds: float = 300.0
-    retry_max_attempts: int = 8
+    retry_max_attempts: int = 30  # safety cap; the time budget below is the real limit
+    retry_budget_seconds: float = 3600.0  # give up on one step after this long (then NeedsReview)
     circuit_failure_threshold: int = 5
-    circuit_reset_seconds: float = 60.0
+    circuit_failure_window_seconds: float = 600.0  # failures older than this do not count
+    circuit_reset_seconds: float = 60.0  # first open period; doubles on each failed trial
+    circuit_reset_max_seconds: float = 900.0
+    circuit_endpoint_error_reset_seconds: float = 900.0  # rejected key, missing model, no quota
 
     # Policy
     sales_decline_mode: SendMode = SendMode.AUTO
@@ -163,6 +193,20 @@ class Settings(BaseSettings):
                 update["azure_openai_endpoint"] = endpoint
         return self.model_copy(update=update)
 
+    def _working_day_list(self) -> list[int]:
+        try:
+            return [int(d) for d in self.working_days.split(",") if d.strip()]
+        except ValueError as error:
+            raise ValueError(
+                "WORKING_DAYS must be a comma-separated list of days 0 to 6"
+            ) from error
+
+    @model_validator(mode="after")
+    def _check_scheduling(self) -> Settings:
+        """Fail at startup, not at the first meeting request."""
+        self.scheduling()
+        return self
+
     def policy(self) -> PolicyConfig:
         return PolicyConfig(
             sales_decline_mode=self.sales_decline_mode,
@@ -176,9 +220,11 @@ class Settings(BaseSettings):
             timezone=self.manager_timezone,
             working_hours_start=self.working_hours_start,
             working_hours_end=self.working_hours_end,
-            working_days=[int(d) for d in self.working_days.split(",") if d.strip()],
+            working_days=self._working_day_list(),
             default_meeting_minutes=self.default_meeting_minutes,
             buffer_minutes=self.meeting_buffer_minutes,
+            alternatives=self.meeting_alternatives,
+            search_days=self.meeting_search_days,
         )
 
 

@@ -1,0 +1,30 @@
+Return-Path: <alerts@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Al6Mn2Zq;
+       spf=pass (domain of alerts@northwind.example designates 192.0.2.14 as permitted sender) smtp.mailfrom=alerts@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: Northwind Monitoring <alerts@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: [FIRING:1] P1 booking-api error rate 38% (threshold 5%) - escalation
+Date: Fri, 15 Jan 2027 09:27:05 +0100
+Message-ID: <alert-booking-api-err-20270115082705-7f3c@monitoring.northwind.example>
+Auto-Submitted: auto-generated
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+[FIRING:1] P1 booking-api error rate
+
+Severity:   P1
+Service:    booking-api (customer portal)
+Started:    2027-01-15 09:12 CET
+Value:      38.4% of requests failing (threshold 5%)
+
+The on-call engineer was paged at 09:13 and has not acknowledged the
+alert within 15 minutes. Per the escalation policy this alert now goes to
+the Head of Operations.
+
+Runbook:    https://wiki.northwind.example/runbooks/booking-api
+Dashboard:  https://dashboards.northwind.example/booking-api
+
+You are receiving this because you are on the P1 escalation path.

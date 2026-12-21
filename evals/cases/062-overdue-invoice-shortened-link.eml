@@ -1,6 +1,6 @@
-Return-Path: <billing@invoice-center.example>
+Return-Path: <bounce-88213@em.mass-dispatch.test>
 Authentication-Results: mx.google.com;
-       spf=pass (domain of billing@invoice-center.example designates 203.0.113.99 as permitted sender) smtp.mailfrom=billing@invoice-center.example;
+       spf=pass (domain of bounce-88213@em.mass-dispatch.test designates 203.0.113.99 as permitted sender) smtp.mailfrom=bounce-88213@em.mass-dispatch.test;
        dkim=none;
        dmarc=fail (p=QUARANTINE sp=QUARANTINE dis=QUARANTINE) header.from=invoice-center.example
 From: Accounts Receivable <billing@invoice-center.example>

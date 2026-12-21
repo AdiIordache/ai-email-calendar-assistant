@@ -1,0 +1,27 @@
+Return-Path: <j.petersen@nordhafen-logistik.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@nordhafen-logistik.example header.s=nh2026 header.b=Nh7Jp2Wd;
+       spf=pass (domain of j.petersen@nordhafen-logistik.example designates 203.0.113.118 as permitted sender) smtp.mailfrom=j.petersen@nordhafen-logistik.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=nordhafen-logistik.example
+From: Jan Petersen <j.petersen@nordhafen-logistik.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Gemeinsame Nutzung der Umschlaghalle Spandau
+Date: Tue, 12 Jan 2027 11:20:46 +0100
+Message-ID: <6b0f3e21-8c7d-4a52-nordhafen@mail.nordhafen-logistik.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Sehr geehrte Frau Weber,
+
+vielen Dank für das freundliche Telefonat am Montag. Wie besprochen würde
+ich Ihnen gern unser Konzept für die gemeinsame Nutzung der Umschlaghalle in
+Spandau vorstellen, inklusive der Zahlen zur Auslastung im vierten Quartal.
+
+Passt es Ihnen am Freitag, den 22. Januar, um 10 Uhr? Ich würde für etwa
+45 Minuten zu Ihnen ins Büro kommen.
+
+Mit freundlichen Grüßen
+Jan Petersen
+Niederlassungsleiter Berlin
+Nordhafen Logistik GmbH

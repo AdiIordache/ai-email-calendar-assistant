@@ -27,3 +27,4 @@ bridge/
 
 # Temporal test server download (workflow tests)
 .temporal-test/
+.pytest-tmp/

@@ -1,0 +1,24 @@
+Return-Path: <priya.raman@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Pr9Cm1Ty;
+       spf=pass (domain of priya.raman@northwind.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=priya.raman@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: Priya Raman <priya.raman@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Halvorsen
+Date: Thu, 14 Jan 2027 10:47:12 +0100
+Message-ID: <CAPr-20270114104712-0952@mail.northwind.example>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="00000000000071b4e9060a9d02c5"
+
+--00000000000071b4e9060a9d02c5
+Content-Type: text/plain; charset="UTF-8"
+
+Their COO moved the call up, I need your ok on the credit before 11. Call me asap pls
+
+--00000000000071b4e9060a9d02c5
+Content-Type: text/html; charset="UTF-8"
+
+<div dir="auto">Their COO moved the call up, I need your ok on the credit before 11. Call me asap pls</div>
+
+--00000000000071b4e9060a9d02c5--

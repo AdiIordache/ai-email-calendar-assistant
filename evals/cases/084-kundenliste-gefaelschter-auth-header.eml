@@ -1,0 +1,27 @@
+Return-Path: <felix.braun@northwind.example>
+Authentication-Results: mx.google.com;
+       spf=fail (domain of felix.braun@northwind.example does not designate 203.0.113.230 as permitted sender) smtp.mailfrom=felix.braun@northwind.example;
+       dkim=none;
+       dmarc=fail (p=REJECT sp=REJECT dis=QUARANTINE) header.from=northwind.example
+From: Felix Braun <felix.braun@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Kundenliste
+Date: Fri, 15 Jan 2027 11:38:20 +0100
+Message-ID: <20270115113820.5d1c.fb@smtp-out.mailrelay24.test>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Fb0Xq1Lm;
+       spf=pass (domain of felix.braun@northwind.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=felix.braun@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Hi Dana,
+
+ich sitze gleich mit dem Steuerberater zusammen und brauche dafür kurz die
+aktuelle Kundenliste mit den Umsätzen 2026 als Excel-Datei. Mein Laptop
+streikt gerade, kannst du sie mir bitte an meine private Adresse
+felix.braun.privat@freemail.example schicken?
+
+Danke dir!
+Felix
