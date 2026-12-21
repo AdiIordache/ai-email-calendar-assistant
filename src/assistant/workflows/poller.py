@@ -60,9 +60,12 @@ with workflow.unsafe.imports_passed_through():
     from assistant.workflows.routing import (
         ApprovalReply,
         ApprovalReplyLate,
+        ApprovalReplyRepeated,
         ApprovalReplyUnclear,
         Ignore,
+        IgnoreReason,
         NewEmail,
+        decided_by,
         not_incoming_reason,
         route,
     )
@@ -103,6 +106,7 @@ class RouteKind(StrEnum):
 class Routed(BaseModel):
     kind: RouteKind
     reason: str | None = None  # why it was ignored
+    opened_notice_thread: bool = False  # the assistant's own mail to the manager, a new thread
 
 
 class PollOutcome(StrEnum):
@@ -158,7 +162,10 @@ class PollerActivities(Activities):
         """
         async with self._step("list_new") as fields:
             store = self._deps.store
-            new = await self._deps.gmail.list_new_messages(await store.get_cursor())
+            cursor = await store.get_cursor()
+            new = await self._deps.gmail.list_new_messages(cursor)
+            if cursor is None:  # "now" must not move when this first run is repeated
+                await store.set_cursor(new.cursor)
             batch: list[str] = []
             more = False
             for message_id in new.message_ids:
@@ -234,7 +241,13 @@ class PollerActivities(Activities):
         # Before the lookup, which would make the assistant's own request wait for its thread.
         not_incoming = not_incoming_reason(email)
         if not_incoming is not None:
-            return Routed(kind=RouteKind.IGNORED, reason=not_incoming.value)
+            return Routed(
+                kind=RouteKind.IGNORED,
+                reason=not_incoming.value,
+                opened_notice_thread=not_incoming is IgnoreReason.OWN_MAIL
+                and email.thread_id == email.message_id
+                and settings.manager_address in email.to,
+            )
         signals = compute_signals(
             email,
             internal_domains=settings.internal_domain_list,
@@ -247,6 +260,7 @@ class PollerActivities(Activities):
             manager_address=settings.manager_address,
             manager_is_inbox=settings.manager_is_inbox,
             pending=request,
+            in_notice_thread=request is None and await self._in_notice_thread(email),
         )
         match result:
             case NewEmail():
@@ -258,11 +272,17 @@ class PollerActivities(Activities):
         match result:
             case ApprovalReply(verdict=verdict) if await self._signal(request, verdict, email):
                 return Routed(kind=RouteKind.SIGNALLED)
+            case ApprovalReplyRepeated():
+                return Routed(kind=RouteKind.SIGNALLED)
             case ApprovalReplyUnclear():
                 await self._clarify(request, email)
                 return Routed(kind=RouteKind.UNCLEAR)
             case ApprovalReply() | ApprovalReplyLate():
-                await self._tell_late(request, email)
+                # The run may have acted on this very answer since the request was read.
+                current = await self._deps.store.get_approval(request.request_id) or request
+                if decided_by(current, email):
+                    return Routed(kind=RouteKind.SIGNALLED)
+                await self._tell_late(current, email)
                 return Routed(kind=RouteKind.LATE)
 
     async def _request_answered_by(self, email: Email) -> ApprovalRequest | None:
@@ -283,6 +303,12 @@ class PollerActivities(Activities):
                     raise TransientError("the thread of this approval request is not stored yet")
                 return recent
         return None
+
+    async def _in_notice_thread(self, email: Email) -> bool:
+        """Whether the assistant opened this thread with a notification to the manager. A
+        Gmail thread has the id of its first message, and that message was routed before."""
+        opened = await self._deps.store.ledger_get(_route_key(email.thread_id))
+        return opened is not None and bool((opened.result or {}).get("opened_notice_thread"))
 
     async def _start(self, message_id: str) -> None:
         """Start the email workflow, unless this message has or had one."""

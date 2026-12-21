@@ -27,7 +27,8 @@ At its start the worker creates the Temporal schedule `poll-inbox`, or updates i
 overlap.
 
 **First start on an inbox that already has mail:** the assistant starts from "now". Mail that arrived
-before the first poll is not handled. There is no option to go back in time.
+before the first poll is not handled. There is no option to go back in time. Wait for the
+first `poll_completed` line with `"outcome": "ok"` before you send test mail.
 
 **Stop:** on SIGTERM or SIGINT the worker takes no new work and gives running steps 25 seconds.
 A step that is cut off is repeated by the next worker, and the ledger keeps it from acting twice.
@@ -105,7 +106,8 @@ Alert when no line with `"outcome": "ok"` appeared for several minutes. The line
 enough: polls also end during an outage. A poll with many failing messages can take long.
 
 The reasons for `ignored`: `own_mail`, `draft`, `chat`, `not_in_inbox`, `deleted`,
-`automatic_reply`, and for messages in an approval thread `wrong_sender`, `unverified_sender` and
+`automatic_reply`, `answer_to_notice` (an answer to an urgent notification, which nobody reads, or
+an automatic answer outside the approval thread: neither may cause the next notification), and for messages in an approval thread `wrong_sender`, `unverified_sender` and
 `missing_token`. Those last three may be somebody trying to forge an approval. They are neither
 obeyed nor answered.
 

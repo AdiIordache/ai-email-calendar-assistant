@@ -24,6 +24,12 @@ from assistant.google.gmail import KEY_HEADER
 from assistant.mail.parse import strip_quoted_reply
 
 _DRAFT, _CHAT = "DRAFT", "CHAT"  # Gmail system labels
+# How the subjects of the assistant's own mail to the manager start (domain.approval).
+_NOTICE_TAG, _APPROVAL_TAG = "[assistant] urgent:", "[assistant approval "
+_VERDICT_STATUS = {
+    ApprovalVerdict.APPROVE: ApprovalStatus.APPROVED,
+    ApprovalVerdict.REJECT: ApprovalStatus.REJECTED,
+}
 
 
 class IgnoreReason(StrEnum):
@@ -35,6 +41,7 @@ class IgnoreReason(StrEnum):
     UNVERIFIED_SENDER = "unverified_sender"  # claims to be the manager, without proof
     MISSING_TOKEN = "missing_token"  # noqa: S105 (a reason, not a secret)
     AUTOMATIC_REPLY = "automatic_reply"  # the manager's out-of-office reply
+    ANSWER_TO_NOTICE = "answer_to_notice"  # to mail the assistant sent the manager
 
 
 @dataclass(frozen=True)
@@ -65,11 +72,25 @@ class ApprovalReplyLate:
 
 
 @dataclass(frozen=True)
+class ApprovalReplyRepeated:
+    """The very answer that decided the request, routed again after a crash."""
+
+    request_id: str
+
+
+@dataclass(frozen=True)
 class NewEmail:
     pass
 
 
-type Route = Ignore | ApprovalReply | ApprovalReplyUnclear | ApprovalReplyLate | NewEmail
+type Route = (
+    Ignore
+    | ApprovalReply
+    | ApprovalReplyUnclear
+    | ApprovalReplyLate
+    | ApprovalReplyRepeated
+    | NewEmail
+)
 
 
 def route(
@@ -79,9 +100,11 @@ def route(
     manager_address: str,
     manager_is_inbox: bool,
     pending: ApprovalRequest | None,
+    in_notice_thread: bool = False,
 ) -> Route:
     """Decide what ``email`` is. ``pending`` is the latest approval request of its thread, in
-    whatever status, or None when the thread is not an approval thread."""
+    whatever status, or None when the thread is not an approval thread. ``in_notice_thread``:
+    the assistant opened the thread with another mail to the manager."""
     not_incoming = not_incoming_reason(email)
     if not_incoming is not None:
         return Ignore(not_incoming)
@@ -95,7 +118,37 @@ def route(
         )
     if SYS_INBOX not in email.label_ids:
         return Ignore(IgnoreReason.NOT_IN_INBOX)
+    # The answer quotes the subject, so it would be urgent again and cause the next notice: a
+    # machine that answers every mail, or a bounce, would keep that going for ever.
+    if in_notice_thread or _answers_a_notice(
+        email, signals, manager_address=manager_address, manager_is_inbox=manager_is_inbox
+    ):
+        return Ignore(IgnoreReason.ANSWER_TO_NOTICE)
     return NewEmail()
+
+
+def _answers_a_notice(
+    email: Email, signals: Signals, *, manager_address: str, manager_is_inbox: bool
+) -> bool:
+    """Whether the manager's mail system answered the assistant in a new thread. Only for
+    proven manager mail: the subject alone would let anyone hide an email. A clear verdict
+    outside the approval thread is never obeyed, but stays a new email that somebody sees."""
+    subject = email.subject.casefold()
+    if _NOTICE_TAG not in subject and _APPROVAL_TAG not in subject:
+        return False
+    if not is_authentic_manager_reply(
+        email, signals, manager_address=manager_address, manager_is_inbox=manager_is_inbox
+    ):
+        return False
+    verdict = parse_verdict(strip_quoted_reply(email.body_text))
+    return _NOTICE_TAG in subject or verdict is ApprovalVerdict.UNCLEAR
+
+
+def decided_by(request: ApprovalRequest, email: Email) -> bool:
+    """Whether ``email`` is the answer that closed the request: the run records the time of
+    that answer with the decision."""
+    verdict = parse_verdict(strip_quoted_reply(email.body_text))
+    return request.decided_at == email.date and _VERDICT_STATUS.get(verdict) is request.status
 
 
 def not_incoming_reason(email: Email) -> IgnoreReason | None:
@@ -132,6 +185,8 @@ def _answer(
     pending = request.status is ApprovalStatus.PENDING
     if pending and verdict is not ApprovalVerdict.UNCLEAR:
         return ApprovalReply(request.request_id, verdict)
+    if decided_by(request, email):
+        return ApprovalReplyRepeated(request.request_id)
     # Every other answer gets a mail back, which an answering machine would answer again.
     if signals.is_auto_submitted:
         return Ignore(IgnoreReason.AUTOMATIC_REPLY)
