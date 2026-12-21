@@ -17,7 +17,7 @@ from assistant.resilience import (
     build_breakers,
     build_resilient_llm,
 )
-from tests.unit.resilience.support import fail_times
+from tests.unit.resilience.support import FakeClock, fail_times
 from tests.unit.resilience.test_failover import REQUEST, FakeModel
 
 PRIMARY: dict[str, Any] = {
@@ -155,3 +155,16 @@ async def test_the_registry_reports_every_state_and_shares_it_with_the_model_cli
         "llm_fallback": CircuitState.CLOSED,
     }
     assert changes == ["gmail"]
+
+
+async def test_the_breakers_use_the_clock_they_are_given() -> None:
+    clock, store = FakeClock(), MemoryBreakerStore()
+    values = _settings(circuit_failure_threshold=1)
+    client = build_resilient_llm(values, store, build=Factory(TransientError("503")), clock=clock)
+
+    with pytest.raises(TransientError):
+        await client.complete(REQUEST)
+    await fail_times(build_breakers(values, store, clock=clock)["gmail"], 1)
+
+    rows = await store.snapshot()
+    assert rows["llm"].opened_at == rows["gmail"].opened_at == clock.now

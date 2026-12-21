@@ -164,7 +164,7 @@ class UnavailableStore(BreakerStore):
         raise self._fail("admit")
 
     async def record_success(
-        self, name: str, *, now: datetime, was_trial: bool
+        self, name: str, *, now: datetime, trial_started_at: datetime | None
     ) -> Transition | None:
         raise self._fail("record_success")
 
@@ -174,9 +174,10 @@ class UnavailableStore(BreakerStore):
         *,
         now: datetime,
         policy: BreakerPolicy,
-        was_trial: bool,
+        trial_started_at: datetime | None,
         kind: FailureKind = FailureKind.TRANSIENT,
         wait_seconds: float = 0.0,
+        reason: str | None = None,
     ) -> Transition | None:
         raise self._fail("record_failure")
 
@@ -197,9 +198,9 @@ class DelegatingStore(BreakerStore):
         return await self.inner.admit(name, now=now, policy=policy)
 
     async def record_success(
-        self, name: str, *, now: datetime, was_trial: bool
+        self, name: str, *, now: datetime, trial_started_at: datetime | None
     ) -> Transition | None:
-        return await self.inner.record_success(name, now=now, was_trial=was_trial)
+        return await self.inner.record_success(name, now=now, trial_started_at=trial_started_at)
 
     async def record_failure(
         self,
@@ -207,17 +208,19 @@ class DelegatingStore(BreakerStore):
         *,
         now: datetime,
         policy: BreakerPolicy,
-        was_trial: bool,
+        trial_started_at: datetime | None,
         kind: FailureKind = FailureKind.TRANSIENT,
         wait_seconds: float = 0.0,
+        reason: str | None = None,
     ) -> Transition | None:
         return await self.inner.record_failure(
             name,
             now=now,
             policy=policy,
-            was_trial=was_trial,
+            trial_started_at=trial_started_at,
             kind=kind,
             wait_seconds=wait_seconds,
+            reason=reason,
         )
 
     async def release_trial(self, name: str, *, now: datetime, trial_started_at: datetime) -> None:
@@ -247,7 +250,7 @@ class FailingRecordStore(DelegatingStore):
     """Admits through ``inner`` but fails to record any result."""
 
     async def record_success(
-        self, name: str, *, now: datetime, was_trial: bool
+        self, name: str, *, now: datetime, trial_started_at: datetime | None
     ) -> Transition | None:
         raise TransientError("record_success failed: OperationalError: the database is down")
 
@@ -257,8 +260,9 @@ class FailingRecordStore(DelegatingStore):
         *,
         now: datetime,
         policy: BreakerPolicy,
-        was_trial: bool,
+        trial_started_at: datetime | None,
         kind: FailureKind = FailureKind.TRANSIENT,
         wait_seconds: float = 0.0,
+        reason: str | None = None,
     ) -> Transition | None:
         raise TransientError("record_failure failed: OperationalError: the database is down")

@@ -64,7 +64,7 @@ async def guarded(
         name,
         now=T0,
         policy=POLICY,
-        was_trial=False,
+        trial_started_at=None,
         kind=FailureKind.SERVER_WAIT,
         wait_seconds=open_for,
     )
@@ -186,22 +186,65 @@ async def test_45_a_cancelled_primary_call_is_not_failed_over() -> None:
     assert fallback.requests == []
 
 
-@pytest.mark.parametrize("second", [TransientError("502"), PermanentError("400")])
-async def test_46_when_both_fail_the_fallbacks_error_carries_the_primarys(
-    second: Exception,
+@pytest.mark.parametrize(
+    "second",
+    [
+        TransientError("502"),
+        TransientError("429", retry_after_seconds=700),
+        CircuitOpenError("llm_fallback", 900),
+        TimeoutError("read timed out"),
+        PermanentError("400 schema not supported"),
+        ContentRefusedError("content filter"),
+    ],
+)
+@pytest.mark.parametrize(
+    "first",
+    [
+        TransientError("503"),
+        TransientError("429", retry_after_seconds=20),
+        TimeoutError("read timed out"),
+    ],
+)
+async def test_46_when_both_fail_the_primarys_error_and_wait_are_raised(
+    first: Exception, second: Exception
 ) -> None:
-    first = TransientError("503")
+    """The primary may recover: neither the fallback's circuit nor its 400 decides."""
     model = FailoverLLM(FakeModel("first", first), FakeModel("second", second))
 
-    with pytest.raises(type(second)) as raised:
+    with pytest.raises(type(first)) as raised:
+        await model.complete(REQUEST)
+
+    assert raised.value is first
+    assert raised.value.__cause__ is second
+
+
+@pytest.mark.parametrize("second", [TransientError("502"), CircuitOpenError("llm_fallback", 40)])
+async def test_46_after_a_refusal_the_fallbacks_transient_error_is_raised(
+    second: Exception,
+) -> None:
+    """Only the fallback can still answer, so its error and its wait count."""
+    first = ContentRefusedError("content filter")
+    model = FailoverLLM(FakeModel("first", first), FakeModel("second", second))
+
+    with pytest.raises(TransientError) as raised:
         await model.complete(REQUEST)
 
     assert raised.value is second
     assert raised.value.__cause__ is first
 
 
+async def test_46_a_bug_in_the_fallback_client_is_not_hidden() -> None:
+    bug = KeyError("choices")
+    model = FailoverLLM(FakeModel("first", TransientError("503")), FakeModel("second", bug))
+
+    with pytest.raises(KeyError) as raised:
+        await model.complete(REQUEST)
+
+    assert raised.value is bug
+
+
 @pytest.mark.parametrize(("primary_wait", "fallback_wait"), [(300, 40), (40, 300)])
-async def test_47_with_both_circuits_open_the_smaller_wait_is_raised(
+async def test_47_with_both_circuits_open_the_primarys_wait_is_raised(
     primary_wait: float, fallback_wait: float
 ) -> None:
     primary, fallback = FakeModel("first"), FakeModel("second")
@@ -214,9 +257,9 @@ async def test_47_with_both_circuits_open_the_smaller_wait_is_raised(
     with pytest.raises(CircuitOpenError) as raised:
         await model.complete(REQUEST)
 
-    assert raised.value.retry_after_seconds == 40
+    assert raised.value.name == "llm"
+    assert raised.value.retry_after_seconds == primary_wait
     assert isinstance(raised.value.__cause__, CircuitOpenError)
-    assert raised.value.__cause__.retry_after_seconds == 300
     assert primary.requests == fallback.requests == []
 
 

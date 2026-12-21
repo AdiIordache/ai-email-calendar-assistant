@@ -1,4 +1,5 @@
-"""QA: cancellation at awkward moments, what is logged, and decisions still open."""
+"""QA: cancellation at awkward moments, what is logged, stale trials, wrong clocks,
+short stated waits and why a circuit is open (rows 49 to 52 of docs/resilience.md)."""
 
 from __future__ import annotations
 
@@ -8,21 +9,19 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from assistant.ports import EndpointUnavailableError, LLMClient, PermanentError, TransientError
+from assistant.ports import EndpointUnavailableError, TransientError
 from assistant.resilience import (
     Admission,
+    BreakerMode,
     BreakerPolicy,
     BreakerStore,
     CircuitOpenError,
     CircuitState,
-    FailoverLLM,
     FailureKind,
-    MemoryBreakerStore,
     Transition,
     TransitionReason,
 )
 from tests.unit.resilience.support import (
-    POLICY,
     RESET,
     T0,
     THRESHOLD,
@@ -31,13 +30,15 @@ from tests.unit.resilience.support import (
     DelegatingStore,
     Dependency,
     FakeClock,
+    ForceMode,
     Gate,
     admit,
     fail_times,
+    finish,
     in_flight,
+    open_period,
     status,
 )
-from tests.unit.resilience.test_failover import REQUEST, FakeModel, guarded
 
 
 class SlowAnswerStore(DelegatingStore):
@@ -69,11 +70,11 @@ class SlowRecordStore(DelegatingStore):
         self.allow = asyncio.Event()
 
     async def record_success(
-        self, name: str, *, now: datetime, was_trial: bool
+        self, name: str, *, now: datetime, trial_started_at: datetime | None
     ) -> Transition | None:
         self.started.set()
         await self.allow.wait()
-        return await super().record_success(name, now=now, was_trial=was_trial)
+        return await super().record_success(name, now=now, trial_started_at=trial_started_at)
 
     async def record_failure(
         self,
@@ -81,14 +82,21 @@ class SlowRecordStore(DelegatingStore):
         *,
         now: datetime,
         policy: BreakerPolicy,
-        was_trial: bool,
+        trial_started_at: datetime | None,
         kind: FailureKind = FailureKind.TRANSIENT,
         wait_seconds: float = 0.0,
+        reason: str | None = None,
     ) -> Transition | None:
         self.started.set()
         await self.allow.wait()
         return await super().record_failure(
-            name, now=now, policy=policy, was_trial=was_trial, kind=kind, wait_seconds=wait_seconds
+            name,
+            now=now,
+            policy=policy,
+            trial_started_at=trial_started_at,
+            kind=kind,
+            wait_seconds=wait_seconds,
+            reason=reason,
         )
 
 
@@ -167,13 +175,33 @@ async def test_a_raising_on_change_does_not_log_the_dependencys_error(
     assert "confidential words" not in caplog.text
 
 
-# ---------------------------------------------------------------------------- open decisions
+# ---------------------------------------------------------------------------- the review's decisions
 
 
-@pytest.mark.xfail(
-    strict=True, reason="open decision: results should carry the lease, as release_trial does"
-)
-async def test_a_stale_trials_late_failure_does_not_decide_for_the_current_trial(
+async def test_49_a_stale_trials_late_result_does_not_decide_for_the_current_trial(
+    breaker_store: BreakerStore,
+    make_breaker: BreakerFactory,
+    clock: FakeClock,
+) -> None:
+    await fail_times(make_breaker(), THRESHOLD)
+    clock.advance(RESET)
+    stale_gate, current_gate = Gate(), Gate()
+    stale = await in_flight(make_breaker(), stale_gate)
+    clock.advance(TRIAL_TIMEOUT)
+    current = await in_flight(make_breaker(), current_gate)
+    before = await status(breaker_store)
+
+    stale_gate.fail(TransientError("timed out long ago"))
+    with pytest.raises(TransientError):
+        await stale
+    assert await status(breaker_store) == before
+    current_gate.succeed()
+    await current
+
+    assert (await status(breaker_store)).state is CircuitState.CLOSED
+
+
+async def test_49_a_stale_trials_late_success_does_not_close_the_circuit(
     breaker_store: BreakerStore, make_breaker: BreakerFactory, clock: FakeClock
 ) -> None:
     await fail_times(make_breaker(), THRESHOLD)
@@ -183,65 +211,166 @@ async def test_a_stale_trials_late_failure_does_not_decide_for_the_current_trial
     clock.advance(TRIAL_TIMEOUT)
     current = await in_flight(make_breaker(), current_gate)
 
-    stale_gate.fail(TransientError("timed out long ago"))
+    stale_gate.succeed()
+    await stale
+    assert (await status(breaker_store)).state is CircuitState.HALF_OPEN
+    current_gate.fail(TransientError("down again"))
     with pytest.raises(TransientError):
-        await stale
-    current_gate.succeed()
-    await current
+        await current
 
+    assert (await status(breaker_store)).state is CircuitState.OPEN
+
+
+async def test_50_a_service_that_always_asks_for_a_short_wait_is_backed_off_from(
+    breaker_store: BreakerStore, make_breaker: BreakerFactory, clock: FakeClock
+) -> None:
+    breaker, dependency = make_breaker(), Dependency()
+    periods: list[float] = []
+
+    for _ in range(8):
+        with pytest.raises(TransientError):
+            await breaker.call(dependency.raising(TransientError("503", retry_after_seconds=1)))
+        current = await status(breaker_store)
+        periods.append(open_period(current))
+        assert current.open_until is not None
+        clock.set(current.open_until)
+
+    assert periods == [1, 60, 120, 240, 480, 900, 900, 900]
+    assert dependency.calls == 8
+
+
+async def test_50_a_longer_stated_wait_on_a_failed_trial_is_honoured(
+    breaker_store: BreakerStore, make_breaker: BreakerFactory, clock: FakeClock
+) -> None:
+    await fail_times(make_breaker(), THRESHOLD)
+    clock.advance(RESET)
+
+    with pytest.raises(TransientError):
+        await make_breaker().call(
+            Dependency().raising(TransientError("429", retry_after_seconds=2000))
+        )
+
+    current = await status(breaker_store)
+    assert open_period(current) == 2000
+    assert current.open_seconds == 2 * RESET
+
+
+async def test_51_a_worker_whose_clock_is_a_day_ahead_blocks_the_others_for_one_period_at_most(
+    breaker_store: BreakerStore, make_breaker: BreakerFactory, clock: FakeClock
+) -> None:
+    await fail_times(make_breaker(clock=FakeClock(T0 + timedelta(days=1))), THRESHOLD)
+    breaker, dependency = make_breaker(), Dependency()
+
+    with pytest.raises(CircuitOpenError) as refused:
+        await breaker.call(dependency.returning())
+    assert refused.value.retry_after_seconds == RESET
+    clock.advance(RESET - 0.001)
+    with pytest.raises(CircuitOpenError) as refused:
+        await breaker.call(dependency.returning())
+    assert refused.value.retry_after_seconds == pytest.approx(0.001)
+    clock.advance(0.001)
+
+    assert await breaker.call(dependency.returning("back")) == "back"
     assert (await status(breaker_store)).state is CircuitState.CLOSED
 
 
-@pytest.mark.xfail(
-    strict=True, reason="open decision: a short server-stated wait never grows the open period"
-)
-async def test_a_service_that_always_asks_for_a_short_wait_is_backed_off_from(
-    make_breaker: BreakerFactory, clock: FakeClock
+async def test_51_a_trial_lease_from_a_clock_a_day_ahead_does_not_block_the_others(
+    breaker_store: BreakerStore, make_breaker: BreakerFactory, clock: FakeClock
 ) -> None:
-    breaker, dependency = make_breaker(), Dependency()
+    await fail_times(make_breaker(), THRESHOLD)
+    crashed = await admit(breaker_store, T0 + timedelta(days=1))  # never reports back
+    assert crashed.is_trial
+    clock.advance(RESET)
 
-    for _ in range(100):
-        with pytest.raises(TransientError):
-            await breaker.call(dependency.raising(TransientError("503", retry_after_seconds=1)))
-        clock.advance(1)
-
-    assert dependency.calls < 50
+    assert await make_breaker().call(Dependency().returning("back")) == "back"
 
 
-@pytest.mark.xfail(
-    strict=True, reason="open decision: the primary only blipped, so do not wait for the fallback"
-)
-async def test_the_wait_of_an_open_fallback_does_not_delay_a_retry_of_the_primary() -> None:
-    fallback = await guarded(FakeModel("second"), "llm_fallback", MemoryBreakerStore(), 900)
-    model = FailoverLLM(FakeModel("first", TransientError("502")), fallback)
-
-    with pytest.raises(TransientError) as raised:
-        await model.complete(REQUEST)
-
-    assert not raised.value.retry_after_seconds
-
-
-@pytest.mark.xfail(
-    strict=True, reason="open decision: a fallback's 400 ends the step though the primary may heal"
-)
-async def test_a_permanent_error_of_the_fallback_does_not_end_the_retries() -> None:
-    primary: LLMClient = FakeModel("first", TransientError("502"))
-    model = FailoverLLM(primary, FakeModel("second", PermanentError("400 schema unsupported")))
-
-    with pytest.raises(TransientError):
-        await model.complete(REQUEST)
-
-
-@pytest.mark.xfail(
-    strict=True, reason="open decision: no bound on what one worker's wrong clock can do"
-)
-async def test_a_worker_whose_clock_is_a_day_ahead_does_not_block_the_others_for_a_day(
-    breaker_store: BreakerStore, make_breaker: BreakerFactory
+@pytest.mark.parametrize("ahead", [1.0, TRIAL_TIMEOUT - 0.001])
+async def test_51_a_small_clock_difference_leaves_a_fresh_lease_alone(
+    breaker_store: BreakerStore, make_breaker: BreakerFactory, clock: FakeClock, ahead: float
 ) -> None:
-    await fail_times(make_breaker(clock=FakeClock(T0 + timedelta(days=1))), THRESHOLD)
+    await fail_times(make_breaker(), THRESHOLD)
+    clock.advance(RESET)
+    assert (await admit(breaker_store, clock.now + timedelta(seconds=ahead))).is_trial
 
-    later = T0 + timedelta(seconds=POLICY.reset_max_seconds)
-    try:
-        await make_breaker(clock=FakeClock(later)).call(Dependency().returning())
-    except CircuitOpenError as refused:
-        pytest.fail(f"still refused for {refused.retry_after_seconds:.0f} s")
+    with pytest.raises(CircuitOpenError) as refused:
+        await make_breaker().call(Dependency().returning())
+
+    assert refused.value.retry_after_seconds == TRIAL_TIMEOUT  # never more than a whole lease
+
+
+# ---------------------------------------------------------------------------- why it is open
+
+
+@pytest.mark.parametrize(
+    ("error", "calls", "reason"),
+    [
+        (TransientError("secret words"), THRESHOLD, "3 failures in a row"),
+        (TransientError("secret words", retry_after_seconds=30), 1, "asked to wait 30 s"),
+        (EndpointUnavailableError("secret words"), 1, "endpoint unavailable"),
+        (
+            EndpointUnavailableError("openai: HTTP 401: API key rejected"),
+            1,
+            "endpoint unavailable: authentication",
+        ),
+    ],
+)
+async def test_52_a_refusal_names_why_the_circuit_opened(
+    breaker_store: BreakerStore,
+    make_breaker: BreakerFactory,
+    clock: FakeClock,
+    error: Exception,
+    calls: int,
+    reason: str,
+) -> None:
+    for _ in range(calls):
+        with pytest.raises(type(error)):
+            await make_breaker().call(Dependency().raising(error))
+
+    with pytest.raises(CircuitOpenError) as refused:
+        await make_breaker().call(Dependency().returning())
+
+    assert refused.value.reason == reason
+    assert f"({reason})" in str(refused.value)
+    assert "secret" not in str(refused.value)
+    assert (await status(breaker_store)).open_reason == reason
+    until = (await status(breaker_store)).open_until
+    assert until is not None
+    clock.set(until)
+    trial = await in_flight(make_breaker(), Gate())
+    with pytest.raises(CircuitOpenError) as refused:  # while half-open: still why it opened
+        await make_breaker().call(Dependency().returning())
+    assert refused.value.reason == reason
+    await finish(trial)
+
+
+async def test_52_a_failed_trial_updates_the_reason_and_closing_clears_it(
+    breaker_store: BreakerStore, make_breaker: BreakerFactory, clock: FakeClock
+) -> None:
+    await fail_times(make_breaker(), THRESHOLD)
+    clock.advance(RESET)
+    await fail_times(make_breaker(), 1)
+    assert (await status(breaker_store)).open_reason == "4 failures in a row"
+    clock.advance(2 * RESET)
+
+    await make_breaker().call(Dependency().returning())
+
+    assert (await status(breaker_store)).open_reason is None
+
+
+async def test_52_a_forced_open_circuit_says_so(
+    make_breaker: BreakerFactory, clock: FakeClock, force_mode: ForceMode
+) -> None:
+    await force_mode("gmail", BreakerMode.FORCED_OPEN, clock.now)
+
+    with pytest.raises(CircuitOpenError) as refused:
+        await make_breaker().call(Dependency().returning())
+
+    assert refused.value.reason == "forced open by an operator"
+
+
+def test_52_the_reason_is_optional() -> None:
+    refused = CircuitOpenError("gmail", 30.0)
+
+    assert refused.reason is None
+    assert str(refused) == "circuit breaker 'gmail' refused the call; next trial in 30.0 s"
