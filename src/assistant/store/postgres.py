@@ -37,6 +37,7 @@ from assistant.domain.models import (
     LedgerState,
 )
 from assistant.ports import PermanentError, Store, TransientError
+from assistant.store.connection import BoundedConnection, answer_limit, bounded_conninfo
 
 type Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
@@ -57,6 +58,10 @@ _KEY_BYTES_MAX = 1000
 
 # SQLSTATE class of exceeded limits, such as an index row that is too large.
 _PROGRAM_LIMIT_CLASS = "54"
+
+# Seconds of growing pauses after which the pool stops retrying a lost connection by itself
+# and starts afresh with the next caller. Short, so that recovery follows the server's.
+_RECONNECT_TIMEOUT = 10.0
 
 # LIMIT and OFFSET take a bigint.
 _BIGINT_MAX = 2**63 - 1
@@ -293,29 +298,45 @@ async def create_pool(
     *,
     min_size: int = 1,
     max_size: int = 5,
-    timeout: float = 30.0,  # noqa: ASYNC109 (a pool setting: how long a caller waits for a connection)
+    timeout: float = 5.0,  # noqa: ASYNC109 (a pool setting: how long a caller waits for a connection)
+    statement_timeout: float = 3.0,
 ) -> Pool:
     """Open a connection pool for the store, waiting until ``min_size`` connections exist.
 
-    ``timeout`` bounds both that wait and, later, each wait for a free connection. Every
-    connection is checked before it is handed out, so one the server dropped is replaced
-    instead of failing the next query. Every connection runs READ COMMITTED whatever the
-    server's default: a stricter level answers the losers of a race with an error.
+    No wait is unlimited, so a server that stops answering costs a caller seconds:
+
+    - ``timeout`` bounds the wait for ``min_size`` connections here and, later, each wait
+      for a free connection. Five seconds is far more than connecting takes, and short
+      enough that a page or an activity reports the outage instead of appearing stuck.
+    - ``statement_timeout`` bounds each statement on the server, and its answer one second
+      later on the client (see ``connection``). The store's statements take milliseconds;
+      three seconds leaves room for a lock held by another worker.
+
+    A statement timeout in the DSN's own ``options`` wins on the server.
+
+    Every connection is checked before it is handed out, so one the server dropped is
+    replaced instead of failing the next query. Every connection runs READ COMMITTED
+    whatever the server's default: a stricter level answers the losers of a race with an
+    error.
     """
 
     async def configure(conn: AsyncConnection[Any]) -> None:
+        if isinstance(conn, BoundedConnection):
+            conn.answer_limit = answer_limit(statement_timeout)
         await conn.set_isolation_level(IsolationLevel.READ_COMMITTED)
 
-    pool: Pool = AsyncConnectionPool(
-        dsn,
-        min_size=min_size,
-        max_size=max_size,
-        timeout=timeout,
-        open=False,
-        configure=configure,
-        check=AsyncConnectionPool.check_connection,
-    )
     try:
+        pool: Pool = AsyncConnectionPool(
+            bounded_conninfo(dsn, statement_timeout=statement_timeout, connect_timeout=timeout),
+            connection_class=BoundedConnection,
+            min_size=min_size,
+            max_size=max_size,
+            timeout=timeout,
+            reconnect_timeout=_RECONNECT_TIMEOUT,
+            open=False,
+            configure=configure,
+            check=AsyncConnectionPool.check_connection,
+        )
         await pool.open(wait=True, timeout=timeout)
     except psycopg.Error as exc:
         raise database_error(exc, "create_pool") from None

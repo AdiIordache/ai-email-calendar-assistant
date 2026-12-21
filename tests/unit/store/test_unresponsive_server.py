@@ -130,6 +130,14 @@ async def seconds_until_transient(call: Awaitable[object]) -> float:
     return time.monotonic() - start
 
 
+async def until_blocked_by(holder: psycopg.AsyncConnection) -> None:
+    """Return once another session waits for a lock that ``holder`` has."""
+    query = "SELECT 1 FROM pg_locks WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+    async with asyncio.timeout(10):
+        while await (await holder.execute(query)).fetchone() is None:
+            pass
+
+
 type Call = Callable[[PostgresStore], Awaitable[object]]
 
 CALLS: dict[str, Call] = {
@@ -179,7 +187,7 @@ async def test_a_server_that_freezes_during_a_statement_is_given_up_in_time(
         async with await psycopg.AsyncConnection.connect(migrated_dsn) as holder:
             await holder.execute("SELECT value FROM kv FOR UPDATE")
             update = asyncio.create_task(store.set_cursor("200"))
-            await asyncio.sleep(0.2)
+            await until_blocked_by(holder)
             await server.freeze()
 
             assert await seconds_until_transient(update) < BOUND
