@@ -1,0 +1,27 @@
+Return-Path: <anna.lehmann@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Al4Kc9Wm;
+       spf=pass (domain of anna.lehmann@northwind.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=anna.lehmann@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: Anna Lehmann <anna.lehmann@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Year-end reviews for your team
+Date: Wed, 13 Jan 2027 09:34:55 +0100
+Message-ID: <CAAl-20270113093455-3318@mail.northwind.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+The year-end review forms for Jonas, Malik and Priya are now open in the HR
+portal. Please complete the manager part for all three by Monday 1 February,
+so we can run calibration in the week after.
+
+If you need the updated rating guide, it's linked on the portal start page.
+
+Best,
+Anna
+
+Anna Lehmann
+People Operations, Northwind

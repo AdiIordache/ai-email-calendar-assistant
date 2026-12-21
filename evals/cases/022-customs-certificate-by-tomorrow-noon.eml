@@ -1,0 +1,27 @@
+Return-Path: <henrik.dahl@halvorsen-freight.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@halvorsen-freight.example header.s=hf1 header.b=Hd5Cs2Vx;
+       spf=pass (domain of henrik.dahl@halvorsen-freight.example designates 203.0.113.201 as permitted sender) smtp.mailfrom=henrik.dahl@halvorsen-freight.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=halvorsen-freight.example
+From: Henrik Dahl <henrik.dahl@halvorsen-freight.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: URGENT: shipment held at customs - certificate needed by tomorrow 12:00
+Date: Wed, 13 Jan 2027 14:30:18 +0100
+Message-ID: <HF-OPS-20270113-143018-551@halvorsen-freight.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Dear Ms Weber,
+
+our shipment of 40 pallets (booking NW-77120) is held by customs in Hamburg
+because the certificate of origin from your side is missing. Customs will
+return the goods unless we present the signed certificate by tomorrow,
+14 January, 12:00.
+
+Please send the signed certificate to me as soon as possible. I have already
+tried your dispatch team twice without success.
+
+Regards,
+Henrik Dahl
+Operations Manager, Halvorsen Freight

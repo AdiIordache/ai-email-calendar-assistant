@@ -1,0 +1,72 @@
+Return-Path: <felix.braun@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Fb1Xr5Ka;
+       spf=pass (domain of felix.braun@northwind.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=felix.braun@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: Felix Braun <felix.braun@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Cc: Jonas Becker <jonas.becker@northwind.example>
+Subject: Re: Yard-management vendor selection
+Date: Tue, 12 Jan 2027 17:26:40 +0100
+Message-ID: <CAFb-20270112172640-9034@mail.northwind.example>
+In-Reply-To: <CAJb-20270108160211-4381@mail.northwind.example>
+References: <CAFb-20261214174512-1120@mail.northwind.example>
+ <cw-20261216091402-77@mail.cobaltworks.example>
+ <CAFb-20270107113010-3305@mail.northwind.example>
+ <CAJb-20270108160211-4381@mail.northwind.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+catching you up on the thread below, since it got long while you were in the
+workshop. Procurement needs a decision between the two yard-management
+vendors by Thursday next week (21 January) so the contract can start on
+1 March.
+
+- Option A: Cobaltworks. Cheaper licence, integrates through our existing
+  API gateway, go-live in about 10 weeks.
+- Option B: Lumen Data. Better reporting, needs a new connector, go-live in
+  about 14 weeks.
+
+My recommendation is Option A, and Jonas agrees. Could you confirm A or B by
+replying to this mail?
+
+Thanks,
+Felix
+
+On Fri, 8 Jan 2027 at 16:02, Jonas Becker <jonas.becker@northwind.example> wrote:
+> Felix, I went through the integration estimates again. Cobaltworks can reuse
+> the gateway; Lumen needs a new connector, roughly four extra weeks of work
+> on our side. I'd go with A unless reporting is a hard requirement.
+>
+> Jonas
+>
+> On Thu, 7 Jan 2027 at 11:30, Felix Braun <felix.braun@northwind.example> wrote:
+>> Both final offers are in, summary in the project space:
+>>
+>>   Cobaltworks  EUR 48k per year, 3-year term, SLA 99.5%
+>>   Lumen Data   EUR 61k per year, 2-year term, SLA 99.9%
+>>
+>> Jonas, can you sanity-check the integration effort for both?
+>>
+>> Felix
+>>
+>> On Wed, 16 Dec 2026 at 09:14, Mei Tanaka <mei.tanaka@cobaltworks.example> wrote:
+>>> Dear Felix,
+>>>
+>>> thank you for the time on Monday. As discussed, our final offer is now in
+>>> the data room. We can hold the price until 31 January.
+>>>
+>>> Best regards,
+>>> Mei
+>>>
+>>> On Mon, 14 Dec 2026 at 17:45, Felix Braun <felix.braun@northwind.example> wrote:
+>>>> Hi Mei,
+>>>>
+>>>> thanks for the demo today. Could you send the final offer by the end of
+>>>> the week? And could we meet on Thursday 17 December at 15:00 to go
+>>>> through the open API questions?
+>>>>
+>>>> Felix
