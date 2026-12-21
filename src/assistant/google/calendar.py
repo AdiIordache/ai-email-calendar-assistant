@@ -67,8 +67,7 @@ class CalendarAdapter(CalendarPort):
         self._lock = asyncio.Lock()
 
     async def list_events(self, start: datetime, end: datetime) -> list[BusyEvent]:
-        """Events overlapping the window, recurring ones expanded; cancelled and declined
-        events left out."""
+        """Events overlapping the window; recurring expanded, cancelled and declined left out."""
         _require_aware(start, "start")
         _require_aware(end, "end")
         return await self._run("list events", lambda: self._list_events(start, end))

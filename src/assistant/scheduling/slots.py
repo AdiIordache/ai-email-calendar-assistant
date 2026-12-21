@@ -242,11 +242,13 @@ def _describe(slot: TimeSlot, zone: ZoneInfo) -> str:
 
 
 def _utc(value: datetime) -> datetime:
+    """Every instant passes through here, so naive input is refused rather than guessed."""
+    require_aware(value, "slot and event times")
     return value.astimezone(UTC)
 
 
 def _local_date(value: datetime, zone: ZoneInfo) -> date:
-    return value.astimezone(zone).date()
+    return _utc(value).astimezone(zone).date()
 
 
 def _day_start(day: date, zone: ZoneInfo) -> datetime:
