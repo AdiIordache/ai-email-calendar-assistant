@@ -26,7 +26,6 @@ from tests.unit.pipeline.support import (
     make_email,
     make_meeting,
     make_signals,
-    proposed,
 )
 
 from .support import MESSAGE_ID, SENDER, RoleLLM, World, dmarc_pass
@@ -145,17 +144,11 @@ async def test_an_empty_draft_is_refused_at_once(body: str) -> None:
 
 
 async def test_a_date_out_of_range_fails_for_good() -> None:
-    world = World()
-    email = make_email(date="9999-12-31T23:00:00-05:00")
-    meeting = make_classification(
-        primary_label="MEETING_REQUEST",
-        meeting=make_meeting(proposed("9999-12-31T10:00", "tomorrow", timezone="-12:00")),
-    )
-    world.gmail.deliver(email)
+    world = World(llm=RoleLLM(make_classification()))
+    world.deliver(date="9999-12-31T23:00:00-05:00")
 
-    with pytest.raises(ApplicationError) as caught:
+    with pytest.raises(ApplicationError, match="out of range") as caught:
         await world.env.run(world.activities.classify, MESSAGE_ID, make_signals())
-        await world.env.run(world.activities.decide, email, make_signals(), meeting)
     assert caught.value.type == "PermanentError"
 
 
