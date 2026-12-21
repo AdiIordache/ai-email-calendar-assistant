@@ -1,5 +1,6 @@
-"""QA: adversarial tests for GmailAdapter (header injection, recipients, Message-ID,
-cancellation, error mapping, labels, the refresh-token path through the real client)."""
+"""QA: adversarial tests for GmailAdapter (header injection, recipients, the idempotency key
+sent as X-Assistant-Key, cancellation, error mapping, labels, the refresh-token path
+through the real client)."""
 
 from __future__ import annotations
 
@@ -236,13 +237,13 @@ async def test_a_tab_in_a_subject_is_still_allowed(
     assert service.methods == ["messages.send"]
 
 
-# --------------------------------------------------------------------------- Message-ID
+# --------------------------------------------------------------------------- idempotency key
 
 
 @pytest.mark.parametrize(
     "message_id",
     [
-        "<a(b)@example.com>",  # the stdlib writes "Message-ID: <a"
+        "<a(b)@example.com>",  # parentheses are comments in structured headers
         "<a,b@example.com>",
         "<a:b@example.com>",
         "<a;b@example.com>",
@@ -255,7 +256,7 @@ async def test_a_tab_in_a_subject_is_still_allowed(
         "<ü@example.com>",
     ],
 )
-async def test_message_ids_that_would_not_survive_unchanged_are_refused(
+async def test_keys_that_might_not_survive_unchanged_are_refused(
     message_id: str, service: FakeGmailService, adapter: GmailAdapter
 ) -> None:
     with pytest.raises(PermanentError):
