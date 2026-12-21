@@ -160,7 +160,7 @@ async def test_a_case_without_an_answer_counts_as_wrong_wherever_it_counts(item:
     assert grade.predicted_label not in item.expected.accepted_labels
     assert grade.predicted_label is not PrimaryLabel.SPAM
     assert not grade.predicted_urgent
-    assert grade.urgent_ok is not item.expected.urgent
+    assert not any((grade.urgent_ok, grade.reply_ok, grade.approval_ok, grade.slot_ok))
     assert grade.slot_checked is (item.expected.slot_status is not None)
     assert grade.failures == ("no usable answer: PermanentError: refused",)
 
