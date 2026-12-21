@@ -84,8 +84,9 @@ left out, since it may quote a request.
 
 ### The `poll_completed` line
 
-Every poll that ends writes exactly one. **This is a contract:** an alert may rely on its name and
-fields.
+Every poll writes one when it ends, whatever its outcome; a poll that was terminated writes none. A
+worker killed right after writing it can cause a second one. **This is a contract:** an alert may
+rely on its name and fields.
 
 | Field | Meaning |
 |---|---|
@@ -148,7 +149,9 @@ code of the request (keep the subject). An unanswered request expires after
 `APPROVAL_EXPIRY_HOURS`, and nothing is done.
 
 **A circuit is open.** The dashboard shows which and why. With the reason `threshold` the provider
-is down or slow: wait, it is tried again by itself, and the mail stays in the inbox until then.
+is down or slow: wait, it is tried again by itself. Mail that was not routed yet waits for the end
+of the outage. An email workflow that is already running retries its step for
+`RETRY_BUDGET_SECONDS` (one hour); after that the email gets the `NeedsReview` label.
 With `endpoint_error` a person must act: a rejected key, a missing model, an exhausted quota. Repair
 it, restart the worker if a variable changed, and see `docs/resilience.md` for closing a circuit
 by hand.
