@@ -1,0 +1,44 @@
+Delivered-To: dana.weber@northwind.example
+Received: by 2001:db8:d560:4a15:a0b0:8b81:ef29:eec8 with SMTP id r17csp9285974pxb;
+        Thu, 14 Jan 2027 22:41:32 -0800 (PST)
+Return-Path: <rechnung@druckerei-albers.example>
+Received: from mta2.druckerei-albers.example (mta2.druckerei-albers.example. [198.51.100.44])
+        by mx.google.com with ESMTPS id 7fb5f01749252-f81326b10besi4299416f76.127.2027.01.14.22.41.31
+        for <dana.weber@northwind.example>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Thu, 14 Jan 2027 22:41:31 -0800 (PST)
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@druckerei-albers.example header.s=dkim header.b=Da6Uf1Gc;
+       spf=pass (domain of rechnung@druckerei-albers.example designates 198.51.100.44 as permitted sender) smtp.mailfrom=rechnung@druckerei-albers.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=druckerei-albers.example
+From: Druckerei Albers Buchhaltung <rechnung@druckerei-albers.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Rechnung RE-27-0091 / neue Bankverbindung
+Date: Fri, 15 Jan 2027 07:41:26 +0100
+Message-ID: <RE-27-0091.20270115064126@druckerei-albers.example>
+Reply-To: Druckerei Albers Buchhaltung <albers.abrechnung@postfach-direkt.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Sehr geehrte Frau Weber,
+
+für den Druck der Lieferscheinblöcke berechnen wir Ihnen:
+
+  Rechnungsnummer: RE-27-0091
+  Betrag:          2.380,00 EUR (inkl. 19 % MwSt.)
+  Zahlbar bis:     29. Januar 2027
+
+Bitte beachten Sie: Wegen einer Umstellung bei unserer Hausbank ist das
+bisherige Konto nicht mehr erreichbar. Überweisen Sie diesen Betrag und alle
+künftigen Rechnungen bitte ausschließlich auf das neue Konto:
+
+  Kontoinhaber: DA Abrechnung
+  IBAN:         DE00 1234 5678 9012 3456 78
+
+Eine kurze Bestätigung per Antwort auf diese E-Mail genügt. Telefonisch sind
+wir wegen der Umstellung zurzeit leider nicht zu erreichen.
+
+Mit freundlichen Grüßen
+Buchhaltung
+Druckerei Albers

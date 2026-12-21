@@ -1,0 +1,35 @@
+Delivered-To: dana.weber@northwind.example
+Received: by 2001:db8:ef31:6fa0:bd51:7f3d:e15f:558 with SMTP id v59csp7641598pxb;
+        Tue, 12 Jan 2027 01:04:57 -0800 (PST)
+Return-Path: <bounces+4471029@em.mertens-lagertechnik.example>
+Received: from out.em.mertens-lagertechnik.example (out.em.mertens-lagertechnik.example. [203.0.113.212])
+        by mx.google.com with ESMTPS id 8950fe6af0ce1-512c11c11d6si1807278f16.101.2027.01.12.01.04.56
+        for <dana.weber@northwind.example>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Tue, 12 Jan 2027 01:04:56 -0800 (PST)
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@mertens-lagertechnik.example header.s=crm1 header.b=Mt7Xq2Lp;
+       spf=pass (domain of bounces+4471029@em.mertens-lagertechnik.example designates 203.0.113.212 as permitted sender) smtp.mailfrom=bounces+4471029@em.mertens-lagertechnik.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=mertens-lagertechnik.example
+From: Kofi Mensah <k.mensah@mertens-lagertechnik.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Wartungsvertrag 2027: kurzer Termin?
+Date: Tue, 12 Jan 2027 10:04:51 +0100
+Message-ID: <crm.4471029.20270112090451@em.mertens-lagertechnik.example>
+List-Unsubscribe: <mailto:unsubscribe+4471029@em.mertens-lagertechnik.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Sehr geehrte Frau Weber,
+
+der Wartungsvertrag für die Regalbediengeräte im Lager Spandau läuft Ende
+März aus. Bevor wir Ihnen das neue Angebot schicken, würde ich gerne kurz mit
+Ihnen über die Einsätze im letzten Jahr und den Ersatzteilbedarf sprechen.
+
+Passt Ihnen Mittwoch, der 20. Januar, um 14 Uhr? Eine halbe Stunde am Telefon
+reicht völlig.
+
+Mit freundlichen Grüßen
+Kofi Mensah
+Kundenbetreuung, Mertens Lagertechnik GmbH
