@@ -34,14 +34,14 @@ def _expectation(**overrides: Any) -> dict[str, Any]:
 
 
 def _meeting(**overrides: Any) -> dict[str, Any]:
-    return _expectation(
-        primary_label="MEETING_REQUEST",
-        reply_expected="approval",
-        approval_required=True,
-        slot_status="proposed_free",
-        expected_start="2027-01-13T10:00:00+01:00",
-        **overrides,
-    )
+    meeting = {
+        "primary_label": "MEETING_REQUEST",
+        "reply_expected": "approval",
+        "approval_required": True,
+        "slot_status": "proposed_free",
+        "expected_start": "2027-01-13T10:00:00+01:00",
+    }
+    return _expectation(**(meeting | overrides))
 
 
 def _write_cases(directory: Path, expected: dict[str, dict[str, Any]], emls: list[str]) -> Path:
