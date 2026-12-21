@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from assistant import worker
+from assistant.config import Settings
 from assistant.logging_setup import secret_values
 from assistant.ports import PermanentError, TransientError
+from assistant.resilience import CircuitState, TransitionReason
 from tests.unit.pipeline.support import make_settings
 from tests.workflow.test_deps import COMPLETE
 
@@ -95,3 +101,45 @@ async def test_the_reason_why_the_database_refuses_is_logged() -> None:
     assert process.returncode == 1
     assert any("authentication failed" in str(line.get("message")) for line in lines)
     assert b"planted-db" not in out
+
+
+async def test_the_process_counts_failovers_and_circuits_at_any_log_level(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``run`` hands its counters to the dependencies; the log is not involved."""
+    monkeypatch.setattr(logging.getLogger("assistant"), "level", logging.CRITICAL)
+    counted: list[bytes] = []
+
+    @asynccontextmanager
+    async def dependencies(_: Settings, **callbacks: Any) -> AsyncIterator[None]:
+        callbacks["on_failover"]("timeout")
+        callbacks["on_circuit_change"](
+            "llm", CircuitState.CLOSED, CircuitState.OPEN, TransitionReason.THRESHOLD
+        )
+        yield None
+
+    async def no_pool(*_: Any, **__: Any) -> Any:
+        return SimpleNamespace(close=no_pool)
+
+    async def nothing(*_: Any) -> Any:
+        return []
+
+    async def serve(*args: Any) -> None:
+        counters = next(arg for arg in args if isinstance(arg, worker.Counters))
+        counted.append(counters.exposition())
+
+    monkeypatch.setattr(worker, "build_deps", dependencies)
+    monkeypatch.setattr(worker, "create_pool", no_pool)
+    monkeypatch.setattr(worker, "pending_migrations", nothing)
+    monkeypatch.setattr(worker, "connect_temporal", nothing)
+    monkeypatch.setattr(worker, "ensure_schedule", nothing)
+    monkeypatch.setattr(worker, "serve", serve)
+    # Connections holds the (absent) dependencies without looking at them.
+    await worker.run(make_settings(**COMPLETE), asyncio.Event())
+
+    lines = counted[0].decode().splitlines()
+    assert "assistant_model_failovers_total 1.0" in lines
+    assert (
+        'assistant_circuit_changes_total{dependency="llm",reason="threshold",state="open"} 1.0'
+        in lines
+    )
