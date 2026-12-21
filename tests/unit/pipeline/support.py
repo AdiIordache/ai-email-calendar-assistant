@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import email as email_lib
 from collections import deque
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from email import policy
-from email.utils import getaddresses
+from email.utils import getaddresses, parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
@@ -189,13 +189,23 @@ def make_draft(**overrides: Any) -> ReplyDraft:
 # --------------------------------------------------------------------------- real mail
 
 
+def _arrival(raw: bytes) -> datetime:
+    """When Gmail would have received this mail: the moment it was sent, else a fixed one."""
+    written = email_lib.message_from_bytes(raw).get("Date")
+    try:
+        sent = parsedate_to_datetime(str(written))
+    except ValueError:
+        return RECEIVED_AT
+    return sent if sent.utcoffset() is not None else sent.replace(tzinfo=UTC)
+
+
 def parse_raw(raw: bytes, *, message_id: str = "msg-1", thread_id: str = "thr-1") -> Email:
     return parse_rfc822(
         raw,
         message_id=message_id,
         thread_id=thread_id,
         label_ids=["INBOX"],
-        internal_date=RECEIVED_AT,
+        internal_date=_arrival(raw),
     )
 
 

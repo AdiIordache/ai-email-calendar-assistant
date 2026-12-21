@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
-from urllib.parse import unquote
+from urllib.parse import unquote, urljoin
 
 from assistant.domain.models import AuthResult, Email, Link, Signals
 
@@ -27,7 +27,7 @@ def compute_signals(
     trusted; every other instance may have been written by the sender.
     """
     headers = email.headers
-    sender_domain = _domain_of(email.from_address)
+    sender_domain = domain_of(email.from_address)
     spf, dkim, dmarc = _authentication(
         headers.get("authentication-results", ""), auth_serv_id, sender_domain
     )
@@ -48,7 +48,8 @@ def compute_signals(
         dmarc=dmarc,
         suspicious_links=_suspicious_links(email.links),
         reply_to_mismatch=bool(email.reply_to)
-        and _registrable(_domain_of(email.reply_to or "")) != _registrable(sender_domain),
+        and registrable_domain(domain_of(email.reply_to or ""))
+        != registrable_domain(sender_domain),
     )
 
 
@@ -67,7 +68,7 @@ _AUTO_REPLY_HEADERS = ("x-auto-response-suppress", "x-autoreply", "x-autorespond
 _KEYWORD_END = re.compile(r"[\s;(]")
 
 
-def _domain_of(address: str) -> str:
+def domain_of(address: str) -> str:
     return address.rpartition("@")[2] if "@" in address else ""
 
 
@@ -106,10 +107,11 @@ _SHORTENERS = frozenset({
     "buff.ly", "rebrand.ly", "cutt.ly", "shorturl.at", "rb.gy", "t.ly", "tiny.cc", "bl.ink",
     "lnkd.in", "s.id", "qrco.de", "shorte.st", "adf.ly", "bit.do", "tr.im", "x.co",
 })  # fmt: skip
-# Suffixes under which names are registered one level deeper (shop.co.uk, not co.uk).
+# Second labels under which country domains register names one level deeper: shop.co.uk and
+# shop.com.ar are organisations, co.uk and com.ar are not. Reading a real two-label domain
+# as such a suffix only makes a comparison stricter.
 _SECOND_LEVEL = frozenset({
-    "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "co.jp", "ne.jp",
-    "or.jp", "com.br", "co.nz", "co.za", "com.mx", "com.cn", "com.tr", "co.in", "com.sg",
+    "ac", "co", "com", "edu", "go", "gob", "gov", "gouv", "mil", "ne", "net", "or", "org",
 })  # fmt: skip
 # Link text ending like a file name names a file, not a domain ("invoice-2024.pdf").
 _FILE_EXTENSIONS = frozenset({
@@ -118,6 +120,8 @@ _FILE_EXTENSIONS = frozenset({
 })  # fmt: skip
 # Schemes for which browsers treat "\" like "/" and do not require the "//".
 _SPECIAL_SCHEMES = frozenset({"http", "https", "ftp", "ws", "wss"})
+# Targets that run code, show a page the sender wrote, or open the reader's own files.
+_DANGEROUS_SCHEMES = frozenset({"javascript", "vbscript", "data", "file"})
 _SCHEME = re.compile(r"([a-z][a-z0-9+.-]*):", re.IGNORECASE)
 _HTTP_SCHEME = re.compile(r"https?://", re.IGNORECASE)
 _PROTOCOL_RELATIVE = re.compile(r"[/\\]{2}")
@@ -145,6 +149,9 @@ class _Target:
 def _suspicious_links(links: list[Link]) -> list[str]:
     findings: list[str] = []
     for link in links:
+        scheme = _SCHEME.match(_as_browser_reads(link.url))
+        if scheme and scheme.group(1).lower() in _DANGEROUS_SCHEMES:
+            findings.append(f"dangerous_scheme:{link.url}")
         target = _target(link.url)
         if target is not None:
             findings.extend(f"{reason}:{link.url}" for reason in _reasons(target, link.text))
@@ -164,10 +171,38 @@ def _reasons(target: _Target, text: str) -> list[str]:
     return [reason for reason, found in checks if found]
 
 
+def _as_browser_reads(url: str) -> str:
+    """The URL without the characters browsers ignore in it."""
+    return _URL_NOISE.sub("", url).strip(_C0_AND_SPACE)
+
+
+def resolve_link(url: str, base: str) -> str:
+    """Where ``url`` leads in a page whose <base href> is ``base``; ``url`` itself when it
+    names its own host or scheme, or when the base names no host."""
+    base, relative = _as_browser_reads(base), _as_browser_reads(url)
+    if _target(base) is None or _PROTOCOL_RELATIVE.match(relative):
+        return url
+    base = base.replace("\\", "/")
+    base_scheme, scheme = _SCHEME.match(base), _SCHEME.match(relative)
+    prefix = base_scheme.group() if base_scheme else ""
+    if scheme:
+        rest = relative[scheme.end() :]
+        # "https:login" is relative in an https page: browsers ignore the repeated scheme.
+        if scheme.group().lower() != prefix.lower() or rest.startswith(("/", "\\")):
+            return url
+        relative = rest
+    try:
+        # Browsers do not need the slashes after the scheme, urljoin does.
+        joined = urljoin(f"//{base[len(prefix) :].lstrip('/')}", relative.replace("\\", "/"))
+    except ValueError:  # brackets that hold no IPv6 address
+        return url
+    return prefix + joined
+
+
 def _target(url: str) -> _Target | None:
     """Host and userinfo of an absolute or protocol-relative URL, read the way browsers
     read it; None for relative, mailto:, javascript: and similar links."""
-    url = _URL_NOISE.sub("", url).strip(_C0_AND_SPACE)
+    url = _as_browser_reads(url)
     scheme = _SCHEME.match(url)
     if scheme:
         rest = url[scheme.end() :]
@@ -212,7 +247,7 @@ def _is_idn(label: str) -> bool:
 
 def _text_names_another_domain(text: str, target: _Target) -> bool:
     shown = _text_host(text)
-    return shown is not None and _registrable(shown) != _registrable(target.host)
+    return shown is not None and registrable_domain(shown) != registrable_domain(target.host)
 
 
 def _text_host(text: str) -> str | None:
@@ -240,14 +275,15 @@ def _as_read(text: str) -> str:
     return visible.strip().strip(_ENCLOSING).strip()
 
 
-def _registrable(host: str) -> str:
+def registrable_domain(host: str) -> str:
     """The registrable domain by a small heuristic: the last two labels, or three under a
     known second-level suffix such as co.uk. An IP address stands for itself."""
     host = _ascii_host(host.strip("[]"))
     if _looks_like_ip(host):
         return host
     labels = host.split(".")
-    keep = 3 if ".".join(labels[-2:]) in _SECOND_LEVEL else 2
+    country = len(labels) > 1 and len(labels[-1]) == 2
+    keep = 3 if country and labels[-2] in _SECOND_LEVEL else 2
     return ".".join(labels[-keep:])
 
 
@@ -341,14 +377,13 @@ def _dmarc(result: str, resinfo: str, sender_domain: str) -> AuthResult:
     verdict = {"pass": AuthResult.PASS, "fail": AuthResult.FAIL}.get(result, AuthResult.NONE)
     if verdict is not AuthResult.PASS:
         return verdict
-    checked = _HEADER_FROM.search(resinfo)
-    if checked is None:
-        return verdict
-    # The server names the domain it checked. Same organisation is enough (a subdomain
-    # sender is checked against its own or its parent's record); another one is no pass
-    # for the sender we parsed.
-    same = _registrable(checked.group(1).strip("\"'<>").lower()) == _registrable(sender_domain)
-    return verdict if same and sender_domain else AuthResult.NONE
+    # The server names the domain it checked: it must be the sender's own or a parent of it.
+    # Comparing registrable domains is not enough, because that needs the full public suffix
+    # list: two customers of com.ar or github.io would pass for one another.
+    checked = [_ascii_host(domain.strip("\"'<>")) for domain in _HEADER_FROM.findall(resinfo)]
+    sender = _ascii_host(sender_domain)
+    fits = all(domain and f".{sender}".endswith(f".{domain}") for domain in checked)
+    return verdict if fits else AuthResult.NONE
 
 
 def _worst(results: list[AuthResult]) -> AuthResult:
