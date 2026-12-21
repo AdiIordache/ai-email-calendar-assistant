@@ -67,8 +67,8 @@ async def test_history_listing_and_the_full_sync_fallback_hit_the_right_endpoint
     assert q1["historyTypes"] == ["messageAdded"]
     assert (m2, profile) == ("GET", f"{BASE}/profile")
     assert (m3, messages) == ("GET", f"{BASE}/messages")
-    assert q3["q"] == ["in:inbox newer_than:2d"]
-    assert q3["maxResults"] == ["50"]
+    assert q3["q"] == ['newer_than:2d (in:inbox OR (in:sent subject:"Assistant approval"))']
+    assert q3["maxResults"] == ["500"]
 
 
 async def test_a_message_is_fetched_in_raw_format() -> None:
@@ -120,19 +120,40 @@ async def test_send_posts_the_raw_message_and_thread() -> None:
     assert (method, path) == ("POST", f"{BASE}/messages/send")
     body = json.loads(http.request_sequence[0][2])
     assert body["threadId"] == "t1"
-    assert b"Message-ID: <reply-1@assistant.example.com>" in base64.urlsafe_b64decode(body["raw"])
+    raw = base64.urlsafe_b64decode(body["raw"])
+    assert b"\r\nX-Assistant-Key: reply-1@assistant.example.com\r\n" in raw
+    assert b"Message-ID" not in raw
 
 
-async def test_find_sent_sends_the_search_with_spam_and_trash() -> None:
-    adapter, http = _adapter((200, {"resultSizeEstimate": 0}))
+async def test_find_sent_reads_the_thread_then_the_sent_label_listing() -> None:
+    sent = {
+        "id": "s1",
+        "threadId": "t9",
+        "labelIds": ["SENT"],
+        "internalDate": str(int(datetime.now().timestamp() * 1000)),
+        "payload": {
+            "headers": [{"name": "X-Assistant-Key", "value": "reply-1@assistant.example.com"}]
+        },
+    }
+    adapter, http = _adapter(
+        (200, {"id": "t1", "messages": []}),
+        (200, {"messages": [{"id": "s1", "threadId": "t9"}]}),
+        (200, sent),
+    )
 
-    assert await adapter.find_sent("<reply-1@assistant.example.com>") is None
+    found = await adapter.find_sent("<reply-1@assistant.example.com>", thread_id="t1")
 
-    [(_, path, query)] = _requests(http)
-    assert path == f"{BASE}/messages"
-    assert query["q"] == ["rfc822msgid:reply-1@assistant.example.com"]
-    assert query["maxResults"] == ["1"]
-    assert query["includeSpamTrash"] == ["true"]
+    assert found == SentMessage(message_id="s1", thread_id="t9")
+    (thread, listing, get) = _requests(http)
+    assert thread[:2] == ("GET", f"{BASE}/threads/t1")
+    assert thread[2]["format"] == ["metadata"]
+    assert thread[2]["metadataHeaders"] == ["X-Assistant-Key"]
+    assert listing[:2] == ("GET", f"{BASE}/messages")
+    assert listing[2]["labelIds"] == ["SENT"]
+    assert listing[2]["includeSpamTrash"] == ["true"]
+    assert "q" not in listing[2]
+    assert get[:2] == ("GET", f"{BASE}/messages/s1")
+    assert get[2]["metadataHeaders"] == ["X-Assistant-Key"]
 
 
 @pytest.mark.parametrize("status", [429, 503])

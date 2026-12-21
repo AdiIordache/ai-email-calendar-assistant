@@ -160,8 +160,10 @@ or a legal or payment deadline that is about to pass (final notice, imminent sus
 Marketing-style urgency ("last chance", "offer ends tonight", countdowns) is not urgent, nor is \
 a routine deadline further away or a seller's pressure. urgent is always false for SPAM.
 - is_financial_document: true for invoices, receipts, payment confirmations, credit notes, \
-statements and payment reminders that record an amount owed or paid. False for prices in \
-sales pitches or marketing, and for SPAM.
+statements and payment reminders that record an amount owed or paid, when the email itself \
+is the document (or carries it as its attachment). False for a mail that only talks about \
+one (a colleague who asks for a sign-off on a credit note), for prices in sales pitches or \
+marketing, and for SPAM.
 - language: the language of the sender's new text, not of quoted earlier messages: "en", \
 "de" or "other".
 - reply_kind: whether a brief automatic courtesy reply that commits to nothing would be \
@@ -201,7 +203,8 @@ the next day; "Tuesday next week" or "Dienstag nächste Woche" the Tuesday of th
 calendar week. A date without a year is the first such date on or after the sent date. Always \
 quote the words you resolved in source_phrase, so our code can check the date. A clock time \
 with no am or pm, no part of the day ("afternoon", "abends") and no 24-hour form (a leading \
-zero as in "08:00", or an hour of 13 or more) can mean two times: "at 3" is 03:00 or 15:00, \
+zero as in "08:00", an hour of 13 or more, or a German time with "Uhr", which is written on \
+the 24-hour clock: "um 8 Uhr" is 08:00) can mean two times: "at 3" is 03:00 or 15:00, \
 "halb drei" 02:30 or 14:30, "viertel nach zehn" 10:15 or 22:15. Use the reading that starts \
 within the manager's working hours in the facts block when exactly one does; when both or \
 neither do, the option is not concrete: leave it out and say so in reason.

@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from assistant.domain.models import Email, OutgoingEmail
 from assistant.google.fake_gmail import FakeGmail
-from assistant.ports import PermanentError, TransientError
+from assistant.ports import NotFoundError, PermanentError, TransientError
 
 OWN = "assistant@example.com"
+KEY = "reply-1@assistant.example.com"
 NOW = datetime(2026, 12, 21, 9, 30, tzinfo=UTC)
 
 
@@ -154,6 +156,28 @@ async def test_an_expired_cursor_lists_every_inbox_message_oldest_first(gmail: F
     assert result.message_ids == [old, first, second]
 
 
+async def test_an_expired_cursor_also_lists_approval_replies_written_from_the_inbox(
+    gmail: FakeGmail,
+) -> None:
+    # Like the adapter's default full-sync query: the inbox, plus sent mail whose subject
+    # carries the approval tag (the manager's reply when the manager is the inbox itself).
+    start = await _cursor(gmail)
+    approval = await gmail.send(
+        _mail(
+            to=OWN,
+            subject="[Assistant approval tok-1] Meeting with Bob",
+            message_id="<approval-1@assistant.example.com>",
+        )
+    )
+    reply = gmail.reply_from(OWN, approval.thread_id, "APPROVE", labels=["SENT"])
+    await gmail.send(_mail(message_id="<other@assistant.example.com>"))  # SENT only, untagged
+    gmail.expire_cursor()
+
+    result = await gmail.list_new_messages(start)
+
+    assert result.message_ids == [approval.message_id, reply]
+
+
 async def test_cursors_handed_out_after_expiry_work_normally(gmail: FakeGmail) -> None:
     start = await _cursor(gmail)
     gmail.deliver(_inbound())
@@ -181,10 +205,10 @@ async def test_get_message_reflects_label_changes(gmail: FakeGmail) -> None:
     assert set((await gmail.get_message(message_id)).label_ids) == {"MEETING_REQUEST", "STARRED"}
 
 
-async def test_an_unknown_message_is_a_permanent_error(gmail: FakeGmail) -> None:
-    with pytest.raises(PermanentError):
+async def test_an_unknown_message_is_not_found(gmail: FakeGmail) -> None:
+    with pytest.raises(NotFoundError):
         await gmail.get_message("missing")
-    with pytest.raises(PermanentError):
+    with pytest.raises(NotFoundError):
         await gmail.modify_labels("missing", ["STARRED"], [])
 
 
@@ -235,7 +259,11 @@ async def test_a_sent_mail_is_recorded_and_appears_in_the_mailbox(gmail: FakeGma
     assert stored.to == ["bob@client.example.com"]
     assert stored.subject == "Re: Meeting next week"
     assert stored.body_text == "Thanks, Tuesday works."
-    assert stored.rfc822_message_id == "<reply-1@assistant.example.com>"
+    # Like Gmail: its own Message-ID replaces ours; the key travels in X-Assistant-Key.
+    assert stored.rfc822_message_id is not None
+    assert re.fullmatch(r"<fake-[0-9a-f]+@mail\.gmail\.com>", stored.rfc822_message_id)
+    assert stored.headers["message-id"] == stored.rfc822_message_id
+    assert stored.headers["x-assistant-key"] == "reply-1@assistant.example.com"
     assert stored.date == NOW
     assert stored.headers["x-assistant-token"] == "tok-1"
     assert stored.headers["auto-submitted"] == "auto-replied"
@@ -253,6 +281,54 @@ async def test_a_reply_joins_the_thread_it_names(gmail: FakeGmail) -> None:
     )
 
 
+async def test_a_reply_joins_through_references_and_any_reply_prefix(gmail: FakeGmail) -> None:
+    gmail.deliver(_inbound(thread_id="t1", subject="Meeting next week"))
+
+    sent = await gmail.send(
+        _mail(
+            thread_id="t1",
+            subject="AW: re:  Meeting   next week",
+            references=["<older@client.example.com>", "<inbound-1@client.example.com>"],
+        )
+    )
+
+    assert sent.thread_id == "t1"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({}, id="no In-Reply-To or References"),
+        pytest.param(
+            {"in_reply_to": "<elsewhere@client.example.com>"}, id="headers point elsewhere"
+        ),
+        pytest.param(
+            {"in_reply_to": "<inbound-1@client.example.com>", "subject": "Your invoice"},
+            id="different subject",
+        ),
+        pytest.param(
+            {"in_reply_to": "<inbound-1@client.example.com>", "subject": "Meeting next week 2"},
+            id="subject only starts the same",
+        ),
+    ],
+)
+async def test_a_reply_gmail_would_not_thread_starts_a_new_thread(
+    overrides: dict[str, Any], gmail: FakeGmail
+) -> None:
+    # Gmail adds a sent mail to threadId only when In-Reply-To or References name a
+    # message of that thread and the subjects match; otherwise it starts a new thread.
+    gmail.deliver(_inbound(thread_id="t1"))
+    other = gmail.deliver(
+        _inbound(thread_id="t2", rfc822_message_id="<elsewhere@client.example.com>")
+    )
+
+    sent = await gmail.send(_mail(thread_id="t1", **overrides))
+
+    assert sent.thread_id not in {"t1", gmail.messages[other].thread_id}
+    assert [email.message_id for email in gmail.threads[sent.thread_id]] == [sent.message_id]
+    assert [email.message_id for email in gmail.threads["t1"]] != [sent.message_id]
+
+
 async def test_a_mail_without_a_thread_starts_a_new_one(gmail: FakeGmail) -> None:
     gmail.deliver(_inbound(thread_id="t1"))
 
@@ -268,10 +344,10 @@ async def test_sending_into_an_unknown_thread_is_a_permanent_error(gmail: FakeGm
     assert gmail.sent == []
 
 
-async def test_mail_to_the_own_address_also_lands_in_the_inbox(gmail: FakeGmail) -> None:
+async def test_mail_to_the_own_address_also_lands_in_the_inbox_unread(gmail: FakeGmail) -> None:
     sent = await gmail.send(_mail(to="The Assistant <ASSISTANT@example.com>"))
 
-    assert gmail.labels_of(sent.message_id) == {"SENT", "INBOX"}
+    assert gmail.labels_of(sent.message_id) == {"SENT", "INBOX", "UNREAD"}
 
 
 async def test_sending_the_same_message_id_twice_fails_the_test(gmail: FakeGmail) -> None:
@@ -303,33 +379,89 @@ async def test_the_same_guards_as_the_real_adapter_apply(
 # --------------------------------------------------------------------------- find_sent
 
 
-@pytest.mark.parametrize(
-    "lookup", ["<reply-1@assistant.example.com>", "reply-1@assistant.example.com"]
-)
-async def test_find_sent_finds_a_sent_mail_by_message_id(lookup: str, gmail: FakeGmail) -> None:
+@pytest.mark.parametrize("lookup", [KEY, f"<{KEY}>"])
+async def test_find_sent_finds_a_sent_mail_by_its_key(lookup: str, gmail: FakeGmail) -> None:
     sent = await gmail.send(_mail())
 
     assert await gmail.find_sent(lookup) == sent
 
 
+async def test_find_sent_with_the_thread_finds_a_reply_in_it(gmail: FakeGmail) -> None:
+    gmail.deliver(_inbound(thread_id="t1"))
+    sent = await gmail.send(_mail(thread_id="t1", in_reply_to="<inbound-1@client.example.com>"))
+
+    assert sent.thread_id == "t1"
+    assert await gmail.find_sent(KEY, thread_id="t1") == sent
+
+
+async def test_find_sent_finds_a_reply_gmail_put_in_a_new_thread(gmail: FakeGmail) -> None:
+    gmail.deliver(_inbound(thread_id="t1"))
+    sent = await gmail.send(_mail(thread_id="t1", subject="Something else"))
+
+    assert sent.thread_id != "t1"
+    assert await gmail.find_sent(KEY, thread_id="t1") == sent
+
+
 async def test_find_sent_still_finds_a_trashed_mail(gmail: FakeGmail) -> None:
     sent = await gmail.send(_mail())
-    await gmail.modify_labels(sent.message_id, ["TRASH"], ["SENT"])
+    await gmail.modify_labels(sent.message_id, ["TRASH"], [])
 
-    assert await gmail.find_sent("<reply-1@assistant.example.com>") == sent
+    assert await gmail.find_sent(KEY) == sent
 
 
-async def test_find_sent_returns_none_for_an_unknown_message_id(gmail: FakeGmail) -> None:
+async def test_a_copied_key_on_mail_from_outside_never_matches(gmail: FakeGmail) -> None:
+    gmail.deliver(_inbound(thread_id="t1", headers={"x-assistant-key": KEY}))
+
+    assert await gmail.find_sent(KEY) is None
+    assert await gmail.find_sent(KEY, thread_id="t1") is None
+
+
+async def test_find_sent_returns_the_newest_match(gmail: FakeGmail) -> None:
+    # A copy sent earlier by hand with the same key, then the assistant's own send.
+    gmail.deliver(_inbound(label_ids=["SENT"], from_address=OWN, headers={"x-assistant-key": KEY}))
+    sent = await gmail.send(_mail())
+
+    assert await gmail.find_sent(KEY) == sent
+
+
+async def test_find_sent_without_a_thread_looks_back_three_days(gmail: FakeGmail) -> None:
+    # Like the adapter: newest first, and the first sent mail older than three days is
+    # the last one read.
+    now = [NOW]
+    gmail = FakeGmail(OWN, clock=lambda: now[0])
+    sent = await gmail.send(_mail())
+    now[0] = NOW + timedelta(minutes=1)
+    await gmail.send(_mail(message_id="<later@assistant.example.com>"))
+
+    now[0] = NOW + timedelta(days=3)
+    assert await gmail.find_sent(KEY) == sent
+    now[0] = NOW + timedelta(days=3, minutes=2)
+    assert await gmail.find_sent(KEY) is None
+    assert await gmail.find_sent(KEY, thread_id=sent.thread_id) == sent  # the thread: no limit
+
+
+async def test_find_sent_without_a_thread_reads_at_most_100_sent_messages(
+    gmail: FakeGmail,
+) -> None:
+    sent = await gmail.send(_mail())
+    for n in range(100):
+        await gmail.send(_mail(message_id=f"<later-{n}@assistant.example.com>"))
+
+    assert await gmail.find_sent(KEY) is None
+    assert await gmail.find_sent(KEY, thread_id=sent.thread_id) == sent
+
+
+async def test_find_sent_returns_none_for_an_unknown_key(gmail: FakeGmail) -> None:
     await gmail.send(_mail())
 
     assert await gmail.find_sent("<other@assistant.example.com>") is None
 
 
-async def test_find_sent_refuses_ids_with_whitespace_or_quotes(gmail: FakeGmail) -> None:
+async def test_find_sent_refuses_keys_with_whitespace_or_quotes(gmail: FakeGmail) -> None:
     with pytest.raises(PermanentError):
         await gmail.find_sent("<a b@assistant.example.com>")
     with pytest.raises(PermanentError):
-        await gmail.find_sent('<"a"@assistant.example.com>')
+        await gmail.find_sent('<"a"@assistant.example.com>', thread_id="t1")
 
 
 # --------------------------------------------------------------------------- failure injection
@@ -418,8 +550,12 @@ async def test_a_reply_arrives_in_the_thread_with_a_re_subject(gmail: FakeGmail)
     assert reply.to == [OWN]
     assert reply.body_text == "APPROVE"
     assert reply.date == NOW
-    assert reply.references == ["<approval-a1@assistant.example.com>"]
-    assert reply.headers["in-reply-to"] == "<approval-a1@assistant.example.com>"
+    # The reply refers to the Message-ID Gmail gave the approval request.
+    gmail_id = gmail.messages[approval.message_id].rfc822_message_id
+    assert gmail_id is not None
+    assert gmail_id.endswith("@mail.gmail.com>")
+    assert reply.references == [gmail_id]
+    assert reply.headers["in-reply-to"] == gmail_id
     assert reply.rfc822_message_id
     assert gmail.labels_of(reply_id) == {"INBOX"}
     assert (await gmail.list_new_messages(start)).message_ids == [approval.message_id, reply_id]
@@ -443,6 +579,23 @@ async def test_a_reply_written_from_the_inbox_itself_can_carry_only_the_sent_lab
     reply_id = gmail.reply_from(OWN, "t1", "REJECT", labels=["SENT"])
 
     assert gmail.labels_of(reply_id) == {"SENT"}
+
+
+async def test_a_reply_can_carry_extra_headers(gmail: FakeGmail) -> None:
+    # An external manager's reply as the approval check sees it.
+    gmail.deliver(_inbound(thread_id="t1"))
+    verdict = "mx.google.com; dkim=pass header.i=@example.com; spf=pass; dmarc=pass"
+
+    reply_id = gmail.reply_from(
+        "manager@example.com",
+        "t1",
+        "APPROVE",
+        headers={"Authentication-Results": verdict, "In-Reply-To": "<other@example.com>"},
+    )
+
+    headers = gmail.messages[reply_id].headers
+    assert headers["authentication-results"] == verdict
+    assert headers["in-reply-to"] == "<other@example.com>"  # a given header wins
 
 
 async def test_replying_to_an_unknown_thread_is_refused(gmail: FakeGmail) -> None:
