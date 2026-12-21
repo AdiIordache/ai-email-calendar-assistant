@@ -28,8 +28,10 @@ A model call therefore goes: activity attempt, breaker `llm`, primary endpoint; 
 fails or its circuit is open, breaker `llm_fallback`, fallback endpoint. If both fail, the
 attempt fails with the primary's error, the fallback's as its cause, and Temporal tries again
 after the primary's wait: neither a request that only the fallback rejects nor the fallback's
-open circuit ends or delays the retries. The exception is content the primary refused: then
-only the fallback can help, so its error counts, and when both refuse the step ends.
+open circuit ends or delays the retries. With both circuits open the wait is the shorter of the
+two, because either endpoint may be tried again then. The exception is content the primary
+refused: then only the fallback can help, so its error counts, and when both refuse the step
+ends.
 
 ### Choosing the fallback
 
@@ -169,7 +171,7 @@ Failover (the `llm` and `llm_fallback` breakers around the two model clients):
 | 45 | Other `PermanentError` | raises it | not called | the primary's error, unchanged |
 | 46 | Both fail | transient failure | any `TransientError` or `PermanentError` | the primary's error and its wait, with the fallback's as `__cause__` |
 | 46 | Refused, then the fallback fails | `ContentRefusedError` | transient failure | the fallback's error and its wait, with the refusal as `__cause__` |
-| 47 | Both circuits open | open, 300 s left (or 40 s) | open, 40 s left (or 300 s) | `CircuitOpenError` of `llm` with the primary's wait; neither endpoint is called |
+| 47 | Both circuits open | open, 300 s left (or 40 s) | open, 40 s left (or 300 s) | `CircuitOpenError` of `llm`, with its reason and the shorter wait (40 s); neither endpoint is called |
 | 48 | No prompt text | any failover | | the reason passed to `on_failover` and every error message contain no prompt text |
 
 Also tested: a Hypothesis state machine (`test_breaker_state_machine.py`) runs random
