@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -274,14 +274,10 @@ def _describe(
 
 
 def _describe_event(event: CalendarEvent, zone: ZoneInfo, links: _Links) -> list[str]:
-    start = _local(event.start, zone)
-    end = _local(event.end, zone)
-    end_text = _clock(end) if end.date() == start.date() else _moment(end, zone, with_zone=False)
-    when = f"{_moment(start, zone, with_zone=False)} to {end_text} ({zone.key})"
     lines = [
         "- Create this calendar event:",
         "  " + _field("Title", event.summary, links=links),
-        f"  When: {when}",
+        f"  When: {_span(event.start, event.end, zone)}",
     ]
     if event.location:
         lines.append("  " + _field("Location", event.location, links=links))
@@ -309,13 +305,42 @@ def _local(moment: datetime, zone: ZoneInfo) -> datetime:
     return moment.astimezone(zone)
 
 
-def _moment(moment: datetime, zone: ZoneInfo, *, with_zone: bool = True) -> str:
-    """For example "Tuesday, 12 January 2027, 14:00 (Europe/Berlin)"."""
+def _moment(moment: datetime, zone: ZoneInfo) -> str:
+    """For example "Thursday, 7 January 2027, 10:30 (UTC+01:00), Europe/Berlin"."""
     local = _local(moment, zone)
-    day = f"{_WEEKDAYS[local.weekday()]}, {local.day} {_MONTHS[local.month - 1]} {local.year}"
-    text = f"{day}, {_clock(local)}"
-    return f"{text} ({zone.key})" if with_zone else text
+    return f"{_day(local)}, {_clock(local)} ({_offset(local)}), {zone.key}"
 
 
-def _clock(moment: datetime) -> str:
-    return f"{moment.hour:02d}:{moment.minute:02d}"
+def _span(start: datetime, end: datetime, zone: ZoneInfo) -> str:
+    """A time range in the zone, with the UTC offset so that clock changes stay unambiguous.
+
+    For example "Tuesday, 12 January 2027, 14:00 to 14:30 (UTC+01:00), Europe/Berlin", or
+    with an offset per end when they differ: "... 02:30 (UTC+02:00) to 02:30 (UTC+01:00), ...".
+    The end date is repeated only when it differs from the start date.
+    """
+    first = _local(start, zone)
+    last = _local(end, zone)
+    end_text = _clock(last) if last.date() == first.date() else f"{_day(last)}, {_clock(last)}"
+    if _offset(first) == _offset(last):
+        return f"{_day(first)}, {_clock(first)} to {end_text} ({_offset(first)}), {zone.key}"
+    return (
+        f"{_day(first)}, {_clock(first)} ({_offset(first)}) "
+        f"to {end_text} ({_offset(last)}), {zone.key}"
+    )
+
+
+def _day(local: datetime) -> str:
+    return f"{_WEEKDAYS[local.weekday()]}, {local.day} {_MONTHS[local.month - 1]} {local.year}"
+
+
+def _clock(local: datetime) -> str:
+    return f"{local.hour:02d}:{local.minute:02d}"
+
+
+def _offset(local: datetime) -> str:
+    """The UTC offset as "UTC+01:00", "UTC-05:00" or "UTC+05:45"."""
+    offset = local.utcoffset() or timedelta()  # aware after _local; zero is falsy anyway
+    minutes = int(offset.total_seconds()) // 60
+    sign = "+" if minutes >= 0 else "-"
+    hours, rest = divmod(abs(minutes), 60)
+    return f"UTC{sign}{hours:02d}:{rest:02d}"
