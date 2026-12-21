@@ -7,6 +7,7 @@ what to write is decided in ``assistant.pipeline``.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -60,7 +61,12 @@ from assistant.ports import (
     PermanentError,
     TransientError,
 )
-from assistant.resilience import CircuitOpenError, activity_retry_budget, activity_retry_policy
+from assistant.resilience import (
+    CircuitOpenError,
+    activity_retry_budget,
+    activity_retry_policy,
+    retry_schedule,
+)
 from assistant.scheduling.slots import propose_slot, search_window
 from assistant.store.postgres import as_utc, require_aware
 
@@ -75,6 +81,10 @@ _TIMEOUT_MARGIN_SECONDS = 30
 _BRIDGE_WAIT_SECONDS = 1800
 _BRIDGE_HEARTBEAT = timedelta(minutes=2)
 _ERROR_CHARS = 500
+# Suspicious links kept in history. A finding holds the whole URL, which the sender writes:
+# unbounded, one mail could exceed Temporal's payload limit (2 MB) and never be processed.
+_MAX_FINDINGS = 50
+_FINDING_CHARS = 1000
 # How long a mail that may have gone out gets to show up in the sent mail before it is sent
 # again (at most the retry policy's maximum interval).
 RESEND_WAIT_SECONDS = 30.0
@@ -154,6 +164,8 @@ class Activities:
     def __init__(self, deps: Deps) -> None:
         self._deps = deps
         self._settings = deps.settings
+        self._booking = asyncio.Lock()  # from the look at the calendar to the insert
+        self._backoff = retry_schedule(deps.settings)
 
     def all(self) -> list[Callable[..., Any]]:
         """Every activity, for the worker."""
@@ -200,7 +212,11 @@ class Activities:
                 internal_domains=self._settings.internal_domain_list,
                 own_address=self._settings.gmail_address,
             )
-            return Fetched(email=pipeline.trim_email(email), signals=signals)
+            findings = [f[:_FINDING_CHARS] for f in signals.suspicious_links[:_MAX_FINDINGS]]
+            return Fetched(
+                email=pipeline.trim_email(email),
+                signals=signals.model_copy(update={"suspicious_links": findings}),
+            )
 
     @activity.defn
     async def classify(self, message_id: str, signals: Signals) -> Classified | None:
@@ -275,10 +291,12 @@ class Activities:
 
     @activity.defn
     async def mark_needs_review(self, message_id: str) -> None:
-        """The label that hands a message the run could not finish to the manager."""
+        """The label that hands a message the run could not finish to the manager. Without a
+        ledger row: applying it again is harmless, and it must not need the database, whose
+        failure may be the reason for it."""
         async with self._step("mark_needs_review", message_id):
             label = self._settings.label_prefix + NEEDS_REVIEW_LABEL
-            await self._change_labels(message_id, "needs_review", add=[label], remove=[])
+            await self._deps.gmail.modify_labels(message_id, [label], [])
 
     @activity.defn
     async def send_template_reply(
@@ -345,9 +363,10 @@ class Activities:
 
         The slot is checked in the same attempt as the insert, so retries that take an hour
         cannot book over something new. An event this run already created is recognised
-        first: it must not count as a conflict with itself.
+        first: it must not count as a conflict with itself. One booking at a time in this
+        worker: two runs approved together would both find their common slot free.
         """
-        async with self._step("book_event") as fields:
+        async with self._step("book_event") as fields, self._booking:
             request = await self._approved(request_id)
             fields["message_id"] = request.message_id
             event = request.event
@@ -600,10 +619,15 @@ class Activities:
         )
 
     def _retry_delay(self, wait_seconds: float) -> timedelta:
-        """The stated wait plus jitter, at most the policy's maximum interval. The server
-        would cut it there too; doing it here keeps that independent of its version."""
-        seconds = max(wait_seconds, 0.0) + self._deps.jitter()
-        return timedelta(seconds=min(seconds, self._settings.retry_max_interval_seconds))
+        """The stated wait plus jitter, but never less than the policy's own backoff: a server
+        that keeps answering "Retry-After: 1" would otherwise use up the attempts within
+        minutes. At most the policy's maximum interval. The server would cut it there too;
+        doing it here keeps that independent of its version."""
+        attempt = activity.info().attempt
+        most = self._settings.retry_max_interval_seconds
+        backoff = self._backoff[attempt - 1] if attempt <= len(self._backoff) else most
+        seconds = max(max(wait_seconds, 0.0) + self._deps.jitter(), backoff)
+        return timedelta(seconds=min(seconds, most))
 
 
 # --------------------------------------------------------------------------- helpers
