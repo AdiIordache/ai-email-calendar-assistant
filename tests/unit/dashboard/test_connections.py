@@ -81,7 +81,7 @@ def test_unused_breakers_are_closed() -> None:
     shown = rows(MemoryBreakerStore())
 
     assert list(shown) == NAMES
-    assert all(row == ["closed", "–", "–", "–"] for row in shown.values())
+    assert all(row == ["closed", "-", "-", "-"] for row in shown.values())
 
 
 def test_an_open_circuit_shows_since_when_why_and_when_it_is_tried_again() -> None:
@@ -124,7 +124,7 @@ def test_an_operators_override_is_shown_instead_of_the_stored_state(
     asyncio.run(fail(store, "calendar"))
     store.set_mode("calendar", mode, now=NOW)
 
-    assert rows(store)["calendar"] == [expected, "–", "set by an operator", "–"]
+    assert rows(store)["calendar"] == [expected, "-", "set by an operator", "-"]
 
 
 def test_a_breaker_the_dashboard_does_not_know_is_listed_and_escaped() -> None:
@@ -146,7 +146,7 @@ def test_a_failed_read_shows_unknown_and_the_rest_of_the_page(error: Exception) 
     shown = rows(store)
 
     assert list(shown) == NAMES
-    assert all(row == ["unknown", "–", "–", "–"] for row in shown.values())
+    assert all(row == ["unknown", "-", "-", "-"] for row in shown.values())
     assert "Newest emails" in text(overview(store))
 
 
