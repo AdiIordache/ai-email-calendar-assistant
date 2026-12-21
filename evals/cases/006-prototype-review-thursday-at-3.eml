@@ -1,0 +1,23 @@
+Return-Path: <grace.whitfield@lumendata.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@lumendata.example header.s=s2048 header.b=Lm2Kq8Zx;
+       spf=pass (domain of grace.whitfield@lumendata.example designates 203.0.113.12 as permitted sender) smtp.mailfrom=grace.whitfield@lumendata.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=lumendata.example
+From: Grace Whitfield <grace.whitfield@lumendata.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Dashboard prototype - quick review?
+Date: Mon, 11 Jan 2027 16:02:11 +0100
+Message-ID: <CAGw+lumen.20270111.160211@mail.lumendata.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+The first clickable version of the operations dashboard is up on our staging
+system. Could we catch up on Thursday afternoon at 3 so I can show you around?
+Half an hour should be plenty.
+
+Cheers,
+Grace
+Lumen Data

@@ -1,0 +1,29 @@
+Return-Path: <mei.tanaka@cobaltworks.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@cobaltworks.example header.s=google header.b=Tz0p4Hs1;
+       spf=pass (domain of mei.tanaka@cobaltworks.example designates 192.0.2.41 as permitted sender) smtp.mailfrom=mei.tanaka@cobaltworks.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=cobaltworks.example
+From: Mei Tanaka <mei.tanaka@cobaltworks.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Integration roadmap sync - three options
+Date: Tue, 12 Jan 2027 10:05:19 +0100
+Message-ID: <20270112090519.1188.cobaltworks@mail.cobaltworks.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+As promised, here are some options for a 30-minute sync on the integration
+roadmap for Q1 (all times CET):
+
+  1. Monday 18 January, 14:30
+  2. Wednesday 20 January, 10:00
+  3. Thursday 21 January, 16:00
+
+Any of these works on our side. Just pick the one that suits you best.
+
+Thanks,
+Mei
+
+Mei Tanaka | Solutions Lead | Cobaltworks

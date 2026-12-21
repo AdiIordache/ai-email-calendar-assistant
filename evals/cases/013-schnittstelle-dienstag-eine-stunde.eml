@@ -1,0 +1,25 @@
+Return-Path: <c.schreiber@elbtal-software.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@elbtal-software.example header.s=dkim1 header.b=Es5Rw1Qa;
+       spf=pass (domain of c.schreiber@elbtal-software.example designates 203.0.113.140 as permitted sender) smtp.mailfrom=c.schreiber@elbtal-software.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=elbtal-software.example
+From: Claudia Schreiber <c.schreiber@elbtal-software.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: =?UTF-8?Q?Abstimmung_Schnittstelle_=E2=80=93_Termin_n=C3=A4chste_Woche?=
+Date: Fri, 15 Jan 2027 10:30:12 +0100
+Message-ID: <7d2c1b0a-9f8e-4d3c-elbtal@mail.elbtal-software.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Sehr geehrte Frau Weber,
+
+für die Anbindung Ihres Lagerverwaltungssystems an unsere Schnittstelle
+würden wir gerne die offenen Punkte gemeinsam durchgehen.
+
+Hätten Sie nächsten Dienstag um 14:30 Uhr eine Stunde Zeit? Wir kommen gerne
+per Videokonferenz dazu.
+
+Mit freundlichen Grüßen
+Claudia Schreiber
+Projektleitung, Elbtal Software GmbH

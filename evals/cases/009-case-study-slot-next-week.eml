@@ -1,0 +1,24 @@
+Return-Path: <carlos.mendes@saltmarsh.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@saltmarsh.example header.s=default header.b=Sm1Hd7Ur;
+       spf=pass (domain of carlos.mendes@saltmarsh.example designates 203.0.113.55 as permitted sender) smtp.mailfrom=carlos.mendes@saltmarsh.example;
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=saltmarsh.example
+From: Carlos Mendes <carlos.mendes@saltmarsh.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Joint case study on the pilot
+Date: Tue, 12 Jan 2027 13:22:09 +0100
+Message-ID: <saltmarsh-5521-1736684529@mail.saltmarsh.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+As agreed in December, we should plan the joint case study about the routing
+pilot. Could we find a slot next week to talk it through? I'm flexible.
+
+Regards,
+Carlos
+
+Carlos Mendes
+Saltmarsh Partners

@@ -1,0 +1,29 @@
+Return-Path: <priya.raman@northwind.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@northwind.example header.s=google header.b=Pr4XmN2a;
+       spf=pass (domain of priya.raman@northwind.example designates 192.0.2.10 as permitted sender) smtp.mailfrom=priya.raman@northwind.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=northwind.example
+From: Priya Raman <priya.raman@northwind.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Escalation Halvorsen Freight - need 30 min tomorrow at 10
+Date: Wed, 13 Jan 2027 16:20:44 +0100
+Message-ID: <CAPr-20270113162044-7731@mail.northwind.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+Halvorsen Freight escalated to their COO this afternoon: after the three
+outages this week they are threatening not to renew in February. I am calling
+their COO tomorrow at 11:00 and need us aligned on the offer before that.
+
+Can you give me 30 minutes tomorrow at 10:00? I'll book a room on the 3rd
+floor and bring the incident timeline.
+
+Thanks,
+Priya
+
+--
+Priya Raman
+Key Account Lead, Northwind

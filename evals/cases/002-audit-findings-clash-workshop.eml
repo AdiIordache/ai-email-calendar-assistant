@@ -1,0 +1,26 @@
+Return-Path: <d.okafor@harborline.example>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@harborline.example header.s=mail2024 header.b=Qm81LxPa;
+       spf=pass (domain of d.okafor@harborline.example designates 203.0.113.80 as permitted sender) smtp.mailfrom=d.okafor@harborline.example;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=harborline.example
+From: Daniel Okafor <d.okafor@harborline.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Audit findings walkthrough
+Date: Mon, 11 Jan 2027 14:35:02 +0100
+Message-ID: <CAHb7x2kz0T9wq@mail.harborline.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 7bit
+
+Dear Dana,
+
+Our team has finished the review of your access-management controls and the
+draft report is ready. Before we finalise it, I would like to go through the
+four findings with you in person.
+
+Could we meet on Tuesday 12 January at 14:00 for one hour? We can come to your
+office or do it by video, whichever you prefer.
+
+Kind regards,
+Daniel Okafor
+Senior Manager, Harborline Consulting
