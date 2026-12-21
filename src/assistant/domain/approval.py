@@ -12,7 +12,12 @@ from datetime import datetime
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from assistant.domain.guardrails import SECURITY_REASONS
+from assistant.domain.guardrails import (
+    DMARC_FAIL,
+    REPLY_TO_MISMATCH,
+    SECURITY_REASONS,
+    SUSPICIOUS_LINK,
+)
 from assistant.domain.models import (
     SYS_SENT,
     Action,
@@ -57,6 +62,11 @@ _PURPOSE_WORDS = {
     DraftPurpose.MEETING_COUNTER: ", proposing other times",
     DraftPurpose.MEETING_ASK_TIMES: ", asking the sender to propose times",
     DraftPurpose.URGENT_ACK: ", acknowledging the urgent message",
+}
+_SECURITY_WORDS = {
+    SUSPICIOUS_LINK: "suspicious link",
+    DMARC_FAIL: "sender failed authentication (DMARC)",
+    REPLY_TO_MISMATCH: "reply address differs from the sender",
 }
 _TEMPLATE_WORDS = {
     TemplateId.SALES_DECLINE: "polite decline",
@@ -154,8 +164,8 @@ def render_approval_request(
         raise PermanentError(f"approval request {request.request_id} has nothing to approve")
 
     links = _links_for(decision)
-    lines = ["An email needs your approval before the assistant acts on it.", ""]
-    lines += _about(email, links)
+    lines = ["An email needs your approval before the assistant acts on it.", *_warning(decision)]
+    lines += ["", *_about(email, links)]
     lines.append(f"Labels: {', '.join(label_names(decision))}")
     lines.append(_field("Summary", decision.summary, links=links))
     lines += ["", "On approval the assistant will:"]
@@ -184,11 +194,23 @@ def render_manager_notification(email: Email, decision: Decision) -> tuple[str, 
     links = _links_for(decision)
     lines = [
         "An urgent email arrived. The assistant has starred it in your inbox.",
+        *_warning(decision),
         "",
         *_about(email, links),
         _field("Summary", decision.summary, links=links),
     ]
     return subject, "\n".join(lines)
+
+
+def _warning(decision: Decision) -> list[str]:
+    """The phishing warning, written by code before any outside text, or nothing."""
+    words = [text for reason, text in _SECURITY_WORDS.items() if reason in decision.block_reasons]
+    if not words:
+        return []
+    return [
+        f"Warning: this message shows signs of phishing ({', '.join(words)}). "
+        "Do not open links in it or reply to it."
+    ]
 
 
 # How links in outside text are shown: "exact" for addresses and the draft (the manager
