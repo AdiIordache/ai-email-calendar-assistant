@@ -464,8 +464,9 @@ class FailoverLLM(LLMClient):
     ``PermanentError`` means the request itself is wrong, so nobody else is asked. When
     both fail, the primary's error is raised with the fallback's as its cause: the primary
     may recover, so neither a request only the fallback rejects nor the fallback's open
-    circuit may end or delay the retries. After refused content only the fallback can help,
-    so then it is the other way round. ``on_failover`` receives a ``FailoverReason`` for each
+    circuit may end or delay the retries. With both circuits open neither was asked, and the
+    wait is the shorter one: either may be tried again then. After refused content only the
+    fallback can help, so then it is the other way round. ``on_failover`` receives a ``FailoverReason`` for each
     request passed on, and cannot break the call.
     """
 
@@ -492,6 +493,9 @@ class FailoverLLM(LLMClient):
         except Exception as second:
             expected = isinstance(second, (PermanentError, *_DEPENDENCY_FAILURES))
             if expected and not isinstance(first, ContentRefusedError):
+                if isinstance(first, CircuitOpenError) and isinstance(second, CircuitOpenError):
+                    wait = min(first.retry_after_seconds, second.retry_after_seconds)
+                    first = CircuitOpenError(first.name, wait, reason=first.reason)
                 raise first from second
             raise second from first
 
