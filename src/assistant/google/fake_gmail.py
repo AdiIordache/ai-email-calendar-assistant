@@ -163,8 +163,8 @@ class FakeGmail(GmailPort):
             return NewMessages(message_ids=[], cursor=current)
         start = parse_history_cursor(cursor)
         if start < self._expired_below:
-            inbox = [mid for mid, stored in self._mailbox.items() if SYS_INBOX in stored.labels]
-            return NewMessages(message_ids=inbox, cursor=current)
+            synced = [mid for mid, stored in self._mailbox.items() if _in_full_sync(stored)]
+            return NewMessages(message_ids=synced, cursor=current)
         added = [
             message_id
             for history_id, message_id in self._added
@@ -267,6 +267,13 @@ class FakeGmail(GmailPort):
     @staticmethod
     def _view(stored: _Stored) -> Email:
         return stored.email.model_copy(update={"label_ids": sorted(stored.labels)}, deep=True)
+
+
+def _in_full_sync(stored: _Stored) -> bool:
+    """What the adapter's default full-sync query matches, without its two-day window: the
+    inbox, and sent mail whose subject carries the approval tag."""
+    approval = "assistant approval" in stored.email.subject.casefold()
+    return SYS_INBOX in stored.labels or (SYS_SENT in stored.labels and approval)
 
 
 def _headers_of(mail: OutgoingEmail) -> dict[str, str]:

@@ -13,6 +13,7 @@ import email
 import email.policy
 import http.client
 import json
+import logging
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -34,7 +35,12 @@ SYSTEM_LABELS: Final = frozenset(
 )
 
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
-_MAX_PAGE_SIZE: Final = 500  # Gmail's limit for maxResults
+logger = logging.getLogger(__name__)
+
+_MAX_PAGE_SIZE: Final = 500  # Gmail's limit for maxResults, also the full-sync cap
+# What a full sync lists when the history cursor has expired: recent inbox mail, plus the
+# manager's approval replies when the manager is the inbox itself (they carry only SENT).
+FULL_SYNC_QUERY: Final = 'newer_than:2d (in:inbox OR (in:sent subject:"Assistant approval"))'
 _RATE_LIMIT_REASONS: Final = frozenset(
     {"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"}
 )
@@ -285,8 +291,8 @@ class GmailAdapter(GmailPort):
         *,
         parser: Callable[..., Email],
         user_id: str = "me",
-        full_sync_query: str = "in:inbox newer_than:2d",
-        full_sync_max: int = 50,
+        full_sync_query: str = FULL_SYNC_QUERY,
+        full_sync_max: int = _MAX_PAGE_SIZE,
     ) -> None:
         if not 1 <= full_sync_max <= _MAX_PAGE_SIZE:
             raise ValueError(f"full_sync_max must be 1 to {_MAX_PAGE_SIZE}, got {full_sync_max}")
@@ -385,16 +391,35 @@ class GmailAdapter(GmailPort):
         # Read the cursor first: a message arriving during the listing is then seen twice
         # (the store de-duplicates) rather than missed.
         profile = await self._profile()
-        listing = await self._execute(
-            self._users()
-            .messages()
-            .list(userId=self._user_id, q=self._full_sync_query, maxResults=self._full_sync_max),
-            "messages.list",
-        )
+        cap = self._full_sync_max
+        message_ids: list[str] = []
+        params: dict[str, Any] = {
+            "userId": self._user_id,
+            "q": self._full_sync_query,
+            "maxResults": cap,
+        }
+        while True:
+            listing = await self._execute(self._users().messages().list(**params), "messages.list")
+            message_ids.extend(message["id"] for message in listing.get("messages", []))
+            page_token = listing.get("nextPageToken")
+            if len(message_ids) >= cap and (page_token or len(message_ids) > cap):
+                # messages.list is newest first, so what is cut off is the oldest mail.
+                logger.warning(
+                    "Gmail full sync stopped at its cap of %d messages; older messages "
+                    "matching %r were not listed",
+                    cap,
+                    self._full_sync_query,
+                )
+                message_ids = message_ids[:cap]
+                break
+            if not page_token:
+                break
+            params |= {"pageToken": page_token, "maxResults": cap - len(message_ids)}
         # messages.list order is undocumented but newest first in practice; reverse it so
         # the result is oldest first like the history listing.
-        message_ids = [message["id"] for message in reversed(listing.get("messages", []))]
-        return NewMessages(message_ids=message_ids, cursor=str(profile["historyId"]))
+        return NewMessages(
+            message_ids=_unique(list(reversed(message_ids))), cursor=str(profile["historyId"])
+        )
 
     async def get_message(self, message_id: str) -> Email:
         message = await self._execute(
