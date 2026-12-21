@@ -132,10 +132,10 @@ class JsonFormatter(logging.Formatter):
     def _clean(self, value: Any) -> Any:
         match value:
             case str():
-                return self._redact(value)
+                return self.redact(value)
             case dict():
                 return {
-                    self._redact(str(name)): _REMOVED
+                    self.redact(str(name)): _REMOVED
                     if str(name).lower() in _PRIVATE_NAMES and item is not None
                     else self._clean(item)
                     for name, item in value.items()
@@ -145,7 +145,7 @@ class JsonFormatter(logging.Formatter):
             case _:
                 return value
 
-    def _redact(self, text: str) -> str:
+    def redact(self, text: str) -> str:
         text = self._secrets.sub(_HIDDEN, text)
         for pattern, replacement in _TOKENS:
             text = pattern.sub(replacement, text)
