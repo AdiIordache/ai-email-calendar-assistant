@@ -225,11 +225,26 @@ def test_rate_limit_suppresses_template_replies() -> None:
     assert A.SEND_TEMPLATE_REPLY not in types(plan)
 
 
-def test_needs_review_adds_the_label_and_suppresses_template_replies() -> None:
+def test_needs_review_adds_the_label_and_keeps_the_mail_in_the_inbox() -> None:
     plan = plan_for(primary_label="SALES_OUTREACH", needs_review=True)
 
     assert labels(plan) == ["SALES_OUTREACH", "NeedsReview"]
-    assert types(plan) == [A.APPLY_LABELS, A.ARCHIVE]
+    assert types(plan) == [A.APPLY_LABELS]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"primary_label": "MARKETING"},
+        {"primary_label": "MARKETING", "reply_kind": "acknowledge"},
+        {"primary_label": "INFO_ONLY", "is_financial_document": True},
+    ],
+)
+def test_mail_that_needs_review_is_never_archived(fields: dict[str, Any]) -> None:
+    plan = plan_for(needs_review=True, **fields)
+
+    assert types(plan) == [A.APPLY_LABELS]
+    assert "NeedsReview" in labels(plan)
 
 
 # --------------------------------------------------------------------------- meetings
