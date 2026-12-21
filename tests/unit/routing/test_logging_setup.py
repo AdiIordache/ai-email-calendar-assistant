@@ -42,17 +42,22 @@ class Log:
         return [json.loads(line) for line in self.text.splitlines()]
 
 
-@pytest.fixture
-def log() -> Iterator[Log]:
-    names = ["", "assistant", "temporalio"]
-    loggers = [logging.getLogger(name) for name in names]
+@pytest.fixture(autouse=True)
+def _restored_loggers() -> Iterator[None]:
+    """The configuration is of the whole process: no other test may see it."""
+    loggers = [logging.getLogger(name) for name in ("", "assistant", "temporalio")]
     before = [(logger, logger.level, list(logger.handlers)) for logger in loggers]
-    stream = io.StringIO()
-    configure_logging(make_settings(**SECRETS, database_url=DATABASE), stream=stream)
-    yield Log(stream)
+    yield
     for logger, level, handlers in before:
         logger.setLevel(level)
         logger.handlers[:] = handlers
+
+
+@pytest.fixture
+def log() -> Log:
+    stream = io.StringIO()
+    configure_logging(make_settings(**SECRETS, database_url=DATABASE), stream=stream)
+    return Log(stream)
 
 
 logger = logging.getLogger("assistant.something")
