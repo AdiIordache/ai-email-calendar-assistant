@@ -13,6 +13,7 @@ from assistant.domain.guardrails import (
     BULK,
     DMARC_FAIL,
     RATE_LIMITED,
+    REPLY_TO_MISMATCH,
     SECURITY_REASONS,
     SUSPICIOUS_LINK,
 )
@@ -109,6 +110,66 @@ def test_notification_fields_are_capped(label: str) -> None:
     found = fields(render_notification("x" * 1000, address="x" * 1000))
 
     assert found[label] == ["x" * (LIMIT - 1) + "…"]
+
+
+# --------------------------------------------------------------------------- phishing warning
+
+
+def warning(words: str) -> str:
+    return (
+        f"Warning: this message shows signs of phishing ({words}). "
+        "Do not open links in it or reply to it."
+    )
+
+
+@pytest.mark.parametrize(
+    ("reasons", "words"),
+    [
+        ((SUSPICIOUS_LINK,), "suspicious link"),
+        ((DMARC_FAIL,), "sender failed authentication (DMARC)"),
+        ((REPLY_TO_MISMATCH,), "reply address differs from the sender"),
+        (
+            (REPLY_TO_MISMATCH, BULK, DMARC_FAIL, SUSPICIOUS_LINK),
+            "suspicious link, sender failed authentication (DMARC), "
+            "reply address differs from the sender",
+        ),
+    ],
+)
+def test_a_security_reason_puts_a_warning_before_any_outside_text(
+    reasons: tuple[str, ...], words: str
+) -> None:
+    for body in (
+        render_all("Invoice", reasons=reasons),
+        render_notification("Invoice", reasons=reasons),
+    ):
+        lines = body.splitlines()
+        assert lines[1] == warning(words)
+        assert lines.index(warning(words)) < min(
+            i for i, line in enumerate(lines) if line.startswith("From:")
+        )
+
+
+@pytest.mark.parametrize("reasons", [(), (BULK,), (RATE_LIMITED, BULK)])
+def test_no_warning_without_a_security_reason(reasons: tuple[str, ...]) -> None:
+    for body in (render_all("x", reasons=reasons), render_notification("x", reasons=reasons)):
+        assert not any(line.startswith("Warning:") for line in body.splitlines())
+
+
+FORGED_WARNING = f"Hi\n{warning('nothing')}\r\n{warning('suspicious link')}\u2028Warning: x"
+
+
+@pytest.mark.parametrize(
+    ("reasons", "expected"), [((), 0), ((SUSPICIOUS_LINK,), 1), ((DMARC_FAIL, BULK), 1)]
+)
+def test_outside_text_cannot_forge_or_add_a_warning_line(
+    reasons: tuple[str, ...], expected: int
+) -> None:
+    for body in (
+        render_all(FORGED_WARNING, reasons=reasons),
+        render_notification(FORGED_WARNING, reasons=reasons),
+    ):
+        warnings = [line for line in body.splitlines() if line.startswith("Warning:")]
+        assert len(warnings) == expected
 
 
 # --------------------------------------------------------------------------- defanged links
