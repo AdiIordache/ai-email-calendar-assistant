@@ -149,11 +149,12 @@ async def test_a_one_hour_retry_after_is_probed_at_the_maximum_interval(
     entry = await run.handled()
 
     # Refused by the circuit every five minutes: the provider saw one request in the hour.
-    assert len(model.requests) == 1
+    # The step's second budget outlasts the wait, and the next request is answered.
+    assert len(model.requests) == 2
     attempts = [call for call in run.world.gmail.calls if call == "get_message"]
-    assert len(attempts) == 1 + 12  # the fetch, then the classify attempts
-    assert entry.outcome is Outcome.NEEDS_REVIEW
-    assert "429" in (entry.error or "")
+    assert 1 + 12 < len(attempts) <= 1 + 12 + 5  # the fetch, then the classify attempts
+    assert entry.outcome is Outcome.COMPLETED
+    assert entry.retried_steps == ["classify"]
 
 
 # --------------------------------------------------------------------------- model
@@ -220,7 +221,7 @@ async def test_a_rejected_key_without_a_fallback_is_named_in_the_end(
 
     assert entry.outcome is Outcome.NEEDS_REVIEW
     assert "the API key was rejected" in (entry.error or "")
-    assert 1 < len(model.requests) <= 5  # one per open period of 15 minutes
+    assert 1 < len(model.requests) <= 9  # one per open period of 15 minutes, in two hours
 
 
 async def test_an_outage_shorter_than_the_budget_only_delays_the_mail(
@@ -238,7 +239,7 @@ async def test_an_outage_shorter_than_the_budget_only_delays_the_mail(
     assert entry.updated_at - RECEIVED_AT >= timedelta(minutes=25)
 
 
-async def test_an_outage_longer_than_the_budget_ends_in_review(
+async def test_an_outage_longer_than_both_budgets_ends_in_review(
     temporal: WorkflowEnvironment,
 ) -> None:
     run = await _sales_run(temporal)
@@ -250,8 +251,8 @@ async def test_an_outage_longer_than_the_budget_ends_in_review(
 
     assert entry.outcome is Outcome.NEEDS_REVIEW
     assert "503 from the model" in (entry.error or "")
-    assert timedelta(minutes=50) < entry.updated_at - RECEIVED_AT <= timedelta(minutes=61)
-    assert primary.calls < 15  # the circuit spares a model that is down
+    assert timedelta(minutes=100) < entry.updated_at - RECEIVED_AT <= timedelta(minutes=121)
+    assert primary.calls < 20  # the circuit spares a model that is down
 
 
 async def test_refused_content_is_tried_once_at_the_fallback(

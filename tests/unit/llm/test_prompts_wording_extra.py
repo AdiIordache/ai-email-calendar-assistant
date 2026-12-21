@@ -40,3 +40,14 @@ def test_a_script_link_is_described_without_a_made_up_host() -> None:
     shown = _suspicious_link("dangerous_scheme:javascript:alert(1)")
 
     assert shown == "link that runs code or opens a local file instead of a web page"
+
+
+def test_a_forwarded_invoice_is_still_a_financial_document() -> None:
+    from assistant.llm import prompts
+
+    system = (
+        " ".join(prompts.CLASSIFY_SYSTEM.split()) if hasattr(prompts, "CLASSIFY_SYSTEM") else ""
+    )
+    text = system or " ".join(Path(prompts.__file__).read_text().replace("\\\n", "").split())
+
+    assert "carries it as its attachment or forwards it in full" in text

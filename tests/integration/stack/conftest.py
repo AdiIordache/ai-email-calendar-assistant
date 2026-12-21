@@ -22,7 +22,7 @@ async def pool(dsn: str) -> AsyncIterator[Pool]:
     async with pool.connection() as conn:
         await conn.execute(
             "TRUNCATE kv, processed_messages, circuit_breakers, approvals, ledger, audit, "
-            "auto_replies, llm_bridge_requests"
+            "auto_reply_log, slot_holds, llm_bridge_requests"
         )
     try:
         yield pool

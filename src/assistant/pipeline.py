@@ -13,16 +13,32 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from assistant.config import SchedulingConfig, Settings
 from assistant.domain import ids
-from assistant.domain.approval import render_approval_request, render_manager_notification
-from assistant.domain.guardrails import apply_guardrails
+from assistant.domain.approval import (
+    approval_subject,
+    render_approval_request,
+    render_manager_notification,
+)
+from assistant.domain.guardrails import (
+    AUTO_SUBMITTED,
+    BULK,
+    DMARC_FAIL,
+    FROM_SELF,
+    NOREPLY,
+    RATE_LIMITED,
+    REPLY_TO_MISMATCH,
+    SUSPICIOUS_LINK,
+    apply_guardrails,
+)
 from assistant.domain.models import (
     NEEDS_REVIEW_LABEL,
     Action,
@@ -31,6 +47,7 @@ from assistant.domain.models import (
     ActionType,
     ApprovalRequest,
     AuditEntry,
+    BusyEvent,
     CalendarEvent,
     Classification,
     Decision,
@@ -44,6 +61,7 @@ from assistant.domain.models import (
     ReplyDraft,
     Signals,
     SlotProposal,
+    SlotStatus,
     TemplateId,
     TimeSlot,
 )
@@ -61,9 +79,30 @@ from assistant.scheduling.slots import propose_slot, search_window
 from assistant.scheduling.times import resolve_proposed_times
 
 NO_MEETING_DETAILS_NOTE = "no meeting details were extracted from the email"
+HELD_TIME_NOTE = "another meeting that waits for your approval holds a requested time"
 EVENT_SUMMARY_CHARS = 120
 EVENT_LOCATION_CHARS = 200
 AUDIT_TEXT_CHARS = 500
+
+# Why a reply was held back, as the audit entry and the dashboard show it: fixed phrases only,
+# never text from the email or a provider.
+AUTO_REPLY_LIMIT_REACHED = "automatic reply limit reached"
+ONE_AUTO_REPLY_PER_THREAD = "one automatic reply per thread"
+SENDER_ADDRESS_TOO_LONG = "the sender's address is too long"
+APPROVED_TIME_TAKEN = "the approved time is no longer free"
+OFFERED_TIME_TAKEN = "an offered time is no longer free"
+REQUEST_WITHDRAWN = "the approval request was withdrawn"
+_UNCERTAIN = "the classification is uncertain"
+_BLOCK_PHRASES = {
+    SUSPICIOUS_LINK: "suspicious link",
+    DMARC_FAIL: "sender not authenticated (DMARC)",
+    REPLY_TO_MISMATCH: "answers would go to another domain (Reply-To)",
+    BULK: "bulk mail",
+    AUTO_SUBMITTED: "automatic mail",
+    NOREPLY: "no-reply sender",
+    FROM_SELF: "sent by the assistant's own address",
+    RATE_LIMITED: AUTO_REPLY_LIMIT_REACHED,
+}
 
 # The only headers any step reads: mail.signals reads Gmail's authentication results, the
 # bulk-mail and the auto-reply headers; the router recognises mail the assistant sent itself
@@ -82,6 +121,12 @@ KEPT_HEADERS = frozenset(
         "x-assistant-key",
     }
 )
+_ACTION_WORDS = {
+    ActionType.CREATE_CALENDAR_EVENT: "create the calendar event",
+    ActionType.SEND_DRAFTED_REPLY: "send the reply",
+    ActionType.SEND_TEMPLATE_REPLY: "send the reply",
+}
+
 BODY_CUT_MARKER = "\n[the rest of this message was cut by the assistant]"
 # Bounds for the trimmed copy; together they keep it far below Temporal's payload limit.
 _HEADER_CHARS = 2000  # per kept header, all its instances together
@@ -125,6 +170,7 @@ class Decided(BaseModel):
     decision: Decision
     plan: ActionPlan
     proposal: SlotProposal | None = None  # only for meeting requests that reach the slot finder
+    held_back: list[str] = Field(default_factory=list)  # why a reply that was due is not planned
 
 
 class Drafted(BaseModel):
@@ -132,6 +178,17 @@ class Drafted(BaseModel):
 
     draft: ReplyDraft
     usage: ModelUsage
+
+
+class NoticeKind(StrEnum):
+    """A short mail to the manager about an approval request; also its ledger name."""
+
+    REMINDER = "approval_reminder"
+    EXPIRED = "approval_expired"
+    SLOT_TAKEN = "approval_slot_taken"
+    OFFER_OUTDATED = "approval_offer_outdated"
+    WITHDRAWN = "approval_withdrawn"
+    NOT_CARRIED_OUT = "approval_not_carried_out"
 
 
 # --------------------------------------------------------------------------- model calls
@@ -162,8 +219,14 @@ async def decide(
     calendar: CalendarPort,
     now: datetime,
     settings: Settings,
+    auto_reply_block: str = AUTO_REPLY_LIMIT_REACHED,
+    held: Sequence[TimeSlot] = (),
 ) -> Decided:
     """Guardrails, then policy; for a meeting the plan still books, the slot search.
+
+    ``recently_auto_replied`` means the sender gets no automatic reply now;
+    ``auto_reply_block`` is the phrase that says why. ``held`` are times other meetings that
+    wait for approval would take: they count as busy.
 
     The calendar is read once, and only when the plan still holds meeting actions (a
     blocked meeting request is handed to the manager without them). Calendar errors
@@ -174,12 +237,41 @@ async def decide(
         classification, signals, recently_auto_replied=recently_auto_replied
     )
     plan = build_plan(decision, signals, settings.policy())
+    held_back = _held_back(decision, plan, signals, auto_reply_block, settings)
     if not _books_a_meeting(plan):
-        return Decided(decision=decision, plan=plan)
+        return Decided(decision=decision, plan=plan, held_back=held_back)
     proposal = await _find_slot(
-        email, decision.meeting, calendar=calendar, now=now, config=settings.scheduling()
+        email,
+        decision.meeting,
+        held,
+        calendar=calendar,
+        now=now,
+        config=settings.scheduling(),
     )
     return Decided(decision=decision, plan=refine_meeting_plan(plan, proposal), proposal=proposal)
+
+
+def _held_back(
+    decision: Decision,
+    plan: ActionPlan,
+    signals: Signals,
+    auto_reply_block: str,
+    settings: Settings,
+) -> list[str]:
+    """Why the plan lacks a reply that the policy would otherwise hold; empty when it lacks none."""
+    unblocked = decision.model_copy(
+        update={"replies_blocked": False, "block_reasons": [], "needs_review": False}
+    )
+    if _replies(plan) or not _replies(build_plan(unblocked, signals, settings.policy())):
+        return []
+    phrases = _BLOCK_PHRASES | {RATE_LIMITED: auto_reply_block}
+    reasons = [phrases[reason] for reason in decision.block_reasons if reason in phrases]
+    return [*reasons, _UNCERTAIN] if decision.needs_review else reasons
+
+
+def _replies(plan: ActionPlan) -> bool:
+    kinds = (ActionType.SEND_TEMPLATE_REPLY, ActionType.SEND_DRAFTED_REPLY)
+    return any(action.type in kinds for action in plan.actions)
 
 
 def _books_a_meeting(plan: ActionPlan) -> bool:
@@ -194,6 +286,7 @@ def _books_a_meeting(plan: ActionPlan) -> bool:
 async def _find_slot(
     email: Email,
     meeting: MeetingDetails | None,
+    held: Sequence[TimeSlot],
     *,
     calendar: CalendarPort,
     now: datetime,
@@ -214,9 +307,28 @@ async def _find_slot(
             )
         start, end = search_window(candidates, now=now, config=config)
     busy = await calendar.list_events(start, end)
+    waiting = [BusyEvent(start=slot.start, end=slot.end) for slot in held]
     with _dates_in_range():
-        proposal = propose_slot(candidates, busy, now=now, config=config)
+        proposal = propose_slot(candidates, [*busy, *waiting], now=now, config=config)
+        if waiting and propose_slot(candidates, busy, now=now, config=config).slot != proposal.slot:
+            notes = [*notes, HELD_TIME_NOTE]  # the calendar itself shows nothing there
     return proposal.model_copy(update={"notes": [*notes, *proposal.notes]})
+
+
+async def slot_problem(
+    slots: list[TimeSlot], *, calendar: CalendarPort, now: datetime, settings: Settings
+) -> str | None:
+    """Why the first unusable one of ``slots`` cannot be used any more (over, taken, outside
+    the working hours), or None when all are free: the slot search's own rules, on a fresh
+    look at the calendar. Fixed words and times only."""
+    config = settings.scheduling()
+    start, end = search_window(slots, now=now, config=config)
+    busy = await calendar.list_events(start, end)
+    for slot in slots:
+        proposal = propose_slot([slot], busy, now=now, config=config)
+        if proposal.status is not SlotStatus.PROPOSED_FREE:
+            return proposal.notes[0]
+    return None
 
 
 async def draft(
@@ -289,6 +401,84 @@ def approval_request_mail(
     )
     action = f"approval_request:{request.request_id}"
     return _to_manager(email, subject, body, action, settings=settings)
+
+
+def approval_notice(
+    request: ApprovalRequest,
+    email: Email,
+    kind: NoticeKind,
+    actions: list[ActionRecord],
+    *,
+    asked: Email | None,
+    settings: Settings,
+) -> OutgoingEmail:
+    """A short mail to the manager about an approval request, in the request's own thread, where
+    an answer is recognised. ``asked`` is the request mail; without it a new thread starts.
+    ``actions`` are listed with their result."""
+    parent = asked.rfc822_message_id if asked else None
+    subject = asked.subject if asked else approval_subject(request.token, email.subject)
+    mail = _to_manager(
+        email,
+        f"Re: {subject}",
+        _notice_text(kind, request, actions, settings),
+        f"{kind.value}:{request.request_id}",
+        settings=settings,
+    )
+    return mail.model_copy(
+        update={
+            "thread_id": asked.thread_id if asked else None,
+            "in_reply_to": parent,
+            "references": [parent] if parent else [],
+        }
+    )
+
+
+def _notice_text(
+    kind: NoticeKind, request: ApprovalRequest, actions: list[ActionRecord], settings: Settings
+) -> str:
+    """Fixed words, times and action names only: no text from the email or the model."""
+    expires = request.expires_at.astimezone(ZoneInfo(settings.manager_timezone))
+    until = f"{expires:%Y-%m-%d %H:%M %Z}"
+    listing = [f"- {_ACTION_WORDS.get(a.type, a.type.value)}: {a.status.value}" for a in actions]
+    match kind:
+        case NoticeKind.REMINDER:
+            lines = [
+                "Reminder: this approval request is still waiting for your answer.",
+                "Reply APPROVE to proceed or REJECT to cancel.",
+                f"It expires on {until}.",
+            ]
+        case NoticeKind.EXPIRED:
+            lines = [
+                f"This approval request expired on {until} without an answer.",
+                "Nothing was sent to the sender and nothing was added to your calendar.",
+            ]
+        case NoticeKind.SLOT_TAKEN:
+            lines = [
+                "You approved this meeting, but its time can no longer be booked:",
+                *[a.detail for a in actions if a.detail],
+                "Nothing was added to your calendar and nothing was sent to the sender.",
+                "Please answer the sender yourself.",
+            ]
+        case NoticeKind.OFFER_OUTDATED:
+            lines = [
+                "You approved this reply, but a time it offers can no longer be used:",
+                *[a.detail for a in actions if a.detail],
+                "The reply was not sent.",
+                "Please answer the sender yourself.",
+            ]
+        case NoticeKind.WITHDRAWN:
+            lines = [
+                "This approval request was withdrawn: the assistant could not complete it.",
+                "Nothing was sent to the sender and nothing was added to your calendar.",
+                "An answer to the request has no effect. Please handle the email yourself.",
+            ]
+        case NoticeKind.NOT_CARRIED_OUT:
+            lines = [
+                "The assistant could not carry out everything you approved:",
+                *listing,
+                "Please handle the email yourself.",
+            ]
+    return "\n".join(lines)
 
 
 def _reply(
@@ -505,7 +695,7 @@ def _gated_event(
 
 
 def audit_entry(
-    email: Email,
+    email: Email | None,
     decided: Decided | None,
     *,
     workflow_id: str,
@@ -514,25 +704,44 @@ def audit_entry(
     outcome: Outcome,
     error: str | None,
     now: datetime,
+    message_id: str = "",
+    received_at: datetime | None = None,
+    note: str | None = None,
+    marked: bool = False,
+    held_back: Sequence[str] = (),
+    retried_steps: Sequence[str] = (),
 ) -> AuditEntry:
-    """The audit record of one message. ``decided`` is None when the run failed before a
-    decision. Never holds body text; the error and the summary are single, capped lines."""
+    """The audit record of one message. Never holds body text; the error and the summary are
+    single, capped lines.
+
+    ``email`` is None when it could not be read (then ``message_id`` names it), ``decided``
+    when the run failed before a decision. ``received_at`` replaces the email's own date,
+    ``note`` the summary. ``marked``: the NeedsReview label was applied outside the plan.
+    ``held_back`` adds reasons found while the plan was carried out.
+    """
     _require_aware(now, "now")
+    email = email or Email(message_id=message_id, thread_id="", from_address="", date=now)
     decision = decided.decision if decided else None
+    labels = _audit_labels(decided) if decided else []
+    if marked and NEEDS_REVIEW_LABEL not in labels:
+        labels.append(NEEDS_REVIEW_LABEL)
+    summary = decision.summary if decision else ""
     return AuditEntry(
         message_id=email.message_id,
         thread_id=email.thread_id,
         workflow_id=workflow_id,
         from_address=email.from_address,
         subject=email.subject,
-        received_at=email.date,
-        labels=_audit_labels(decided) if decided else [],
+        received_at=received_at or email.date,
+        labels=labels,
         urgent=decision.urgent if decision else False,
         actions=actions,
         outcome=outcome,
         model_usage=usage,
-        summary=_one_line(decision.summary, AUDIT_TEXT_CHARS) if decision else "",
+        summary=_one_line(summary if note is None else note, AUDIT_TEXT_CHARS),
         error=None if error is None else _one_line(error, AUDIT_TEXT_CHARS),
+        block_reasons=list(dict.fromkeys([*(decided.held_back if decided else []), *held_back])),
+        retried_steps=list(retried_steps),
         updated_at=now,
     )
 

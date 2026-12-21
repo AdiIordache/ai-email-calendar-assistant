@@ -21,7 +21,16 @@ SETS = Path(__file__).parent / "migration_sets"
 ORDERED = SETS / "ordered"
 BROKEN = SETS / "broken"
 ORDERED_NAMES = ["0001_create.sql", "0002_add_name.sql", "0010_seed.sql"]
-APPLICATION_TABLES = {"kv", "processed_messages", "ledger", "approvals", "audit", "auto_replies"}
+APPLICATION_TABLES = {
+    "kv",
+    "processed_messages",
+    "ledger",
+    "approvals",
+    "audit",
+    "auto_replies",
+    "auto_reply_log",
+    "slot_holds",
+}
 
 
 async def recorded_names(dsn: str) -> list[str]:

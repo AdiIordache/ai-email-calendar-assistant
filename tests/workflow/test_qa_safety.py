@@ -7,6 +7,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from temporalio.client import Client
@@ -14,7 +15,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-from assistant.domain.models import ApprovalVerdict, Outcome
+from assistant.domain.models import ActionStatus, ActionType, ApprovalVerdict, Outcome
 from assistant.ports import EndpointUnavailableError, PermanentError, TransientError
 from assistant.resilience import BreakerPolicy, CircuitBreaker, GuardedLLM, MemoryBreakerStore
 from assistant.store.memory import MemoryStore
@@ -135,8 +136,7 @@ async def test_two_workers_share_twelve_messages_without_a_duplicate(
         runs.append(run)
     store, gmail = first.world.store, first.world.gmail
 
-    # A second worker on its own connection. It shares the Activities object, and with it the
-    # booking lock; two processes do not (test_qa_booking.py).
+    # A second worker on its own connection, with its own Activities.
     client = await Client.connect(
         temporal.client.service_client.config.target_host, data_converter=pydantic_data_converter
     )
@@ -144,7 +144,7 @@ async def test_two_workers_share_twelve_messages_without_a_duplicate(
         client,
         task_queue=first.task_queue,
         workflows=[EmailWorkflow],
-        activities=first.world.activities.all(),
+        activities=Activities(first.world.deps).all(),
         max_cached_workflows=0,
     )
 
@@ -156,21 +156,20 @@ async def test_two_workers_share_twelve_messages_without_a_duplicate(
             await run.answer(ApprovalVerdict.APPROVE, request_id=request.request_id)
         results = [await run.handle.result() for run in runs]
 
-    # They all asked for the same half hour: one gets it, the others go to the manager.
-    outcomes = [result.outcome for result in results]
-    assert outcomes.count(Outcome.COMPLETED) == 1
-    assert outcomes.count(Outcome.NEEDS_REVIEW) == len(runs) - 1
+    # They all asked for the same half hour: one gets it, the others are offered other times.
+    assert [result.outcome for result in results] == [Outcome.COMPLETED] * len(runs)
     assert len(first.world.calendar.created) == 1
     assert len(gmail.send_keys) == len(set(gmail.send_keys))
-    assert len([mail for mail in gmail.sent if mail.to != MANAGER]) == 1
+    replies = [mail for mail in gmail.sent if mail.to != MANAGER]
+    assert len({mail.to for mail in replies}) == len(replies) == len(runs)
 
 
-# --------------------------------------------------------------------------- open decisions
+# --------------------------------------------------------------------------- automatic replies
 
 
-async def _second_pitch(temporal: WorkflowEnvironment) -> tuple[Run, Run]:
+async def _second_pitch(temporal: WorkflowEnvironment, **settings: Any) -> tuple[Run, Run]:
     """Two different pitches from one address, the second an hour after the first."""
-    first = await new_run(temporal, llm=RoleLLM(SALES))
+    first = await new_run(temporal, llm=RoleLLM(SALES), **settings)
     second = Run(temporal, first.world, f"{first.message_id}-2")
     second.task_queue = first.task_queue
     await first.handled()
@@ -181,62 +180,42 @@ async def _second_pitch(temporal: WorkflowEnvironment) -> tuple[Run, Run]:
     return first, second
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="open decision: the task's table declines every cold pitch, the 7-day limit per "
-    "sender declines the first; test mails often come from one address",
-)
 async def test_every_sales_pitch_of_one_sender_is_declined(temporal: WorkflowEnvironment) -> None:
-    first, _ = await _second_pitch(temporal)
+    first, second = await _second_pitch(temporal)
 
     assert len(first.world.gmail.sent_to(SENDER)) == 2
+    assert (await second.audit()).block_reasons == []
 
 
-@pytest.mark.xfail(
-    strict=True, reason="open decision: AuditEntry has no field for why a reply was held back"
-)
-async def test_the_audit_says_why_a_pitch_got_no_decline(temporal: WorkflowEnvironment) -> None:
-    _, second = await _second_pitch(temporal)
-
-    assert "rate" in (await second.audit()).model_dump_json()
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="open decision: only a booking is checked again on approval; a counter-proposal is "
-    "sent although the times it offers are over",
-)
-async def test_a_counter_proposal_that_is_out_of_date_is_not_sent(
+async def test_a_pitch_over_the_daily_limit_says_why_it_got_no_decline(
     temporal: WorkflowEnvironment,
 ) -> None:
-    run = await meeting_run(temporal)
-    run.world.calendar.add_busy(SLOT, SLOT + timedelta(hours=1), "Workshop")
-    async with run.worker():
-        await run.start()
-        await run.asked()
-        await temporal.sleep(timedelta(hours=70))
-        run.world.calendar.add_busy(SLOT, SLOT + timedelta(days=30), "Leave")
-        await run.answer(ApprovalVerdict.APPROVE)
-        await run.finish()
+    first, second = await _second_pitch(temporal, auto_reply_daily_limit=1)
 
-    assert run.world.gmail.sent_to(SENDER) == []
+    assert len(first.world.gmail.sent_to(SENDER)) == 1
+    entry = await second.audit()
+    assert entry.block_reasons == ["automatic reply limit reached"]
+    assert entry.outcome is Outcome.COMPLETED
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="open decision: a message deleted after it was classified ends as failed, one "
-    "deleted a moment earlier as completed",
-)
-async def test_a_message_deleted_while_it_is_handled_ends_as_completed(
+async def test_a_reply_held_back_at_the_last_moment_is_skipped_and_explained(
     temporal: WorkflowEnvironment,
 ) -> None:
-    run = await new_run(temporal, llm=RoleLLM(SALES))
-    decide = run.world.store.last_auto_reply_at
+    """Another mail of the sender was answered between this one's plan and its reply."""
+    run = await new_run(temporal, llm=RoleLLM(SALES), auto_reply_daily_limit=1)
+    real = run.world.gmail.modify_labels
 
-    async def deleted(address: str) -> object:
-        run.world.gmail._mailbox.pop(run.message_id)
-        return await decide(address)
+    async def meanwhile(message_id: str, add: list[str], remove: list[str]) -> None:
+        await run.world.store.record_auto_reply(SENDER, run.world.clock())
+        await real(message_id, add, remove)
 
-    run.world.store.last_auto_reply_at = deleted  # type: ignore[assignment,method-assign]
+    run.world.gmail.modify_labels = meanwhile  # type: ignore[method-assign]
 
-    assert (await run.handled()).outcome is Outcome.COMPLETED
+    entry = await run.handled()
+
+    assert run.world.gmail.sent == []
+    [reply] = [a for a in entry.actions if a.type is ActionType.SEND_TEMPLATE_REPLY]
+    assert (reply.status, reply.detail) == (ActionStatus.SKIPPED, "automatic reply limit reached")
+    assert entry.block_reasons == ["automatic reply limit reached"]
+    assert run.world.gmail.labels_of(run.message_id) == {"SALES_OUTREACH"}
+    assert entry.outcome is Outcome.COMPLETED

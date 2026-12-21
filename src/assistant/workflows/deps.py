@@ -27,6 +27,7 @@ from assistant.resilience import (
     GuardedCalendar,
     GuardedGmail,
     MemoryBreakerStore,
+    OnChange,
     PostgresBreakerStore,
     TransitionReason,
     activity_retry_policy,
@@ -64,14 +65,36 @@ class Deps:
 
 
 @asynccontextmanager
-async def build_deps(settings: Settings) -> AsyncIterator[Deps]:
+async def build_deps(
+    settings: Settings,
+    *,
+    on_circuit_change: OnChange | None = None,
+    on_failover: Callable[[str], None] | None = None,
+) -> AsyncIterator[Deps]:
     """The production dependencies: Gmail and Calendar behind their circuit breakers, the
     model with failover, and the PostgreSQL store, whose pool closes with the context.
 
     A configuration error is raised here, naming the variable, before the database is
     opened, so the worker stops at start-up and not at the first email.
+
+    ``on_circuit_change(breaker, old, new, reason)`` and ``on_failover(reason)`` hear every
+    change of a circuit and every failover, next to the log line and whatever the log level.
+    They are called inside a step: they should only count. An error in one breaks no call.
     """
     _check(settings)
+
+    def circuit_changed(
+        name: str, old: CircuitState, new: CircuitState, reason: TransitionReason
+    ) -> None:
+        log_transition(name, old, new, reason)
+        if on_circuit_change is not None:
+            on_circuit_change(name, old, new, reason)
+
+    def failed_over(reason: str) -> None:
+        _log_failover(reason)
+        if on_failover is not None:
+            on_failover(reason)
+
     gmail = GmailAdapter(build_gmail_service(settings), parser=parse_rfc822)
     calendar = CalendarAdapter(
         build_calendar_service(settings), calendar_id=settings.google_calendar_id
@@ -82,7 +105,7 @@ async def build_deps(settings: Settings) -> AsyncIterator[Deps]:
     pool = await create_pool(settings.database_url)
     try:
         breaker_store = PostgresBreakerStore(pool)
-        breakers = build_breakers(settings, breaker_store, on_change=log_transition)
+        breakers = build_breakers(settings, breaker_store, on_change=circuit_changed)
         yield Deps(
             gmail=GuardedGmail(gmail, breakers[GMAIL]),
             calendar=GuardedCalendar(calendar, breakers[CALENDAR]),
@@ -90,8 +113,8 @@ async def build_deps(settings: Settings) -> AsyncIterator[Deps]:
                 settings,
                 breaker_store,
                 build=build_model,
-                on_change=log_transition,
-                on_failover=_log_failover,
+                on_change=circuit_changed,
+                on_failover=failed_over,
             ),
             store=PostgresStore(pool),
             settings=settings,
