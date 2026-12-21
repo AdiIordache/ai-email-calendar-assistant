@@ -12,16 +12,23 @@ import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
+import anthropic
 import httpx2
+import openai
 import pytest
+from anthropic import AsyncAnthropic
+from openai import AsyncOpenAI
 
 from assistant.config import LLMProvider, Settings
 from assistant.domain.models import LLMRequest
+from assistant.llm.anthropic_client import AnthropicLLMClient
 from assistant.llm.factory import build_llm_client
+from assistant.llm.openai_client import OpenAILLMClient
 from assistant.llm.prompts import build_classify_request, parse_classification
 from assistant.ports import LLMClient, PermanentError, TransientError
+from tests.unit.llm import sdk_fakes as f
 from tests.unit.llm.builders import make_email, make_signals
 
 API_KEY = "qa-test-key-0123456789abcdef"  # fake key; the transport is mocked
@@ -266,6 +273,55 @@ async def test_network_failures_are_transient_after_exactly_one_attempt(
 
     assert len(wire.requests) == 1
     assert "QA-SECRET" not in str(caught.value)
+
+
+LONG_TEXT = "first line\r\nsecond\tline\n" + "x" * 3000
+
+
+def _assert_short_single_line(message: str, provider: str) -> None:
+    assert "\n" not in message
+    assert "\r" not in message
+    assert "\t" not in message
+    detail = message.split(": ", 2)[-1]
+    assert len(detail) <= 300, len(detail)
+    assert message.startswith(provider)
+
+
+@PROVIDERS
+@pytest.mark.parametrize("status", [429, 400])
+@pytest.mark.parametrize("as_json", [True, False], ids=["json", "html"])
+async def test_provider_error_text_is_one_line_of_at_most_300_characters(
+    name: str, status: int, as_json: bool
+) -> None:
+    def reply(_: httpx2.Request) -> httpx2.Response:
+        if as_json:
+            return _error(name, status, LONG_TEXT)
+        return httpx2.Response(status, text=f"<html><body>{LONG_TEXT}</body></html>")
+
+    with pytest.raises((TransientError, PermanentError)) as caught:
+        await _client(name, Wire(reply)).complete(_request())
+
+    provider = {"anthropic": "anthropic", "openai": "openai"}.get(name, "azure_openai")
+    _assert_short_single_line(str(caught.value), provider)
+    assert str(status) in str(caught.value)
+
+
+async def test_other_anthropic_sdk_errors_are_also_one_short_line() -> None:
+    sdk, _ = f.fake_anthropic(anthropic.AnthropicError(LONG_TEXT))
+
+    with pytest.raises(PermanentError) as caught:
+        await AnthropicLLMClient(cast(AsyncAnthropic, sdk), "m").complete(_request())
+
+    _assert_short_single_line(str(caught.value), "anthropic")
+
+
+async def test_other_openai_sdk_errors_are_also_one_short_line() -> None:
+    sdk, _ = f.fake_openai(openai.OpenAIError(LONG_TEXT))
+
+    with pytest.raises(PermanentError) as caught:
+        await OpenAILLMClient(cast(AsyncOpenAI, sdk), "m", "openai").complete(_request())
+
+    _assert_short_single_line(str(caught.value), "openai")
 
 
 # --------------------------------------------------------------------------- answers
