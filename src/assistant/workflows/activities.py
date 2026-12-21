@@ -13,10 +13,8 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
-from enum import StrEnum
 from functools import partial
 from typing import TYPE_CHECKING, Any
-from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 from temporalio import activity
@@ -26,7 +24,6 @@ from temporalio.exceptions import ApplicationError
 from assistant import pipeline
 from assistant.config import LLMProvider, Settings
 from assistant.domain import ids
-from assistant.domain.approval import approval_subject
 from assistant.domain.models import (
     NEEDS_REVIEW_LABEL,
     Action,
@@ -52,7 +49,7 @@ from assistant.domain.models import (
 )
 from assistant.google.transport import DEFAULT_TIMEOUT_SECONDS as GOOGLE_CALL_TIMEOUT_SECONDS
 from assistant.mail.signals import compute_signals
-from assistant.pipeline import Classified, Decided, Drafted
+from assistant.pipeline import Classified, Decided, Drafted, NoticeKind
 from assistant.ports import (
     ContentRefusedError,
     EndpointUnavailableError,
@@ -90,13 +87,6 @@ _FINDING_CHARS = 1000
 # How long a mail that may have gone out gets to show up in the sent mail before it is sent
 # again (at most the retry policy's maximum interval).
 RESEND_WAIT_SECONDS = 30.0
-
-_ACTION_WORDS = {
-    ActionType.CREATE_CALENDAR_EVENT: "create the calendar event",
-    ActionType.SEND_DRAFTED_REPLY: "send the reply",
-    ActionType.SEND_TEMPLATE_REPLY: "send the reply",
-}
-
 
 # How ``change_labels`` reports that there is nothing left to label.
 MESSAGE_DELETED = "MessageDeleted"
@@ -144,17 +134,6 @@ class Booking(BaseModel):
 
     booked: bool
     detail: str | None = None
-
-
-class NoticeKind(StrEnum):
-    """A short mail to the manager about an approval request; also its ledger name."""
-
-    REMINDER = "approval_reminder"
-    EXPIRED = "approval_expired"
-    SLOT_TAKEN = "approval_slot_taken"
-    OFFER_OUTDATED = "approval_offer_outdated"
-    WITHDRAWN = "approval_withdrawn"
-    NOT_CARRIED_OUT = "approval_not_carried_out"
 
 
 class AuditInput(BaseModel):
@@ -530,27 +509,22 @@ class Activities:
             previous = await self._deps.store.get_audit(entry.message_id)
             if previous is not None:
                 now = max(now, previous.updated_at + timedelta(microseconds=1))
-            email = entry.email or Email(
-                message_id=entry.message_id, thread_id="", from_address="", date=now
-            )
             audit = pipeline.audit_entry(
-                email,
+                entry.email,
                 entry.decided,
+                message_id=entry.message_id,
                 workflow_id=ids.workflow_id(entry.message_id),
                 actions=entry.actions,
                 usage=entry.usage,
                 outcome=entry.outcome,
                 error=entry.error,
                 now=now,
+                received_at=_storable(entry.email.date, now) if entry.email else now,
+                note=entry.note,
+                marked=entry.marked,
                 held_back=entry.held_back,
                 retried_steps=entry.retried_steps,
             )
-            update: dict[str, Any] = {"received_at": _storable(email.date, now)}
-            if entry.note is not None:
-                update["summary"] = entry.note
-            if entry.marked and NEEDS_REVIEW_LABEL not in audit.labels:
-                update["labels"] = [*audit.labels, NEEDS_REVIEW_LABEL]
-            audit = audit.model_copy(update=update)
             fields["labels"] = audit.labels
             fields["block_reasons"] = audit.block_reasons
             await self._deps.store.upsert_audit(audit)
@@ -642,20 +616,8 @@ class Activities:
         self, request: ApprovalRequest, email: Email, kind: NoticeKind, actions: list[ActionRecord]
     ) -> OutgoingEmail:
         asked = await self._approval_mail(request)
-        parent = asked.rfc822_message_id if asked else None
-        subject = asked.subject if asked else approval_subject(request.token, email.subject)
-        _, _, domain = self._settings.gmail_address.rpartition("@")
-        return OutgoingEmail(
-            to=self._settings.manager_address,
-            subject=f"Re: {subject}",
-            body_text=_notice_text(kind, request, actions, self._settings),
-            message_id=ids.outgoing_message_id(
-                email.message_id, f"{kind.value}:{request.request_id}", domain
-            ),
-            thread_id=asked.thread_id if asked else None,
-            in_reply_to=parent,
-            references=[parent] if parent else [],
-            auto_submitted=True,
+        return pipeline.approval_notice(
+            request, email, kind, actions, asked=asked, settings=self._settings
         )
 
     async def _approval_mail(self, request: ApprovalRequest) -> Email | None:
@@ -778,54 +740,6 @@ def _storable(moment: datetime, fallback: datetime) -> datetime:
     except (PermanentError, OverflowError):
         return fallback
     return moment
-
-
-def _notice_text(
-    kind: NoticeKind, request: ApprovalRequest, actions: list[ActionRecord], settings: Settings
-) -> str:
-    """Fixed words, times and action names only: no text from the email or the model."""
-    expires = request.expires_at.astimezone(ZoneInfo(settings.manager_timezone))
-    until = f"{expires:%Y-%m-%d %H:%M %Z}"
-    listing = [f"- {_ACTION_WORDS.get(a.type, a.type.value)}: {a.status.value}" for a in actions]
-    match kind:
-        case NoticeKind.REMINDER:
-            lines = [
-                "Reminder: this approval request is still waiting for your answer.",
-                "Reply APPROVE to proceed or REJECT to cancel.",
-                f"It expires on {until}.",
-            ]
-        case NoticeKind.EXPIRED:
-            lines = [
-                f"This approval request expired on {until} without an answer.",
-                "Nothing was sent to the sender and nothing was added to your calendar.",
-            ]
-        case NoticeKind.SLOT_TAKEN:
-            lines = [
-                "You approved this meeting, but its time can no longer be booked:",
-                *[a.detail for a in actions if a.detail],
-                "Nothing was added to your calendar and nothing was sent to the sender.",
-                "Please answer the sender yourself.",
-            ]
-        case NoticeKind.OFFER_OUTDATED:
-            lines = [
-                "You approved this reply, but a time it offers can no longer be used:",
-                *[a.detail for a in actions if a.detail],
-                "The reply was not sent.",
-                "Please answer the sender yourself.",
-            ]
-        case NoticeKind.WITHDRAWN:
-            lines = [
-                "This approval request was withdrawn: the assistant could not complete it.",
-                "Nothing was sent to the sender and nothing was added to your calendar.",
-                "An answer to the request has no effect. Please handle the email yourself.",
-            ]
-        case NoticeKind.NOT_CARRIED_OUT:
-            lines = [
-                "The assistant could not carry out everything you approved:",
-                *listing,
-                "Please handle the email yourself.",
-            ]
-    return "\n".join(lines)
 
 
 def _run_options(settings: Settings) -> RunOptions:

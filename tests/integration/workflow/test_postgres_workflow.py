@@ -152,6 +152,6 @@ async def test_circuit_changes_and_failovers_reach_the_callbacks_at_any_log_leve
         ) as deps:
             await deps.llm.complete(request)
 
-    assert changes == [("llm", "closed", "open", "endpoint_unavailable")]
+    assert changes == [("llm", "closed", "open", "endpoint_error")]
     assert len(failovers) == 1
     assert caplog.records == []

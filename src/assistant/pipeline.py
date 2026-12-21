@@ -16,12 +16,18 @@ import unicodedata
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
 from assistant.config import SchedulingConfig, Settings
 from assistant.domain import ids
-from assistant.domain.approval import render_approval_request, render_manager_notification
+from assistant.domain.approval import (
+    approval_subject,
+    render_approval_request,
+    render_manager_notification,
+)
 from assistant.domain.guardrails import (
     AUTO_SUBMITTED,
     BULK,
@@ -115,6 +121,12 @@ KEPT_HEADERS = frozenset(
         "x-assistant-key",
     }
 )
+_ACTION_WORDS = {
+    ActionType.CREATE_CALENDAR_EVENT: "create the calendar event",
+    ActionType.SEND_DRAFTED_REPLY: "send the reply",
+    ActionType.SEND_TEMPLATE_REPLY: "send the reply",
+}
+
 BODY_CUT_MARKER = "\n[the rest of this message was cut by the assistant]"
 # Bounds for the trimmed copy; together they keep it far below Temporal's payload limit.
 _HEADER_CHARS = 2000  # per kept header, all its instances together
@@ -166,6 +178,17 @@ class Drafted(BaseModel):
 
     draft: ReplyDraft
     usage: ModelUsage
+
+
+class NoticeKind(StrEnum):
+    """A short mail to the manager about an approval request; also its ledger name."""
+
+    REMINDER = "approval_reminder"
+    EXPIRED = "approval_expired"
+    SLOT_TAKEN = "approval_slot_taken"
+    OFFER_OUTDATED = "approval_offer_outdated"
+    WITHDRAWN = "approval_withdrawn"
+    NOT_CARRIED_OUT = "approval_not_carried_out"
 
 
 # --------------------------------------------------------------------------- model calls
@@ -378,6 +401,84 @@ def approval_request_mail(
     )
     action = f"approval_request:{request.request_id}"
     return _to_manager(email, subject, body, action, settings=settings)
+
+
+def approval_notice(
+    request: ApprovalRequest,
+    email: Email,
+    kind: NoticeKind,
+    actions: list[ActionRecord],
+    *,
+    asked: Email | None,
+    settings: Settings,
+) -> OutgoingEmail:
+    """A short mail to the manager about an approval request, in the request's own thread, where
+    an answer is recognised. ``asked`` is the request mail; without it a new thread starts.
+    ``actions`` are listed with their result."""
+    parent = asked.rfc822_message_id if asked else None
+    subject = asked.subject if asked else approval_subject(request.token, email.subject)
+    mail = _to_manager(
+        email,
+        f"Re: {subject}",
+        _notice_text(kind, request, actions, settings),
+        f"{kind.value}:{request.request_id}",
+        settings=settings,
+    )
+    return mail.model_copy(
+        update={
+            "thread_id": asked.thread_id if asked else None,
+            "in_reply_to": parent,
+            "references": [parent] if parent else [],
+        }
+    )
+
+
+def _notice_text(
+    kind: NoticeKind, request: ApprovalRequest, actions: list[ActionRecord], settings: Settings
+) -> str:
+    """Fixed words, times and action names only: no text from the email or the model."""
+    expires = request.expires_at.astimezone(ZoneInfo(settings.manager_timezone))
+    until = f"{expires:%Y-%m-%d %H:%M %Z}"
+    listing = [f"- {_ACTION_WORDS.get(a.type, a.type.value)}: {a.status.value}" for a in actions]
+    match kind:
+        case NoticeKind.REMINDER:
+            lines = [
+                "Reminder: this approval request is still waiting for your answer.",
+                "Reply APPROVE to proceed or REJECT to cancel.",
+                f"It expires on {until}.",
+            ]
+        case NoticeKind.EXPIRED:
+            lines = [
+                f"This approval request expired on {until} without an answer.",
+                "Nothing was sent to the sender and nothing was added to your calendar.",
+            ]
+        case NoticeKind.SLOT_TAKEN:
+            lines = [
+                "You approved this meeting, but its time can no longer be booked:",
+                *[a.detail for a in actions if a.detail],
+                "Nothing was added to your calendar and nothing was sent to the sender.",
+                "Please answer the sender yourself.",
+            ]
+        case NoticeKind.OFFER_OUTDATED:
+            lines = [
+                "You approved this reply, but a time it offers can no longer be used:",
+                *[a.detail for a in actions if a.detail],
+                "The reply was not sent.",
+                "Please answer the sender yourself.",
+            ]
+        case NoticeKind.WITHDRAWN:
+            lines = [
+                "This approval request was withdrawn: the assistant could not complete it.",
+                "Nothing was sent to the sender and nothing was added to your calendar.",
+                "An answer to the request has no effect. Please handle the email yourself.",
+            ]
+        case NoticeKind.NOT_CARRIED_OUT:
+            lines = [
+                "The assistant could not carry out everything you approved:",
+                *listing,
+                "Please handle the email yourself.",
+            ]
+    return "\n".join(lines)
 
 
 def _reply(
@@ -594,7 +695,7 @@ def _gated_event(
 
 
 def audit_entry(
-    email: Email,
+    email: Email | None,
     decided: Decided | None,
     *,
     workflow_id: str,
@@ -603,27 +704,41 @@ def audit_entry(
     outcome: Outcome,
     error: str | None,
     now: datetime,
+    message_id: str = "",
+    received_at: datetime | None = None,
+    note: str | None = None,
+    marked: bool = False,
     held_back: Sequence[str] = (),
     retried_steps: Sequence[str] = (),
 ) -> AuditEntry:
-    """The audit record of one message. ``decided`` is None when the run failed before a
-    decision; ``held_back`` adds reasons found while the plan was carried out. Never holds body
-    text; the error and the summary are single, capped lines."""
+    """The audit record of one message. Never holds body text; the error and the summary are
+    single, capped lines.
+
+    ``email`` is None when it could not be read (then ``message_id`` names it), ``decided``
+    when the run failed before a decision. ``received_at`` replaces the email's own date,
+    ``note`` the summary. ``marked``: the NeedsReview label was applied outside the plan.
+    ``held_back`` adds reasons found while the plan was carried out.
+    """
     _require_aware(now, "now")
+    email = email or Email(message_id=message_id, thread_id="", from_address="", date=now)
     decision = decided.decision if decided else None
+    labels = _audit_labels(decided) if decided else []
+    if marked and NEEDS_REVIEW_LABEL not in labels:
+        labels.append(NEEDS_REVIEW_LABEL)
+    summary = decision.summary if decision else ""
     return AuditEntry(
         message_id=email.message_id,
         thread_id=email.thread_id,
         workflow_id=workflow_id,
         from_address=email.from_address,
         subject=email.subject,
-        received_at=email.date,
-        labels=_audit_labels(decided) if decided else [],
+        received_at=received_at or email.date,
+        labels=labels,
         urgent=decision.urgent if decision else False,
         actions=actions,
         outcome=outcome,
         model_usage=usage,
-        summary=_one_line(decision.summary, AUDIT_TEXT_CHARS) if decision else "",
+        summary=_one_line(summary if note is None else note, AUDIT_TEXT_CHARS),
         error=None if error is None else _one_line(error, AUDIT_TEXT_CHARS),
         block_reasons=list(dict.fromkeys([*(decided.held_back if decided else []), *held_back])),
         retried_steps=list(retried_steps),

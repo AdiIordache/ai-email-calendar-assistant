@@ -42,13 +42,13 @@ with workflow.unsafe.imports_passed_through():
         REQUEST_WITHDRAWN,
         Decided,
         Drafted,
+        NoticeKind,
     )
     from assistant.workflows.activities import (
         MESSAGE_DELETED,
         Activities,
         AuditInput,
         Fetched,
-        NoticeKind,
         RunOptions,
     )
     from assistant.workflows.contracts import (
