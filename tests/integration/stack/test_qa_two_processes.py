@@ -18,7 +18,7 @@ import pytest
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 
-from assistant.domain.models import ApprovalStatus, Classification, Outcome
+from assistant.domain.models import ApprovalStatus, Classification, Link, Outcome
 from assistant.store.postgres import Pool, PostgresStore
 from tests.unit.pipeline.support import (
     make_classification,
@@ -85,6 +85,7 @@ class Office:
         self.gmail, self.calendar = UniqueGmail(OWN), ObservedCalendar()
         answers = {label: make_classification(primary_label=label) for label in PLAIN}
         answers |= {"M1": _meeting_in(1), "M2": _meeting_in(2)}
+        answers |= {f"CLASH{number}": _meeting_in(number) for number in (3, 4, 5)}
         answers["URGENT"] = make_classification(primary_label="TASK", urgent=True)
         self.llm = LabelLLM(answers)
         self.shared = Shared(gmail=self.gmail, calendar=self.calendar, llm=self.llm)
@@ -276,3 +277,65 @@ async def test_two_processes_share_a_batch_and_survive_a_kill(
     events = Counter(line["event"] for p in office.processes for line in p.lines)
     assert events["worker_stopped"] == 2
     assert survivor.lines[-1]["event"] == "worker_stopped"
+
+
+async def test_two_requests_for_one_time_are_booked_once(
+    pool: Pool, dsn: str, address: str
+) -> None:
+    """Handled at the same moment by both processes and both approved: one gets the time, the
+    other is offered different ones."""
+    async with open_office(pool, dsn, address) as office:
+        pairs = [
+            (office.deliver(mark), office.deliver(mark)) for mark in ("CLASH3", "CLASH4", "CLASH5")
+        ]
+        ids = [message_id for pair in pairs for message_id in pair]
+        await office.all_have(ids, Outcome.AWAITING_APPROVAL)
+        events = {r.message_id: r.event for r in await office.store.list_approvals()}
+        for message_id in ids:
+            await office.answer(message_id, "APPROVE")
+        await office.all_have(ids, Outcome.COMPLETED)
+        assert len(office.shared.callers) == 2
+
+    for pair in pairs:
+        assert sum(events[message_id] is not None for message_id in pair) == 1
+    starts = [event.start for event in office.calendar.created]
+    assert len(starts) == len(set(starts)) == 3
+    keys = [mail.message_id for mail in office.gmail.sent]
+    assert len(keys) == len(set(keys)) == 6 + 6  # one request and one reply for each
+
+
+async def test_a_huge_mail_and_a_huge_answer_pass_a_real_server(
+    pool: Pool, dsn: str, address: str
+) -> None:
+    """The server refuses a payload over 2 MB: a poll must only ever hand over ids."""
+    async with open_office(pool, dsn, address) as office:
+        links = [Link(url=f"http://192.0.2.1/{n}/{'x' * 3000}", text="here") for n in range(1000)]
+        huge = office.gmail.deliver(
+            make_email(
+                message_id="",
+                thread_id="",
+                date=datetime.now(UTC),
+                subject="[TASK] " + "s" * 200_000,
+                body_text="b" * 5_000_000,
+                headers=dmarc_pass("big.example") | {"x-junk": "j" * 1_000_000},
+                from_address="sender@big.example",
+                links=links,
+            )
+        )
+        asked = office.deliver("M1")
+        await office.answer(asked, "what?\n" + "w" * 4_000_000)
+
+        async def questioned() -> bool:
+            return any("could not read your answer" in m.body_text for m in office.gmail.sent)
+
+        await office.until(questioned)
+        await office.answer(asked, "REJECT\n" + "w" * 4_000_000)
+        await office.all_have([asked], Outcome.COMPLETED)
+
+        async def ended() -> bool:
+            return await office.outcome(huge) in (Outcome.COMPLETED, Outcome.NEEDS_REVIEW)
+
+        await office.until(ended)
+        entry = await office.store.get_audit(huge)
+    assert entry is not None
+    assert entry.error is None
