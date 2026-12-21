@@ -1,0 +1,123 @@
+"""Interfaces to the outside world. Real adapters and in-memory fakes implement these.
+
+Label arguments are label *names*: the task's label names, the helper labels, or the
+Gmail system names INBOX, SPAM, STARRED. Adapters map names to ids and create missing
+user labels.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Protocol
+
+from assistant.domain.models import (
+    ApprovalRequest,
+    ApprovalStatus,
+    AuditEntry,
+    BusyEvent,
+    CalendarEvent,
+    Email,
+    LedgerEntry,
+    LLMRequest,
+    LLMResponse,
+    NewMessages,
+    OutgoingEmail,
+    SentMessage,
+)
+
+
+class PermanentError(Exception):
+    """An error that retrying cannot fix (bad request, invalid schema, missing permission)."""
+
+
+class TransientError(Exception):
+    """An error worth retrying (timeout, rate limit, 5xx)."""
+
+
+class GmailPort(Protocol):
+    async def get_profile_address(self) -> str:
+        """The address of the authenticated account, lower-cased."""
+        ...
+
+    async def list_new_messages(self, cursor: str | None) -> NewMessages:
+        """Ids of messages added to the mailbox since ``cursor``, oldest first, and the new cursor.
+
+        ``cursor=None`` starts from now and returns no messages. A cursor the server no
+        longer accepts triggers a full sync of recent inbox messages instead of an error.
+        """
+        ...
+
+    async def get_message(self, message_id: str) -> Email: ...
+
+    async def modify_labels(self, message_id: str, add: list[str], remove: list[str]) -> None: ...
+
+    async def send(self, mail: OutgoingEmail) -> SentMessage: ...
+
+    async def find_sent(self, rfc822_message_id: str) -> SentMessage | None:
+        """A message already sent with this Message-ID, if any (used before re-sending)."""
+        ...
+
+
+class CalendarPort(Protocol):
+    async def list_events(self, start: datetime, end: datetime) -> list[BusyEvent]:
+        """Events overlapping the window, recurring events expanded."""
+        ...
+
+    async def create_event(self, event: CalendarEvent) -> str:
+        """Create the event and return its id. An existing event with the same id is success."""
+        ...
+
+
+class LLMClient(Protocol):
+    async def complete(self, request: LLMRequest) -> LLMResponse:
+        """One model call returning JSON that matches ``request.json_schema``.
+
+        Raises TransientError or PermanentError. Does not retry by itself.
+        """
+        ...
+
+
+class Store(Protocol):
+    # cursor
+    async def get_cursor(self) -> str | None: ...
+    async def set_cursor(self, cursor: str) -> None: ...
+
+    # processed messages
+    async def mark_processed(self, message_id: str) -> bool:
+        """Record the message as seen. True if recorded now, False if it was already there."""
+        ...
+
+    # side-effect ledger
+    async def ledger_begin(self, key: str, kind: str) -> LedgerEntry:
+        """Record intent: NEW if created now, IN_FLIGHT if intent existed, DONE if completed."""
+        ...
+
+    async def ledger_complete(self, key: str, result: dict[str, Any]) -> None: ...
+    async def ledger_get(self, key: str) -> LedgerEntry | None: ...
+
+    # approvals
+    async def save_approval(self, request: ApprovalRequest) -> None: ...
+    async def get_approval(self, request_id: str) -> ApprovalRequest | None: ...
+    async def get_approval_by_token(self, token: str) -> ApprovalRequest | None: ...
+    async def get_approval_by_thread(self, thread_id: str) -> ApprovalRequest | None:
+        """The most recent approval request whose approval thread is ``thread_id``."""
+        ...
+
+    async def set_approval_thread(self, request_id: str, thread_id: str) -> None: ...
+    async def set_approval_status(
+        self, request_id: str, status: ApprovalStatus, decided_at: datetime | None
+    ) -> None: ...
+    async def list_approvals(
+        self, status: ApprovalStatus | None = None
+    ) -> list[ApprovalRequest]: ...
+
+    # audit
+    async def upsert_audit(self, entry: AuditEntry) -> None: ...
+    async def get_audit(self, message_id: str) -> AuditEntry | None: ...
+    async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
+        """Newest first."""
+        ...
+
+    # auto-reply rate limit
+    async def last_auto_reply_at(self, address: str) -> datetime | None: ...
+    async def record_auto_reply(self, address: str, at: datetime) -> None: ...

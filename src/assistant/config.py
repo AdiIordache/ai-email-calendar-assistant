@@ -1,0 +1,140 @@
+"""Configuration. Everything comes from environment variables (see .env.example)."""
+
+from __future__ import annotations
+
+from datetime import time
+from enum import StrEnum
+from functools import lru_cache
+
+from pydantic import BaseModel, Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class SendMode(StrEnum):
+    AUTO = "auto"
+    APPROVAL = "approval"
+    OFF = "off"
+
+
+class LLMProvider(StrEnum):
+    ANTHROPIC = "anthropic"
+    OPENAI = "openai"
+    AZURE_OPENAI = "azure_openai"
+    BRIDGE = "bridge"
+
+
+class PolicyConfig(BaseModel):
+    """The part of the configuration the pure policy and guardrail code needs."""
+
+    sales_decline_mode: SendMode = SendMode.AUTO
+    auto_reply_mode: SendMode = SendMode.AUTO  # acknowledgements and thank-yous
+    require_approval_for_all_sends: bool = False
+    label_prefix: str = ""
+
+
+class SchedulingConfig(BaseModel):
+    timezone: str = "Europe/Berlin"
+    working_hours_start: time = time(9, 0)
+    working_hours_end: time = time(17, 0)
+    working_days: list[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4])  # Monday = 0
+    default_meeting_minutes: int = 30
+    buffer_minutes: int = 0
+    alternatives: int = 3
+    search_days: int = 10
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
+
+    # Google account
+    gmail_address: str = ""
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_refresh_token: str = ""
+    google_calendar_id: str = "primary"
+
+    # Manager
+    manager_email: str = ""  # defaults to gmail_address
+    manager_name: str = "the manager"
+    manager_timezone: str = "Europe/Berlin"
+    working_hours_start: time = time(9, 0)
+    working_hours_end: time = time(17, 0)
+    working_days: str = "0,1,2,3,4"
+    default_meeting_minutes: int = 30
+    meeting_buffer_minutes: int = 0
+    internal_domains: str = ""  # comma-separated
+
+    # Model
+    llm_provider: LLMProvider = LLMProvider.ANTHROPIC
+    llm_model: str = ""
+    anthropic_api_key: str = ""
+    openai_api_key: str = ""
+    openai_base_url: str = ""
+    azure_openai_endpoint: str = ""
+    azure_openai_api_key: str = ""
+    azure_openai_api_version: str = ""  # empty = v1 endpoint
+    llm_max_spend_usd: float = 5.0
+    llm_timeout_seconds: int = 60
+
+    # Policy
+    sales_decline_mode: SendMode = SendMode.AUTO
+    auto_reply_mode: SendMode = SendMode.AUTO
+    require_approval_for_all_sends: bool = False
+    auto_reply_window_days: int = 7
+    label_prefix: str = ""
+
+    # Approval
+    approval_reminder_hours: float = 24
+    approval_expiry_hours: float = 72
+
+    # Runtime
+    poll_interval_seconds: int = 30
+    database_url: str = "postgresql://assistant:assistant@localhost:5432/assistant"
+    temporal_address: str = "localhost:7233"
+    temporal_namespace: str = "default"
+    temporal_api_key: str = ""
+    temporal_task_queue: str = "assistant"
+    temporal_ui_url: str = "http://localhost:8080"
+    dashboard_port: int = 8000
+    metrics_port: int = 9464
+    log_level: str = "INFO"
+
+    @field_validator("gmail_address", "manager_email")
+    @classmethod
+    def _lower(cls, value: str) -> str:
+        return value.strip().lower()
+
+    @property
+    def manager_address(self) -> str:
+        return self.manager_email or self.gmail_address
+
+    @property
+    def manager_is_inbox(self) -> bool:
+        return self.manager_address == self.gmail_address
+
+    @property
+    def internal_domain_list(self) -> list[str]:
+        return [d.strip().lower() for d in self.internal_domains.split(",") if d.strip()]
+
+    def policy(self) -> PolicyConfig:
+        return PolicyConfig(
+            sales_decline_mode=self.sales_decline_mode,
+            auto_reply_mode=self.auto_reply_mode,
+            require_approval_for_all_sends=self.require_approval_for_all_sends,
+            label_prefix=self.label_prefix,
+        )
+
+    def scheduling(self) -> SchedulingConfig:
+        return SchedulingConfig(
+            timezone=self.manager_timezone,
+            working_hours_start=self.working_hours_start,
+            working_hours_end=self.working_hours_end,
+            working_days=[int(d) for d in self.working_days.split(",") if d.strip()],
+            default_meeting_minutes=self.default_meeting_minutes,
+            buffer_minutes=self.meeting_buffer_minutes,
+        )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
