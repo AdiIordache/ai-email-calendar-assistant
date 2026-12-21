@@ -21,10 +21,13 @@ from assistant.domain import ids
 from assistant.domain.approval import render_approval_request, render_manager_notification
 from assistant.domain.guardrails import apply_guardrails
 from assistant.domain.models import (
+    NEEDS_REVIEW_LABEL,
     Action,
     ActionPlan,
+    ActionRecord,
     ActionType,
     ApprovalRequest,
+    AuditEntry,
     CalendarEvent,
     Classification,
     Decision,
@@ -32,6 +35,7 @@ from assistant.domain.models import (
     Email,
     MeetingDetails,
     ModelUsage,
+    Outcome,
     OutgoingEmail,
     ReplyDraft,
     Signals,
@@ -39,7 +43,7 @@ from assistant.domain.models import (
     TemplateId,
     TimeSlot,
 )
-from assistant.domain.policy import build_plan, refine_meeting_plan
+from assistant.domain.policy import build_plan, label_names, refine_meeting_plan
 from assistant.domain.templates import render_template, reply_subject, single_line
 from assistant.llm.prompts import (
     build_classify_request,
@@ -54,6 +58,7 @@ from assistant.scheduling.times import resolve_proposed_times
 NO_MEETING_DETAILS_NOTE = "no meeting details were extracted from the email"
 EVENT_SUMMARY_CHARS = 120
 EVENT_LOCATION_CHARS = 200
+AUDIT_TEXT_CHARS = 500
 
 # One address: no spaces, separators, brackets, quotes or second "@" (Gmail refuses the
 # rest anyway; refusing here keeps the error next to the decision).
@@ -425,6 +430,58 @@ def _gated_event(
     if slot is None:
         raise PermanentError("the plan creates a calendar event but no free slot was found")
     return calendar_event(email, decided.decision, slot, settings=settings)
+
+
+# --------------------------------------------------------------------------- audit
+
+
+def audit_entry(
+    email: Email,
+    decided: Decided | None,
+    *,
+    workflow_id: str,
+    actions: list[ActionRecord],
+    usage: list[ModelUsage],
+    outcome: Outcome,
+    error: str | None,
+    now: datetime,
+) -> AuditEntry:
+    """The audit record of one message. ``decided`` is None when the run failed before a
+    decision. Never holds body text; the error and the summary are single, capped lines."""
+    _require_aware(now, "now")
+    decision = decided.decision if decided else None
+    return AuditEntry(
+        message_id=email.message_id,
+        thread_id=email.thread_id,
+        workflow_id=workflow_id,
+        from_address=email.from_address,
+        subject=email.subject,
+        received_at=email.date,
+        labels=_audit_labels(decided) if decided else [],
+        urgent=decision.urgent if decision else False,
+        actions=actions,
+        outcome=outcome,
+        model_usage=usage,
+        summary=_one_line(decision.summary, AUDIT_TEXT_CHARS) if decision else "",
+        error=None if error is None else _one_line(error, AUDIT_TEXT_CHARS),
+        updated_at=now,
+    )
+
+
+def _audit_labels(decided: Decided) -> list[str]:
+    """The label names, without the prefix, including NeedsReview when the policy handed
+    the message to the manager (the plan's label action carries it, the decision not)."""
+    applied = [
+        label
+        for action in decided.plan.actions
+        if action.type is ActionType.APPLY_LABELS
+        for label in action.add_labels
+    ]
+    # Label names may carry the configured prefix, so match on the ending.
+    handed_off = any(label.endswith(NEEDS_REVIEW_LABEL) for label in applied)
+    decision = decided.decision
+    needs_review = decision.needs_review or handed_off
+    return label_names(decision.model_copy(update={"needs_review": needs_review}))
 
 
 # --------------------------------------------------------------------------- helpers
