@@ -7,6 +7,7 @@ import base64
 import pytest
 
 from assistant.domain.models import AuthResult, Link
+from assistant.pipeline import trim_email
 
 from ._signal_support import signals_of
 from ._support import make_email, parse
@@ -143,7 +144,10 @@ def test_relative_paths_have_no_host(url: str) -> None:
 def test_a_reply_to_without_a_readable_address_is_a_mismatch(reply_to: str) -> None:
     # Where replies would go cannot be shown to be the sender's domain.
     raw = f"From: anna@example.org\nReply-To: {reply_to}\n\nx".encode()
-    assert signals_of(parse(raw)).reply_to_mismatch
+    email = parse(raw)
+    assert signals_of(email).reply_to_mismatch
+    # Workflow history carries a trimmed copy without the Reply-To header.
+    assert signals_of(trim_email(email)).reply_to_mismatch
 
 
 def test_no_reply_to_header_is_no_mismatch() -> None:

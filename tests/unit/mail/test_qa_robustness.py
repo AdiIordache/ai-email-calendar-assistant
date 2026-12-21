@@ -93,11 +93,12 @@ def test_an_address_the_parser_rejects_is_no_address_on_any_python_patch_release
     invalid: str,
 ) -> None:
     # The stdlib spells a rejected address "<>" (3.12.11 does so for "a@" as well, where
-    # 3.12.0 raised), which is neither a sender nor a recipient.
+    # 3.12.0 raised), which is neither a sender nor a recipient. An
+    # unreadable Reply-To keeps that spelling: it must not look like a missing one.
     email = parse(
         f"From: {invalid}\nTo: b@example.com, {invalid}\nReply-To: {invalid}\n\nx".encode()
     )
-    assert (email.from_address, email.to, email.reply_to) == ("", ["b@example.com"], None)
+    assert (email.from_address, email.to, email.reply_to) == ("", ["b@example.com"], "<>")
 
 
 def test_nul_characters_are_removed_from_html_text_and_links_too() -> None:
