@@ -91,7 +91,7 @@ class EndpointUnavailableError(TransientError):
     """The endpoint will fail every request until a person fixes it. Retried and failed over like
     any transient error, but the circuit for that endpoint opens at once and for longer.
 
-    The circuit stores and shows only ``problem``, never the message, which may quote the provider.
+    The circuit stores and shows only ``problem``, never the message: that is for the log.
     """
 
     def __init__(
