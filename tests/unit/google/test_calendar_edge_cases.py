@@ -12,7 +12,6 @@ import threading
 import traceback
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta, timezone
-from email.utils import format_datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -353,9 +352,15 @@ async def test_error_mapping_and_messages_without_titles_or_guests(
     with pytest.raises(expected) as raised:
         await CalendarAdapter(service).create_event(event())
 
-    assert type(raised.value) is expected
+    assert _port_class(raised.value) is expected
+    assert f"HTTP {error.resp.status}" in str(raised.value)
     assert "Example" not in str(raised.value)
     assert SECRET_GUEST not in str(raised.value)
+
+
+def _port_class(error: BaseException) -> type:
+    """The error's class as ``ports`` defines it: what the callers tell apart."""
+    return next(cls for cls in type(error).__mro__ if cls.__module__ == "assistant.ports")
 
 
 @pytest.mark.parametrize(
@@ -436,104 +441,7 @@ async def test_a_call_cancelled_twice_still_holds_the_service_until_its_thread_e
     assert unretrieved == []
 
 
-# ------------------------------------------------------------------- error mapping (failover)
-#
-# Rate limiting (429; 403 rateLimitExceeded or userRateLimitExceeded) is worth retrying. An
-# exhausted quota (403 quotaExceeded or dailyLimitExceeded) or a sign-in Google refuses makes
-# the endpoint unavailable until a person acts. Reason strings follow Google's public
-# Calendar error guide; they were not checked against the live API.
-
-SOON = "Wed, 21 Oct 2015 07:28:00 GMT"  # long past: a wait of 0
-
-
-def http_date(delta: timedelta) -> str:
-    return format_datetime(datetime.now(UTC) + delta, usegmt=True)
-
-
-@pytest.mark.parametrize(
-    ("error", "expected", "retry_after"),
-    [
-        (http_error(429), TransientError, None),
-        (http_error(429, headers={"retry-after": "30"}), TransientError, 30.0),
-        (http_error(429, headers={"retry-after": " 0 "}), TransientError, 0.0),
-        (http_error(429, headers={"retry-after": "86401"}), TransientError, 86400.0),
-        (http_error(429, headers={"retry-after": "9" * 20}), TransientError, 86400.0),
-        (http_error(429, headers={"retry-after": SOON}), TransientError, 0.0),
-        (http_error(429, headers={"retry-after": "soon"}), TransientError, None),
-        (http_error(429, headers={"retry-after": "-5"}), TransientError, None),
-        (http_error(429, headers={"retry-after": "1.5"}), TransientError, 1.5),
-        (
-            http_error(403, reasons(403, ["rateLimitExceeded"]), {"retry-after": "7"}),
-            TransientError,
-            7.0,
-        ),
-        (http_error(403, reasons(403, ["userRateLimitExceeded"])), TransientError, None),
-        (http_error(403, reasons(403, [], ["RATE_LIMIT_EXCEEDED"])), TransientError, None),
-        (http_error(503, headers={"retry-after": "120"}), TransientError, 120.0),
-        (http_error(500, headers={"retry-after": "120"}), TransientError, None),
-        (http_error(502), TransientError, None),
-        (http_error(408), TransientError, None),
-        (
-            http_error(403, reasons(403, ["quotaExceeded"]), {"retry-after": "60"}),
-            EndpointUnavailableError,
-            None,
-        ),
-        (http_error(403, reasons(403, ["dailyLimitExceeded"])), EndpointUnavailableError, None),
-        (
-            http_error(403, reasons(403, ["rateLimitExceeded", "quotaExceeded"])),
-            EndpointUnavailableError,
-            None,
-        ),
-        (http_error(401, reasons(401, ["authError"])), EndpointUnavailableError, None),
-        (http_error(403, reasons(403, ["forbidden"])), PermanentError, None),
-        (http_error(403, reasons(403, ["insufficientPermissions"])), PermanentError, None),
-        (http_error(403, reasons(403, ["requiredAccessLevel"])), PermanentError, None),
-        (http_error(403, b"<html>Forbidden</html>"), PermanentError, None),
-        (http_error(403), PermanentError, None),
-        (http_error(400, reasons(400, ["invalid"])), PermanentError, None),
-        (http_error(404, reasons(404, ["notFound"])), PermanentError, None),
-        (http_error(410, reasons(410, ["deleted"])), PermanentError, None),
-    ],
-    ids=repr,
-)
-async def test_the_error_mapping_table(
-    error: HttpError, expected: type[Exception], retry_after: float | None
-) -> None:
-    service = Service(lists=[error])
-
-    with pytest.raises(expected) as raised:
-        await CalendarAdapter(service).list_events(*WINDOW)
-
-    assert type(raised.value) is expected
-    if isinstance(raised.value, TransientError):
-        assert raised.value.retry_after_seconds == retry_after
-    assert f"HTTP {error.resp.status}" in str(raised.value)
-    assert "Example" not in str(raised.value)
-    assert SECRET_GUEST not in str(raised.value)
-
-
-async def test_an_http_date_in_retry_after_becomes_the_seconds_until_then() -> None:
-    service = Service(
-        lists=[http_error(429, headers={"retry-after": http_date(timedelta(hours=1))})]
-    )
-
-    with pytest.raises(TransientError) as raised:
-        await CalendarAdapter(service).list_events(*WINDOW)
-
-    assert raised.value.retry_after_seconds is not None
-    assert 3500 <= raised.value.retry_after_seconds <= 3600
-
-
-async def test_an_http_date_more_than_a_day_away_is_capped() -> None:
-    service = Service(
-        lists=[http_error(503, headers={"retry-after": http_date(timedelta(days=9))})]
-    )
-
-    with pytest.raises(TransientError) as raised:
-        await CalendarAdapter(service).list_events(*WINDOW)
-
-    assert raised.value.retry_after_seconds == 86400.0
-
+# --------------------------------------------------------------------------- refused sign-in
 
 SECRET_TOKEN = "1//0secret-refresh-token"
 
@@ -574,16 +482,6 @@ async def test_another_refused_refresh_also_makes_the_endpoint_unavailable() -> 
 
     assert "invalid_client" in str(raised.value)
     assert SECRET_TOKEN not in str(raised.value)
-
-
-async def test_a_refresh_that_may_work_later_is_transient() -> None:
-    error = auth_exceptions.RefreshError("temporarily unavailable", retryable=True)
-    service = Service(lists=[error])
-
-    with pytest.raises(TransientError) as raised:
-        await CalendarAdapter(service).list_events(*WINDOW)
-
-    assert type(raised.value) is TransientError
 
 
 @pytest.mark.parametrize(

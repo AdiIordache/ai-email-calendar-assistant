@@ -1,9 +1,8 @@
 """Gmail adapter: GmailPort over the Gmail REST API (the googleapiclient discovery client).
 
 Every request runs in a worker thread, one at a time (httplib2 is not thread-safe), and
-API failures are mapped to TransientError, EndpointUnavailableError or PermanentError so
-the caller can decide whether to retry. Label arguments are final label names; no prefix
-is added here.
+API failures become the port's errors (see ``errors``). Label arguments are final label
+names; no prefix is added here.
 """
 
 from __future__ import annotations
@@ -12,27 +11,19 @@ import asyncio
 import base64
 import email
 import email.policy
-import http.client
-import json
 import re
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.headerregistry import Address
 from email.message import EmailMessage
-from email.utils import parsedate_to_datetime
 from typing import Any, Final
 
-from google.auth.exceptions import RefreshError, TransportError
-from googleapiclient.errors import HttpError
-from httplib2.error import ServerNotFoundError  # type: ignore[import-untyped]  # no type hints
-
 from assistant.domain.models import SYS_SENT, Email, NewMessages, OutgoingEmail, SentMessage
-from assistant.google.transport import RequestNotRepeated
+from assistant.google.errors import GoogleClientError, port_error
 from assistant.ports import (
     KEY_HEADER,
     CursorExpiredError,
-    EndpointUnavailableError,
     GmailPort,
     NotFoundError,
     PermanentError,
@@ -52,28 +43,6 @@ FIND_SENT_MAX: Final = 100
 _FIND_SENT_PAGE: Final = 50  # messages per listing: each one costs a read of its own
 _MAX_PAGE_SIZE: Final = 500  # Gmail's limit for maxResults
 FULL_SYNC_MAX: Final = 2000  # messages one full sync lists; older ones are left out
-# Error reasons (error.errors[].reason or error.details[].reason) as the public Gmail API
-# error guide names them; not verified against live Gmail. A rate limit passes within
-# seconds or minutes; an exhausted daily quota fails every request until it resets.
-_RATE_LIMIT_REASONS: Final = frozenset(
-    {"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"}
-)
-_QUOTA_REASONS: Final = frozenset({"dailyLimitExceeded", "quotaExceeded"})
-_MAX_RETRY_AFTER_SECONDS: Final = 86400
-_DELAY_SECONDS: Final = re.compile(r"[0-9]+")  # RFC 9110 delay-seconds
-_OAUTH_ERROR_CODE: Final = re.compile(r"[a-z_]{1,40}")
-_SIGN_IN_AGAIN: Final = (
-    "The Google sign-in must be repeated: run `make auth` and update GOOGLE_REFRESH_TOKEN."
-)
-# OSError covers TimeoutError, ConnectionError and ssl.SSLError, and also the errors
-# googleapiclient re-raises unchanged (ENETUNREACH, EHOSTUNREACH); http.client errors
-# (IncompleteRead, BadStatusLine) also reach the caller when httplib2 gives up.
-_NETWORK_ERRORS: Final = (
-    OSError,
-    http.client.HTTPException,
-    ServerNotFoundError,
-    TransportError,
-)
 
 
 def parse_history_cursor(cursor: str) -> int:
@@ -312,120 +281,14 @@ def _carries_key(headers: list[dict[str, Any]], key: str) -> bool:
 # --------------------------------------------------------------------------- errors
 
 
-class _ClientError(PermanentError):
-    """A response that retrying cannot fix. Keeps the status for the callers that expect one
-    (404 on an expired history cursor, 409 on creating a label that exists)."""
-
-    def __init__(self, message: str, status: int) -> None:
-        super().__init__(message)
-        self.status = status
-
-
 def _gone(message_id: str) -> NotFoundError:
     return NotFoundError(f"Gmail message {message_id} does not exist (any more)")
 
 
-def _error_reasons(content: bytes) -> set[str]:
-    """The ``reason`` values in a Google JSON error body (old ``errors`` and new ``details``)."""
-    try:
-        body: Any = json.loads(content)
-    except ValueError:
-        return set()
-    error = body.get("error") if isinstance(body, dict) else None
-    if not isinstance(error, dict):
-        return set()
-    reasons: set[str] = set()
-    for key in ("errors", "details"):
-        entries = error.get(key)
-        if isinstance(entries, list):
-            reasons.update(
-                entry["reason"]
-                for entry in entries
-                if isinstance(entry, dict) and isinstance(entry.get("reason"), str)
-            )
-    return reasons
-
-
-# Not ``http_errors.retry_after_seconds``: this one reads Retry-After only as RFC 9110 defines it,
-# whole seconds or an HTTP date. The shared one also reads decimal seconds and ``retry-after-ms``.
-def _gmail_retry_after_seconds(value: str | None, now: datetime) -> float | None:
-    """A ``Retry-After`` header as seconds from ``now``, capped at a day; None when absent or
-    unreadable."""
-    if value is None:
-        return None
-    value = value.strip()
-    if _DELAY_SECONDS.fullmatch(value):
-        return float(min(int(value), _MAX_RETRY_AFTER_SECONDS))
-    try:
-        when = parsedate_to_datetime(value)
-    except (TypeError, ValueError, IndexError):
-        return None
-    if when.tzinfo is None:  # "-0000": UTC without a claim about the local zone
-        when = when.replace(tzinfo=UTC)
-    seconds = (when - now).total_seconds()
-    return min(max(seconds, 0.0), float(_MAX_RETRY_AFTER_SECONDS))
-
-
-def _retry_after_header(exc: Any) -> str | None:
-    response = getattr(exc, "resp", None)
-    if not isinstance(response, Mapping):
-        return None
-    value = response.get("retry-after")  # httplib2 lower-cases header names
-    return value if isinstance(value, str) else None
-
-
-def _map_http_error(exc: Any, operation: str) -> PermanentError | TransientError:
-    status = int(exc.status_code)
-    message = f"Gmail {operation} failed with HTTP {status}: {exc.reason}"
-    if status == 401:
-        # google-auth's AuthorizedHttp refreshes the token on a 401 and repeats the request
-        # (twice); a 401 that still reaches here means Google no longer accepts the sign-in.
-        return EndpointUnavailableError(
-            f"Gmail {operation}: Google rejected the access token even after refreshing it "
-            f"(HTTP 401). {_SIGN_IN_AGAIN}"
-        )
-    reasons = _error_reasons(exc.content)
-    retry_after = _gmail_retry_after_seconds(_retry_after_header(exc), datetime.now(UTC))
-    if status in (403, 429) and reasons & _QUOTA_REASONS:
-        return EndpointUnavailableError(
-            f"{message} (daily quota exhausted)", retry_after_seconds=retry_after
-        )
-    rate_limited = status == 403 and bool(reasons & _RATE_LIMIT_REASONS)
-    if status in (408, 429) or status >= 500 or rate_limited:
-        return TransientError(message, retry_after_seconds=retry_after)
-    return _ClientError(message, status)
-
-
-def _oauth_error_code(exc: RefreshError) -> str:
-    """The OAuth error code of a refused refresh (``invalid_grant``...), and nothing else of
-    the response: no description, no token."""
-    data = exc.args[1] if len(exc.args) > 1 else None
-    code = data.get("error") if isinstance(data, dict) else None
-    if not isinstance(code, str) and exc.args and isinstance(exc.args[0], str):
-        code = exc.args[0].partition(":")[0].strip()
-    if isinstance(code, str) and _OAUTH_ERROR_CODE.fullmatch(code):
-        return code
-    return "unknown"
-
-
 def _map_error(exc: Exception, operation: str) -> PermanentError | TransientError | None:
-    """The port error for a failed API call, or None when ``exc`` is not an API failure."""
-    if isinstance(exc, HttpError):
-        return _map_http_error(exc, operation)
-    if isinstance(exc, RefreshError):
-        if exc.retryable:
-            return TransientError(f"Gmail {operation}: refreshing the access token failed: {exc}")
-        # invalid_grant: the refresh token was revoked or has expired; invalid_client: the
-        # OAuth client is gone. Every request fails until a person signs in again.
-        return EndpointUnavailableError(
-            f"Gmail {operation}: Google refused the stored sign-in "
-            f"(OAuth error {_oauth_error_code(exc)}). {_SIGN_IN_AGAIN}"
-        )
-    if isinstance(exc, _NETWORK_ERRORS):
-        return TransientError(f"Gmail {operation}: network error: {exc!r}")
-    if isinstance(exc, RequestNotRepeated):
-        return TransientError(f"Gmail {operation}: outcome unknown: {exc}")
-    return None
+    """``port_error`` for a Gmail call, in Google's own words: they name what is wrong with a
+    refused mail or label."""
+    return port_error(exc, f"Gmail {operation}", quote=True)
 
 
 # --------------------------------------------------------------------------- helpers
@@ -522,7 +385,7 @@ class GmailAdapter(GmailPort):
         start = parse_history_cursor(cursor)
         try:
             return await self._history_since(start)
-        except _ClientError as exc:
+        except GoogleClientError as exc:
             if exc.status != 404:
                 raise
             # Gmail no longer has the history behind this cursor (it keeps about a week).
@@ -585,7 +448,7 @@ class GmailAdapter(GmailPort):
                 self._users().messages().get(userId=self._user_id, id=message_id, format="raw"),
                 "messages.get",
             )
-        except _ClientError as exc:
+        except GoogleClientError as exc:
             if exc.status == 404:
                 raise _gone(message_id) from exc
             raise
@@ -634,7 +497,7 @@ class GmailAdapter(GmailPort):
                 ),
                 "threads.get",
             )
-        except _ClientError as exc:
+        except GoogleClientError as exc:
             if exc.status == 404:
                 return None
             raise
@@ -686,7 +549,7 @@ class GmailAdapter(GmailPort):
                 ),
                 "messages.get",
             )
-        except _ClientError as exc:
+        except GoogleClientError as exc:
             if exc.status == 404:
                 return None
             raise
@@ -708,7 +571,7 @@ class GmailAdapter(GmailPort):
                     "messages.modify",
                 )
                 return
-            except _ClientError as exc:
+            except GoogleClientError as exc:
                 if exc.status in (400, 404) and attempt < attempts:
                     # A cached label id may be stale: the label was deleted or renamed in
                     # Gmail while the worker ran. Look the names up again, once.
@@ -764,7 +627,7 @@ class GmailAdapter(GmailPort):
             created = await self._execute(
                 self._users().labels().create(userId=self._user_id, body=body), "labels.create"
             )
-        except _ClientError as exc:
+        except GoogleClientError as exc:
             if exc.status != 409:
                 raise
             # Created by someone else since the listing was cached: look again.
