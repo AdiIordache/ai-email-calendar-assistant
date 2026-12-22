@@ -33,8 +33,6 @@ from assistant.domain.models import (
     DraftPurpose,
     Email,
     LedgerState,
-    ModelUsage,
-    Outcome,
     PrimaryLabel,
     ReplyDraft,
     Signals,
@@ -44,7 +42,7 @@ from assistant.domain.models import (
 )
 from assistant.llm.bridge import ANSWER_TIMEOUT_SECONDS as BRIDGE_ANSWER_TIMEOUT_SECONDS
 from assistant.mail.signals import compute_signals
-from assistant.pipeline import Classified, Decided, Drafted, NoticeKind
+from assistant.pipeline import AuditInput, Classified, Decided, Drafted, NoticeKind
 from assistant.ports import (
     GOOGLE_CALL_TIMEOUT_SECONDS,
     NotFoundError,
@@ -113,22 +111,6 @@ class Booking(BaseModel):
 
     booked: bool
     detail: str | None = None
-
-
-class AuditInput(BaseModel):
-    """What the run knows about the message when it writes the audit entry."""
-
-    message_id: str
-    email: Email | None = None  # None when it could not be read
-    decided: Decided | None = None
-    actions: list[ActionRecord] = Field(default_factory=list)
-    usage: list[ModelUsage] = Field(default_factory=list)
-    outcome: Outcome
-    error: str | None = None
-    note: str | None = None  # the summary of a message that never got a decision
-    marked: bool = False  # the failure path applied the NeedsReview label
-    held_back: list[str] = Field(default_factory=list)  # reasons found after the decision
-    retried_steps: list[str] = Field(default_factory=list)  # steps that needed a second budget
 
 
 # --------------------------------------------------------------------------- activities
@@ -521,22 +503,8 @@ class Activities:
             previous = await self._deps.store.get_audit(entry.message_id)
             if previous is not None:
                 now = max(now, previous.updated_at + timedelta(microseconds=1))
-            audit = pipeline.audit_entry(
-                entry.email,
-                entry.decided,
-                message_id=entry.message_id,
-                workflow_id=ids.workflow_id(entry.message_id),
-                actions=entry.actions,
-                usage=entry.usage,
-                outcome=entry.outcome,
-                error=entry.error,
-                now=now,
-                received_at=storable_time(entry.email.date, now) if entry.email else now,
-                note=entry.note,
-                marked=entry.marked,
-                held_back=entry.held_back,
-                retried_steps=entry.retried_steps,
-            )
+            received_at = storable_time(entry.email.date, now) if entry.email else None
+            audit = pipeline.audit_entry(entry, now=now, received_at=received_at)
             fields["labels"] = audit.labels
             fields["block_reasons"] = audit.block_reasons
             await self._deps.store.upsert_audit(audit)

@@ -553,19 +553,16 @@ class PollerActivities:
             status=ActionStatus.SKIPPED,
             detail=pipeline.FILED_BY_GMAIL,
         )
-        entry = pipeline.audit_entry(
-            pipeline.trim_email(email),
-            None,
-            workflow_id="",  # it had no run
+        run = pipeline.AuditInput(
+            message_id=email.message_id,
+            email=pipeline.trim_email(email),
             actions=[filed],
-            usage=[],
             outcome=Outcome.COMPLETED,
-            error=None,
-            now=now,
-            received_at=storable_time(email.date, now),
         )
-        labels = [PrimaryLabel.SPAM.value]
-        await self._deps.store.upsert_audit(entry.model_copy(update={"labels": labels}))
+        entry = pipeline.audit_entry(run, now=now, received_at=storable_time(email.date, now))
+        # The message had neither a run nor a decision; the label says what Gmail decided.
+        changes = {"workflow_id": "", "labels": [PrimaryLabel.SPAM.value]}
+        await self._deps.store.upsert_audit(entry.model_copy(update=changes))
 
     async def _record_failure(self, message_id: str, reason: str) -> None:
         """Label the message, best effort, and write its audit entry without reading it again."""
@@ -577,18 +574,13 @@ class PollerActivities:
             marked = True
         except (PermanentError, TransientError):
             marked = False
-        entry = pipeline.audit_entry(
-            None,
-            None,
+        run = pipeline.AuditInput(
             message_id=message_id,
-            workflow_id=email_workflow_id(message_id),
-            actions=[],
-            usage=[],
             outcome=Outcome.NEEDS_REVIEW if marked else Outcome.FAILED,
             error=reason,
-            now=self._deps.clock(),
             marked=marked,
         )
+        entry = pipeline.audit_entry(run, now=self._deps.clock())
         await self._deps.store.upsert_audit(entry)
 
 

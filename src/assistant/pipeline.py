@@ -708,54 +708,52 @@ def _gated_event(
 # --------------------------------------------------------------------------- audit
 
 
+class AuditInput(BaseModel):
+    """What is known about the message when its audit entry is written."""
+
+    message_id: str
+    email: Email | None = None  # None when it could not be read
+    decided: Decided | None = None
+    actions: list[ActionRecord] = Field(default_factory=list)
+    usage: list[ModelUsage] = Field(default_factory=list)
+    outcome: Outcome
+    error: str | None = None
+    note: str | None = None  # the summary of a message that never got a decision
+    marked: bool = False  # the failure path applied the NeedsReview label
+    held_back: list[str] = Field(default_factory=list)  # reasons found after the decision
+    retried_steps: list[str] = Field(default_factory=list)  # steps that needed a second budget
+
+
 def audit_entry(
-    email: Email | None,
-    decided: Decided | None,
-    *,
-    workflow_id: str,
-    actions: list[ActionRecord],
-    usage: list[ModelUsage],
-    outcome: Outcome,
-    error: str | None,
-    now: datetime,
-    message_id: str = "",
-    received_at: datetime | None = None,
-    note: str | None = None,
-    marked: bool = False,
-    held_back: Sequence[str] = (),
-    retried_steps: Sequence[str] = (),
+    run: AuditInput, *, now: datetime, received_at: datetime | None = None
 ) -> AuditEntry:
     """The audit record of one message. Never holds body text; the error and the summary are
-    single, capped lines.
-
-    ``email`` is None when it could not be read (then ``message_id`` names it), ``decided``
-    when the run failed before a decision. ``received_at`` replaces the email's own date,
-    ``note`` the summary. ``marked``: the NeedsReview label was applied outside the plan.
-    ``held_back`` adds reasons found while the plan was carried out.
-    """
+    single, capped lines. ``received_at`` replaces the email's own date."""
     _require_aware(now, "now")
-    email = email or Email(message_id=message_id, thread_id="", from_address="", date=now)
+    decided = run.decided
     decision = decided.decision if decided else None
+    email = run.email or Email(message_id=run.message_id, thread_id="", from_address="", date=now)
     labels = _audit_labels(decided) if decided else []
-    if marked and NEEDS_REVIEW_LABEL not in labels:
+    if run.marked and NEEDS_REVIEW_LABEL not in labels:
         labels.append(NEEDS_REVIEW_LABEL)
     summary = decision.summary if decision else ""
+    held_back = [*(decided.held_back if decided else []), *run.held_back]
     return AuditEntry(
-        message_id=email.message_id,
+        message_id=run.message_id,
         thread_id=email.thread_id,
-        workflow_id=workflow_id,
+        workflow_id=ids.workflow_id(run.message_id),
         from_address=email.from_address,
         subject=email.subject,
         received_at=received_at or email.date,
         labels=labels,
         urgent=decision.urgent if decision else False,
-        actions=actions,
-        outcome=outcome,
-        model_usage=usage,
-        summary=_one_line(summary if note is None else note, AUDIT_TEXT_CHARS),
-        error=None if error is None else _one_line(error, AUDIT_TEXT_CHARS),
-        block_reasons=list(dict.fromkeys([*(decided.held_back if decided else []), *held_back])),
-        retried_steps=list(retried_steps),
+        actions=run.actions,
+        outcome=run.outcome,
+        model_usage=run.usage,
+        summary=_one_line(summary if run.note is None else run.note, AUDIT_TEXT_CHARS),
+        error=None if run.error is None else _one_line(run.error, AUDIT_TEXT_CHARS),
+        block_reasons=list(dict.fromkeys(held_back)),
+        retried_steps=run.retried_steps,
         updated_at=now,
     )
 

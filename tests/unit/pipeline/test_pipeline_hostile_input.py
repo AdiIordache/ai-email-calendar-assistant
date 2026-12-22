@@ -35,6 +35,7 @@ from assistant.domain.models import (
 )
 from assistant.google.gmail import compose_message
 from assistant.pipeline import (
+    AuditInput,
     Decided,
     Drafted,
     approval_request_mail,
@@ -187,16 +188,11 @@ async def test_the_audit_labels_are_the_labels_the_plan_applies(
         settings=SETTINGS,
     )
 
-    entry = audit_entry(
-        make_email(),
-        decided,
-        workflow_id="wf",
-        actions=[],
-        usage=[],
-        outcome=Outcome.COMPLETED,
-        error=None,
-        now=NOW,
+    email = make_email()
+    run = AuditInput(
+        message_id=email.message_id, email=email, decided=decided, outcome=Outcome.COMPLETED
     )
+    entry = audit_entry(run, now=NOW)
 
     assert entry.labels == decided.plan.actions[0].add_labels
 

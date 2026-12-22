@@ -39,13 +39,13 @@ with workflow.unsafe.imports_passed_through():
         APPROVED_TIME_TAKEN,
         OFFERED_TIME_TAKEN,
         REQUEST_WITHDRAWN,
+        AuditInput,
         Decided,
         Drafted,
         NoticeKind,
     )
     from assistant.workflows.activities import (
         Activities,
-        AuditInput,
         Fetched,
         RunOptions,
     )

@@ -19,7 +19,7 @@ from assistant.domain.models import (
     Email,
     Outcome,
 )
-from assistant.pipeline import Decided, audit_entry, decide
+from assistant.pipeline import AuditInput, Decided, audit_entry, decide
 from assistant.ports import PermanentError
 
 from .support import (
@@ -58,16 +58,18 @@ async def _decided(classification: Classification, **signals: Any) -> Decided:
     )
 
 
-def _entry(email: Email | None, decided: Decided | None, **overrides: Any) -> AuditEntry:
+def _entry(
+    email: Email | None, decided: Decided | None, *, now: datetime = NOW, **overrides: Any
+) -> AuditEntry:
     values: dict[str, Any] = {
-        "workflow_id": "email-18c2f0a1b2c3",
+        "message_id": email.message_id if email else "gone",
+        "email": email,
+        "decided": decided,
         "actions": ACTIONS,
         "usage": [usage("classify"), usage("draft")],
         "outcome": Outcome.AWAITING_APPROVAL,
-        "error": None,
-        "now": NOW,
     }
-    return audit_entry(email, decided, **(values | overrides))
+    return audit_entry(AuditInput(**(values | overrides)), now=now)
 
 
 async def test_the_entry_records_the_message_the_decision_and_what_was_done() -> None:
@@ -190,7 +192,7 @@ def test_a_naive_now_is_refused() -> None:
 
 
 def test_an_unread_message_gets_an_entry_with_the_note_and_the_label() -> None:
-    entry = _entry(None, None, message_id="gone", note="It was deleted.", marked=True)
+    entry = _entry(None, None, note="It was deleted.", marked=True)
 
     assert (entry.message_id, entry.from_address, entry.received_at) == ("gone", "", NOW)
     assert (entry.summary, entry.labels) == ("It was deleted.", ["NeedsReview"])
