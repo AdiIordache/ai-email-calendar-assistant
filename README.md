@@ -284,6 +284,11 @@ setting where one is named:
   after the snapshot, so mail handled since then is handled again.
 - **Attachments are not read.** An invoice that is only an attachment is recognised from the
   email around it.
+- **Links are found with Python's HTML parser, not a browser's.** Two forms of malformed markup
+  that a browser reads differently can hide a link from the phishing check.
+- **Very long quoted history is cut.** The model reads a trimmed copy of the email; new text
+  written below more than 20,000 characters of quoted text is not in it. The phishing and sender
+  checks run on the whole email, before trimming.
 - **Mail from a very long stop can be missed.** After a stop of more than about a week, only
   the mail of the last `FULL_SYNC_DAYS` is handled, at most 2,000 messages; a `full_sync` log
   line says how far back it reached ([docs/operations.md](docs/operations.md)).
