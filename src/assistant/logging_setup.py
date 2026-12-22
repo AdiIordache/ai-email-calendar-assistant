@@ -15,10 +15,14 @@ import re
 import sys
 import traceback
 from collections.abc import Iterable
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import quote, unquote, urlsplit
+
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
 
 from assistant.config import Settings
 from assistant.ports import PermanentError
@@ -26,29 +30,38 @@ from assistant.ports import PermanentError
 _HIDDEN = "[redacted]"
 _REMOVED = "[removed]"
 _SECRET_FIELD = re.compile(r"(?:_key|_secret|_token)$")
+# Names under which an event would carry a secret itself, whatever it looks like.
+_SECRET_NAME = re.compile(r"(?i)(?:api_?key|secret|password|_token)$")
+# Hiding a secret wherever it occurs only works when it is no ordinary word: a short one, or
+# one .env.example publishes, would blank "assistant" or "manager" in every line.
+_SHORTEST_HIDDEN = 8
+_PUBLISHED = frozenset({"assistant", "temporal"})
 # Names under which no event may carry a value: mail content and people.
 _PRIVATE_NAMES = frozenset(
     {"subject", "body", "body_text", "draft", "draft_body", "draft_subject", "summary"}
     | {"from", "from_address", "from_name", "sender", "to", "cc", "reply_to", "token"}
 )
-_TRUSTED_TEXT = ("assistant", "temporalio")  # loggers whose plain text is fixed words and ids
+# Loggers whose plain text is fixed words and ids; psycopg.pool says why it cannot connect.
+_TRUSTED_TEXT = ("assistant", "temporalio", "psycopg.pool")
 _WORD_START = r"(?<![A-Za-z0-9])"
 _TOKENS = [
     (re.compile(pattern), replacement)
     for pattern, replacement in (
         (r"(?i)\b(bearer|basic)\s+[^\s\"',;]+", rf"\1 {_HIDDEN}"),
-        (r"(?i)((?:api[_-]?key|token|secret|password))(\"?\s*[=:]\s*\"?)[^\s\"',;&]+",
+        (r"(?i)((?:api[_-]?key|token|secret|password))([\"')]?\s*[=:]\s*[\"'(]?)[^\s\"',;&)]+",
          rf"\1\2{_HIDDEN}"),
-        (r"(://[^\s/:@]*:)[^\s/@]+@", rf"\1{_HIDDEN}@"),
-        (rf"{_WORD_START}(?:ya29\.|1//|sk-)[\w./~+-]{{4,}}", _HIDDEN),
+        (r"(://[^\s/:@]*:)[^\s]{1,300}@", rf"\1{_HIDDEN}@"),  # may hold "/" or "@" itself
+        (rf"{_WORD_START}(?:ya29\.|1//|sk-|GOCSPX-|AIza)[\w./~+-]{{4,}}", _HIDDEN),
         (rf"{_WORD_START}eyJ[\w-]+\.[\w-]+\.[\w-]*", _HIDDEN),
+        # An approval token by itself: 32 characters (domain.ids), not one kind of letter only.
+        (r"(?<![\w-])(?=[\w-]*[a-z])(?=[\w-]*[A-Z])(?=[\w-]*[\d_-])[\w-]{32}(?![\w-])", _HIDDEN),
         (r"(?i)(\[assistant approval )[^\]\s]+", rf"\1{_HIDDEN}"),
         (r"(\bRef: )[\w-]{16,}", rf"\1{_HIDDEN}"),
     )
 ]  # fmt: skip
 _BREAKS = r"\s<>\"'(),:;@\[\]"
 # Starts only where a word starts, so a long text without an "@" is read once.
-_ADDRESS = re.compile(rf"(?:\"[^\"@]{{1,200}}\"|(?<![^{_BREAKS}])[^{_BREAKS}]+)@(?=[\w.-])")
+_ADDRESS = re.compile(rf"(?:\"[^\"@]{{1,200}}\"|(?<![^{_BREAKS}])[^{_BREAKS}]+)(?:@|%40)(?=[\w.-])")
 
 
 def configure_logging(settings: Settings, *, stream: TextIO | None = None) -> None:
@@ -70,16 +83,43 @@ def configure_logging(settings: Settings, *, stream: TextIO | None = None) -> No
 
 
 def secret_values(settings: Settings) -> set[str]:
-    """Every secret the settings hold, also as it looks inside a URL."""
-    values = {
-        str(getattr(settings, name)).strip()
+    """Every secret to hide wherever it occurs, also as it looks inside a URL. Weak ones are
+    hidden only where the text says what they are: in a URL, behind a name."""
+    held = _secrets_held(settings).values()
+    values = {value for secrets in held for value in secrets if not _is_weak(value)}
+    return values | {quote(value, safe="") for value in values}
+
+
+def weak_secrets(settings: Settings) -> list[str]:
+    """The variables whose secret is too short or too well known to be hidden in free text."""
+    held = _secrets_held(settings).items()
+    return sorted(name.upper() for name, secrets in held if any(map(_is_weak, secrets)))
+
+
+def _is_weak(secret: str) -> bool:
+    return len(secret) < _SHORTEST_HIDDEN or secret in _PUBLISHED
+
+
+def _secrets_held(settings: Settings) -> dict[str, set[str]]:
+    held = {
+        name: {str(getattr(settings, name)).strip()}
         for name in type(settings).model_fields
         if _SECRET_FIELD.search(name)
     }
-    password = urlsplit(settings.database_url).password or ""
-    values |= {password, unquote(password)}
-    values.discard("")
-    return values | {quote(value, safe="") for value in values}
+    held["database_url"] = _database_passwords(settings.database_url)
+    return {name: secrets - {""} for name, secrets in held.items()}
+
+
+def _database_passwords(url: str) -> set[str]:
+    """The password as the driver reads it, in any form of the setting, and as a URL has it."""
+    found: set[str] = set()
+    with suppress(psycopg.ProgrammingError):  # reported when the pool is opened
+        found.add(str(conninfo_to_dict(url).get("password") or ""))
+    try:
+        written = urlsplit(url).password or ""
+    except ValueError:
+        raise PermanentError("DATABASE_URL is not a valid URL") from None
+    return found | {written, unquote(written)}
 
 
 class JsonFormatter(logging.Formatter):
@@ -112,7 +152,7 @@ class JsonFormatter(logging.Formatter):
 
     def _fields(self, record: logging.LogRecord) -> dict[str, Any]:
         """The event the code logged, or the plain text as an event of its own."""
-        if record.name.partition(".")[0] not in _TRUSTED_TEXT:
+        if not record.name.startswith(_TRUSTED_TEXT):
             place = f"{record.module}:{record.lineno}"
             return {"event": "log", "message": f"[library text left out] {place}"}
         try:
@@ -135,15 +175,20 @@ class JsonFormatter(logging.Formatter):
                 return self.redact(value)
             case dict():
                 return {
-                    self.redact(str(name)): _REMOVED
-                    if str(name).lower() in _PRIVATE_NAMES and item is not None
-                    else self._clean(item)
+                    self.redact(str(name)): self._clean_field(str(name), item)
                     for name, item in value.items()
                 }
             case list():
                 return [self._clean(item) for item in value]
             case _:
                 return value
+
+    def _clean_field(self, name: str, value: Any) -> Any:
+        if value is not None and name.lower() in _PRIVATE_NAMES:
+            return _REMOVED
+        if isinstance(value, str) and _SECRET_NAME.search(name):
+            return _HIDDEN
+        return self._clean(value)
 
     def redact(self, text: str) -> str:
         text = self._secrets.sub(_HIDDEN, text)

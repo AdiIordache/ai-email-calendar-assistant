@@ -31,6 +31,9 @@ TRIAL_LEASE_MARGIN_SECONDS = 75.0
 GMAIL, CALENDAR, LLM, LLM_FALLBACK = "gmail", "calendar", "llm", "llm_fallback"
 
 FORCED_OPEN_REASON = "forced open by an operator"
+# How the reason of a circuit opened by an endpoint error starts; what a person has to repair
+# may follow.
+ENDPOINT_UNAVAILABLE = "endpoint unavailable"
 
 
 def require(condition: bool, message: str) -> None:
@@ -201,6 +204,11 @@ class BreakerStore(Protocol):
         """A trial ended without a verdict: give its lease back if it still holds it."""
         ...
 
+    async def end_endpoint_error_wait(self, name: str, *, now: datetime) -> bool:
+        """An operator may have repaired the key or the sign-in: a circuit open for an endpoint
+        error is due for its trial at once. Any other circuit is left alone (False)."""
+        ...
+
     async def snapshot(self) -> dict[str, BreakerStatus]:
         """Every stored breaker by name, for the dashboard and the metrics."""
         ...
@@ -348,7 +356,7 @@ def _failed(
             now,
             seconds=max(period, wait),
             period=period,
-            reason=reason or "endpoint unavailable",
+            reason=reason or ENDPOINT_UNAVAILABLE,
             failures=failures,
             last_failure_at=now,
         )
@@ -416,6 +424,18 @@ def _released(current: BreakerStatus, now: datetime, trial_started_at: datetime)
     return current
 
 
+def _endpoint_wait_ended(current: BreakerStatus, now: datetime) -> tuple[BreakerStatus, bool]:
+    if (
+        current.mode is not BreakerMode.AUTO
+        or current.state is not CircuitState.OPEN
+        or not (current.open_reason or "").startswith(ENDPOINT_UNAVAILABLE)
+        or current.open_until is None
+        or current.open_until <= now
+    ):
+        return current, False
+    return replace(current, open_until=now, updated_at=now), True
+
+
 def clamp_wait(seconds: float | None) -> float:
     """A server-stated wait, at most ``SERVER_WAIT_CAP_SECONDS``; 0 when there is none."""
     if seconds is None or not seconds > 0:  # also NaN
@@ -459,6 +479,10 @@ class MemoryBreakerStore(BreakerStore):
     async def release_trial(self, name: str, *, now: datetime, trial_started_at: datetime) -> None:
         require_aware(trial_started_at=trial_started_at)
         self._rows[name] = _released(self._row(name, now), now, trial_started_at)
+
+    async def end_endpoint_error_wait(self, name: str, *, now: datetime) -> bool:
+        self._rows[name], ended = _endpoint_wait_ended(self._row(name, now), now)
+        return ended
 
     async def snapshot(self) -> dict[str, BreakerStatus]:
         return dict(self._rows)
@@ -561,6 +585,11 @@ class PostgresBreakerStore(BreakerStore):
         require_aware(trial_started_at=trial_started_at)
         await self._change(
             "release_trial", name, now, lambda row: (_released(row, now, trial_started_at), None)
+        )
+
+    async def end_endpoint_error_wait(self, name: str, *, now: datetime) -> bool:
+        return await self._change(
+            "end_endpoint_error_wait", name, now, lambda row: _endpoint_wait_ended(row, now)
         )
 
     async def snapshot(self) -> dict[str, BreakerStatus]:

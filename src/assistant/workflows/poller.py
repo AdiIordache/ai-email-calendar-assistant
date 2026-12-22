@@ -60,9 +60,12 @@ with workflow.unsafe.imports_passed_through():
     from assistant.workflows.routing import (
         ApprovalReply,
         ApprovalReplyLate,
+        ApprovalReplyRepeated,
         ApprovalReplyUnclear,
         Ignore,
+        IgnoreReason,
         NewEmail,
+        decided_by,
         not_incoming_reason,
         route,
     )
@@ -75,8 +78,10 @@ logger = logging.getLogger(__name__)
 MAX_BATCH = 100  # messages one run routes; the rest waits for the next run
 MAX_CLARIFICATIONS = 3  # questions to the manager per approval request
 BUG_ATTEMPTS = 5  # attempts at a message that fails with an unexpected exception
-MAX_STOPS = 10  # runs one message may end early before it is given up on
-_CIRCUIT_OPEN = "CircuitOpen"  # the error type Activities gives a refused call
+MAX_STOPS = 10  # runs one message may end early, or miss, before it is given up on
+ROUTE_BUDGET = timedelta(minutes=2)  # of one message in one run: the others are waiting
+# The error types Activities gives a refused call, a rejected sign-in and a passing failure.
+_CIRCUIT_OPEN, _ENDPOINT, _TRANSIENT = "CircuitOpen", "EndpointUnavailable", "Transient"
 _APPROVAL_TAG = "[assistant approval "  # in the subject of every request and its replies
 _RECENT_REQUESTS = 100
 
@@ -103,6 +108,7 @@ class RouteKind(StrEnum):
 class Routed(BaseModel):
     kind: RouteKind
     reason: str | None = None  # why it was ignored
+    opened_notice_thread: bool = False  # the assistant's own mail to the manager, a new thread
 
 
 class PollOutcome(StrEnum):
@@ -158,7 +164,10 @@ class PollerActivities(Activities):
         """
         async with self._step("list_new") as fields:
             store = self._deps.store
-            new = await self._deps.gmail.list_new_messages(await store.get_cursor())
+            cursor = await store.get_cursor()
+            new = await self._deps.gmail.list_new_messages(cursor)
+            if cursor is None:  # "now" must not move when this first run is repeated
+                await store.set_cursor(new.cursor)
             batch: list[str] = []
             more = False
             for message_id in new.message_ids:
@@ -234,7 +243,13 @@ class PollerActivities(Activities):
         # Before the lookup, which would make the assistant's own request wait for its thread.
         not_incoming = not_incoming_reason(email)
         if not_incoming is not None:
-            return Routed(kind=RouteKind.IGNORED, reason=not_incoming.value)
+            return Routed(
+                kind=RouteKind.IGNORED,
+                reason=not_incoming.value,
+                opened_notice_thread=not_incoming is IgnoreReason.OWN_MAIL
+                and email.thread_id == email.message_id
+                and settings.manager_address in email.to,
+            )
         signals = compute_signals(
             email,
             internal_domains=settings.internal_domain_list,
@@ -247,6 +262,7 @@ class PollerActivities(Activities):
             manager_address=settings.manager_address,
             manager_is_inbox=settings.manager_is_inbox,
             pending=request,
+            in_notice_thread=request is None and await self._in_notice_thread(email),
         )
         match result:
             case NewEmail():
@@ -258,11 +274,17 @@ class PollerActivities(Activities):
         match result:
             case ApprovalReply(verdict=verdict) if await self._signal(request, verdict, email):
                 return Routed(kind=RouteKind.SIGNALLED)
+            case ApprovalReplyRepeated():
+                return Routed(kind=RouteKind.SIGNALLED)
             case ApprovalReplyUnclear():
                 await self._clarify(request, email)
                 return Routed(kind=RouteKind.UNCLEAR)
             case ApprovalReply() | ApprovalReplyLate():
-                await self._tell_late(request, email)
+                # The run may have acted on this very answer since the request was read.
+                current = await self._deps.store.get_approval(request.request_id) or request
+                if decided_by(current, email):
+                    return Routed(kind=RouteKind.SIGNALLED)
+                await self._tell_late(current, email)
                 return Routed(kind=RouteKind.LATE)
 
     async def _request_answered_by(self, email: Email) -> ApprovalRequest | None:
@@ -283,6 +305,12 @@ class PollerActivities(Activities):
                     raise TransientError("the thread of this approval request is not stored yet")
                 return recent
         return None
+
+    async def _in_notice_thread(self, email: Email) -> bool:
+        """Whether the assistant opened this thread with a notification to the manager. A
+        Gmail thread has the id of its first message, and that message was routed before."""
+        opened = await self._deps.store.ledger_get(_route_key(email.thread_id))
+        return opened is not None and bool((opened.result or {}).get("opened_notice_thread"))
 
     async def _start(self, message_id: str) -> None:
         """Start the email workflow, unless this message has or had one."""
@@ -471,38 +499,56 @@ class PollInboxWorkflow:
         for message_id in listed.message_ids:
             routed = await self._route(message_id)
             if routed is None:
-                self._summary.failed += 1
                 continue
             self._kinds[routed.kind.value] += 1
             if routed.reason is not None:
                 self._reasons[routed.reason] += 1
-        if not listed.more:
+        if not self._summary.more:
             await self._run(PollerActivities.save_cursor, listed.cursor)
 
     async def _route(self, message_id: str) -> Routed | None:
-        """How the message was routed, or None when it failed and that was recorded. When the
-        failure says nothing about the message, it ends the run instead: the cursor stays,
-        so the next run tries again."""
+        """How the message was routed, or None when it failed for good (recorded) or for now:
+        then the cursor stays, so the next run tries it again. A failure that says nothing
+        about the message ends the run."""
         try:
-            return await self._google(PollerActivities.route_message, message_id)
+            return await self._google(
+                PollerActivities.route_message,
+                message_id,
+                budget=min(self._options.budget, ROUTE_BUDGET),
+            )
         except ActivityError as error:
             if is_cancelled_exception(error):
                 raise
-            blameless = _error_type(error) in (_CIRCUIT_OPEN, None)
-            if blameless and not await self._run(PollerActivities.give_up_on, message_id):
-                raise
+            kind = _error_type(error)
+            again = kind in (_CIRCUIT_OPEN, _ENDPOINT, _TRANSIENT, None)
+            if again and not await self._run(PollerActivities.give_up_on, message_id):
+                if kind != _TRANSIENT:
+                    raise
+                self._summary.more = True
+                return None
             await self._run(PollerActivities.record_failure, message_id, _reason(error))
+            self._summary.failed += 1
             return None
 
-    async def _google[T](self, method: Callable[..., Awaitable[T]], *args: Any) -> T:
+    async def _google[T](
+        self,
+        method: Callable[..., Awaitable[T]],
+        *args: Any,
+        budget: timedelta | None = None,
+    ) -> T:
         """A step that calls Gmail. An open circuit is not retried here: the next scheduled
         run is the retry."""
         retry = self._options.retry
         types = [*(retry.non_retryable_error_types or []), _CIRCUIT_OPEN]
-        return await self._run(method, *args, retry=replace(retry, non_retryable_error_types=types))
+        retry = replace(retry, non_retryable_error_types=types)
+        return await self._run(method, *args, retry=retry, budget=budget)
 
     async def _run[T](
-        self, method: Callable[..., Awaitable[T]], *args: Any, retry: Any = None
+        self,
+        method: Callable[..., Awaitable[T]],
+        *args: Any,
+        retry: Any = None,
+        budget: timedelta | None = None,
     ) -> T:
         options = self._options
         return await workflow.execute_activity_method(
@@ -512,7 +558,7 @@ class PollInboxWorkflow:
             # notice, send the notice.
             start_to_close_timeout=options.io_timeout
             + timedelta(seconds=GOOGLE_CALL_TIMEOUT_SECONDS),
-            schedule_to_close_timeout=options.budget,
+            schedule_to_close_timeout=budget or options.budget,
             retry_policy=retry or options.retry,
         )
 

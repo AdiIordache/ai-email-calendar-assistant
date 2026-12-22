@@ -46,8 +46,7 @@ from assistant.domain.models import (
     Outcome,
 )
 from assistant.ports import PermanentError, TransientError
-from assistant.resilience import GMAIL, build_breakers
-from assistant.workflows import deps as workflow_deps
+from assistant.resilience import GMAIL, CircuitState, TransitionReason, build_breakers
 from assistant.workflows.contracts import POLL_SCHEDULE_ID, POLL_WORKFLOW
 from assistant.workflows.poller import PollOutcome, PollSummary
 from tests.unit.dashboard.builders import approval, audit_entry
@@ -258,12 +257,14 @@ async def test_the_metrics_show_the_store_the_circuits_and_this_process() -> Non
     with pytest.raises(TransientError):
         await build_breakers(settings, breakers, clock=clock)[GMAIL].call(_down)
 
-    metrics = worker.Metrics(world.store, breakers, clock=clock)
-    metrics.polled(PollSummary(outcome=PollOutcome.OK))
-    metrics.activity_failures.labels(activity="classify").inc()
-    with metrics.counting_failovers():
-        workflow_deps._log_failover("timeout")
-    workflow_deps._log_failover("not counted any more")
+    counters = worker.Counters()
+    counters.polled(PollSummary(outcome=PollOutcome.OK))
+    counters.activity_failures.labels(activity="classify").inc()
+    counters.failed_over("timeout")
+    counters.circuit_changed(
+        GMAIL, CircuitState.CLOSED, CircuitState.OPEN, TransitionReason.THRESHOLD
+    )
+    metrics = worker.Metrics(world.store, breakers, counters, clock=clock)
     response = await _get(worker.metrics_app(metrics, settings))
 
     assert response.status_code == 200
@@ -283,6 +284,7 @@ async def test_the_metrics_show_the_store_the_circuits_and_this_process() -> Non
         'assistant_polls_total{outcome="ok"} 1.0',
         'assistant_activity_failures_total{activity="classify"} 1.0',
         "assistant_model_failovers_total 1.0",
+        'assistant_circuit_changes_total{dependency="gmail",reason="threshold",state="open"} 1.0',
     ):
         assert line in lines
     assert pending.status is ApprovalStatus.PENDING
@@ -294,8 +296,9 @@ async def _down() -> None:
 
 async def test_the_metrics_survive_a_lost_database(monkeypatch: pytest.MonkeyPatch) -> None:
     world = World()
-    metrics = worker.Metrics(world.store, MemoryBreakerStore())
-    metrics.polled(PollSummary(outcome=PollOutcome.FAILED))
+    counters = worker.Counters()
+    counters.polled(PollSummary(outcome=PollOutcome.FAILED))
+    metrics = worker.Metrics(world.store, MemoryBreakerStore(), counters)
 
     async def lost(**_: Any) -> Any:
         raise TransientError("no database")

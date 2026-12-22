@@ -27,16 +27,17 @@ At its start the worker creates the Temporal schedule `poll-inbox`, or updates i
 overlap.
 
 **First start on an inbox that already has mail:** the assistant starts from "now". Mail that arrived
-before the first poll is not handled. There is no option to go back in time.
+before the first poll is not handled. There is no option to go back in time. Wait for the
+first `poll_completed` line with `"outcome": "ok"` before you send test mail.
 
 **Stop:** on SIGTERM or SIGINT the worker takes no new work and gives running steps 25 seconds.
 A step that is cut off is repeated by the next worker, and the ledger keeps it from acting twice.
 The container's stop period must be longer than that (Docker's default is 10 seconds: set
 `stop_grace_period`).
 
-**Several workers:** `docker compose up --scale worker=3` works. They share the work, and one
-schedule serves them all. Each worker runs at most 4 steps at a time, so a backlog after an outage
-does not hit a provider all at once.
+**Several workers:** `make up SCALE=3` (plain `docker compose up --scale` skips the check of the
+configuration). They share the work, and one schedule serves them all. Each worker runs at most 4
+steps at a time, so a backlog after an outage does not hit a provider all at once.
 
 ## `--check`
 
@@ -46,6 +47,7 @@ calendar. Like every call, its calls to Google and the model count in the circui
 | Line | Passes when |
 |---|---|
 | `configuration` | every required variable is set and valid |
+| `secrets` | only shown, as a `warning`, when a password or key is too weak to be hidden in log text; names the variable |
 | `database` | PostgreSQL answers and every migration is applied |
 | `temporal` | the server answers and the namespace exists |
 | `gmail` | the signed-in account is `GMAIL_ADDRESS` |
@@ -64,6 +66,8 @@ from WARNING on whatever it says, because at DEBUG they write whole prompts.
 | Event | Meaning |
 |---|---|
 | `worker_started`, `worker_stopping`, `worker_stopped` | the life of the process |
+| `circuit_due_after_restart` | at the start: `dependency` was refused for a key or sign-in and is tried again at once |
+| `weak_secrets` (WARNING) | at the start: these variables hold a secret shorter than 8 characters or the one from `.env.example`. Log lines hide it in URLs and behind names such as `password=`, not as a word in a text |
 | `worker_failed` (CRITICAL) | the worker could not start or broke; `error` says why |
 | `poll_completed` | one finished poll, see below |
 | `list_new`, `route_message`, `save_cursor`, `give_up_on`, `record_failure` | one attempt of a step of the poll |
@@ -79,8 +83,9 @@ Step lines carry `attempt`, `duration_ms`, `outcome` (`ok` or the kind of error)
 **What never appears:** the subject or body of an email, the part of an address before the `@`,
 tokens and keys. The code does not log them, and the formatter removes them again: the secrets of
 the settings, whatever looks like a token, and values under names such as `subject`. An exception
-shows its types and code places, not its text. The text of libraries other than Temporal's is
-left out, since it may quote a request.
+shows its types and code places, not its text. The text of libraries is
+left out, since it may quote a request; Temporal's, and the connection pool's reason why the
+database cannot be reached, are kept.
 
 ### The `poll_completed` line
 
@@ -98,14 +103,15 @@ rely on its name and fields.
 | `late` | answers to a request that was already closed; one notice per request |
 | `ignored`, `ignored_reasons` | messages that need nothing, and their number by reason |
 | `failed` | messages that could not be routed; each was recorded for review |
-| `more` | more messages are waiting for the next poll |
+| `more` | more messages are waiting for the next poll, or one is tried again there |
 | `duration_ms`, `error` | how long the poll took, and why it did not end `ok` |
 
 Alert when no line with `"outcome": "ok"` appeared for several minutes. The line alone is not
 enough: polls also end during an outage. A poll with many failing messages can take long.
 
 The reasons for `ignored`: `own_mail`, `draft`, `chat`, `not_in_inbox`, `deleted`,
-`automatic_reply`, and for messages in an approval thread `wrong_sender`, `unverified_sender` and
+`automatic_reply`, `answer_to_notice` (an answer to an urgent notification, which nobody reads, or
+an automatic answer outside the approval thread: neither may cause the next notification), and for messages in an approval thread `wrong_sender`, `unverified_sender` and
 `missing_token`. Those last three may be somebody trying to forge an approval. They are neither
 obeyed nor answered.
 
@@ -126,7 +132,8 @@ Prometheus text on `http://<worker>:9464/metrics` (`METRICS_PORT`; 0 takes any f
 | `assistant_database_up` | 0 when the database did not answer; the rows above are then missing |
 | `assistant_polls_total{outcome}` | this process |
 | `assistant_activity_failures_total{activity}` | this process; attempts, most of which are retried |
-| `assistant_model_failovers_total` | this process; not counted when `LOG_LEVEL` is above WARNING |
+| `assistant_model_failovers_total` | this process |
+| `assistant_circuit_changes_total{dependency,state,reason}` | this process; `state` is the new one |
 
 **With several workers** no port is published on the host. Scrape inside the compose network and let
 Prometheus find every worker (`dns_sd_configs` with the name `worker`, type `A`, port 9464). Add
@@ -151,18 +158,19 @@ code of the request (keep the subject). An unanswered request expires after
 **A circuit is open.** The dashboard shows which and why. With the reason `threshold` the provider
 is down or slow: wait, it is tried again by itself. Mail that was not routed yet waits for the end
 of the outage. An email workflow that is already running retries its step for
-`RETRY_BUDGET_SECONDS` (one hour); after that the email gets the `NeedsReview` label.
+`RETRY_BUDGET_SECONDS` (one hour), and once more for as long; after that, about two hours, the email
+gets the `NeedsReview` label.
 With `endpoint_error` a person must act: a rejected key, a missing model, an exhausted quota. Repair
-it, restart the worker if a variable changed, and see `docs/resilience.md` for closing a circuit
-by hand.
+it and restart the worker: a circuit open for this reason is then tried again at once, without the
+wait of up to 15 minutes. `docs/resilience.md` tells how to close a circuit by hand.
 
 **`poll_completed` stopped.** Is a worker running? Is the schedule `poll-inbox` paused, or a poll
 hanging (Temporal UI)? A hanging poll is ended after 3 hours; terminating it is safe, since the
 next one starts from the same place.
 
 **A message was routed wrongly or its routing failed.** It has an audit entry with the error. A
-message that cannot be routed is given up on after 5 unexpected errors, or after ending 10 polls,
-so that it does not block the others.
+message that cannot be routed is given up on after 5 unexpected errors, or after failing in 10
+polls. A poll spends at most 2 minutes on one message and then goes on with the others.
 
 ## Private data
 
