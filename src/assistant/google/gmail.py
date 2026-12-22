@@ -47,8 +47,8 @@ SYSTEM_LABELS: Final = frozenset(
 
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 # find_sent without a usable thread: how far back and how many SENT messages it reads.
-_FIND_SENT_WINDOW: Final = timedelta(days=3)
-_FIND_SENT_MAX: Final = 100
+FIND_SENT_WINDOW: Final = timedelta(days=3)
+FIND_SENT_MAX: Final = 100
 _FIND_SENT_PAGE: Final = 50  # messages per listing: each one costs a read of its own
 _MAX_PAGE_SIZE: Final = 500  # Gmail's limit for maxResults
 FULL_SYNC_MAX: Final = 2000  # messages one full sync lists; older ones are left out
@@ -644,9 +644,9 @@ class GmailAdapter(GmailPort):
         return None
 
     async def _find_in_recent_sent(self, key: str) -> SentMessage | None:
-        """Read up to ``_FIND_SENT_MAX`` newest SENT messages, stopping at the first one older
-        than ``_FIND_SENT_WINDOW``. Trash and spam included: a trashed reply was still sent."""
-        oldest_ms = (self._clock() - _FIND_SENT_WINDOW - _EPOCH) // timedelta(milliseconds=1)
+        """Read up to ``FIND_SENT_MAX`` newest SENT messages, stopping at the first one older
+        than ``FIND_SENT_WINDOW``. Trash and spam included: a trashed reply was still sent."""
+        oldest_ms = (self._clock() - FIND_SENT_WINDOW - _EPOCH) // timedelta(milliseconds=1)
         params: dict[str, Any] = {
             "userId": self._user_id,
             "labelIds": [SYS_SENT],
@@ -657,7 +657,7 @@ class GmailAdapter(GmailPort):
         while True:
             listing = await self._execute(self._users().messages().list(**params), "messages.list")
             for entry in listing.get("messages", []):
-                if read >= _FIND_SENT_MAX:
+                if read >= FIND_SENT_MAX:
                     return None
                 read += 1
                 message = await self._message_metadata(entry["id"])
@@ -668,7 +668,7 @@ class GmailAdapter(GmailPort):
                 if int(message.get("internalDate", 0)) < oldest_ms:
                     return None
             page_token = listing.get("nextPageToken")
-            if not page_token or read >= _FIND_SENT_MAX:
+            if not page_token or read >= FIND_SENT_MAX:
                 return None
             params["pageToken"] = page_token
 

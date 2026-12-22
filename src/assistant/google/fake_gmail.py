@@ -15,7 +15,7 @@ import re
 from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Final
 
 from assistant.domain.models import (
@@ -27,6 +27,8 @@ from assistant.domain.models import (
     SentMessage,
 )
 from assistant.google.gmail import (
+    FIND_SENT_MAX,
+    FIND_SENT_WINDOW,
     FULL_SYNC_MAX,
     SYSTEM_LABELS,
     compose_message,
@@ -56,9 +58,6 @@ _PORT_METHODS: Final = frozenset(
 )
 _DRAFT: Final = "DRAFT"
 _UNREAD: Final = "UNREAD"
-# The same bounds as the adapter's find_sent when the key is not in the given thread.
-_FIND_SENT_WINDOW: Final = timedelta(days=3)
-_FIND_SENT_MAX: Final = 100
 # Reply and forward prefixes Gmail ignores when it compares subjects (English, German,
 # Dutch, Scandinavian, full-width), any number of them, with optional "[n]" counters.
 _SUBJECT_PREFIX: Final = re.compile(
@@ -276,9 +275,9 @@ class FakeGmail(GmailPort):
                 if stored.email.thread_id == thread_id and _is_sent_with_key(stored, wanted):
                     return _sent_message(stored)
         # Like the adapter: then the newest sent mail, within the same bounds.
-        oldest = self._clock() - _FIND_SENT_WINDOW
+        oldest = self._clock() - FIND_SENT_WINDOW
         sent = [stored for stored in newest_first if SYS_SENT in stored.labels]
-        for stored in sent[:_FIND_SENT_MAX]:
+        for stored in sent[:FIND_SENT_MAX]:
             if _is_sent_with_key(stored, wanted):
                 return _sent_message(stored)
             if stored.email.date < oldest:
