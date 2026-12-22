@@ -9,7 +9,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 # --------------------------------------------------------------------------- labels
 
@@ -164,12 +164,18 @@ class Decision(BaseModel):
     language: Language
     reply_kind: ReplyKind
     needs_review: bool = False
-    replies_blocked: bool = False  # true when there is any block reason
     block_reasons: list[str] = Field(default_factory=list)
     overrides: list[str] = Field(default_factory=list)  # what the guardrails changed, in words
     summary: str = ""
     reason: str = ""
     meeting: MeetingDetails | None = None
+
+    # Written into every payload, as when it was a stored field, and ignored when one is read.
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def replies_blocked(self) -> bool:
+        """Whether the sender gets no automatic reply: true when there is any block reason."""
+        return bool(self.block_reasons)
 
 
 # --------------------------------------------------------------------------- actions

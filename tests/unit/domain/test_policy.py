@@ -57,7 +57,6 @@ def test_spam_only_moves_the_message_to_spam() -> None:
         is_financial_document=True,
         reply_kind="acknowledge",
         needs_review=True,
-        replies_blocked=True,
         block_reasons=[SPAM],
     )
 
@@ -212,15 +211,13 @@ def test_auto_reply_mode_off_suppresses_acknowledgements_and_thank_yous() -> Non
 
 
 def test_blocked_replies_suppress_the_template_but_not_the_archive() -> None:
-    plan = plan_for(primary_label="SALES_OUTREACH", replies_blocked=True, block_reasons=[BULK])
+    plan = plan_for(primary_label="SALES_OUTREACH", block_reasons=[BULK])
 
     assert types(plan) == [A.APPLY_LABELS, A.ARCHIVE]
 
 
 def test_rate_limit_suppresses_template_replies() -> None:
-    plan = plan_for(
-        primary_label="SALES_OUTREACH", replies_blocked=True, block_reasons=[RATE_LIMITED]
-    )
+    plan = plan_for(primary_label="SALES_OUTREACH", block_reasons=[RATE_LIMITED])
 
     assert A.SEND_TEMPLATE_REPLY not in types(plan)
 
@@ -265,9 +262,7 @@ def test_meeting_request_asks_approval_for_event_and_confirmation() -> None:
 
 
 def test_meeting_actions_are_kept_when_only_rate_limited() -> None:
-    plan = plan_for(
-        primary_label="MEETING_REQUEST", replies_blocked=True, block_reasons=[RATE_LIMITED]
-    )
+    plan = plan_for(primary_label="MEETING_REQUEST", block_reasons=[RATE_LIMITED])
 
     assert types(plan) == [A.APPLY_LABELS, A.CREATE_CALENDAR_EVENT, A.SEND_DRAFTED_REPLY]
 
@@ -280,9 +275,7 @@ def test_meeting_actions_are_kept_when_needs_review() -> None:
 
 
 def test_a_blocked_meeting_goes_to_the_manager_by_hand() -> None:
-    plan = plan_for(
-        primary_label="MEETING_REQUEST", replies_blocked=True, block_reasons=[DMARC_FAIL]
-    )
+    plan = plan_for(primary_label="MEETING_REQUEST", block_reasons=[DMARC_FAIL])
 
     assert plan.actions == [
         Action(type=A.APPLY_LABELS, add_labels=["MEETING_REQUEST", "NeedsReview"])
@@ -293,7 +286,6 @@ def test_needs_review_is_added_once_when_also_dropping_gated_actions() -> None:
     plan = plan_for(
         primary_label="MEETING_REQUEST",
         needs_review=True,
-        replies_blocked=True,
         block_reasons=[BULK],
     )
 
@@ -362,7 +354,6 @@ def test_blocked_urgent_internal_message_still_notifies_but_drafts_nothing() -> 
         primary_label="TASK",
         urgent=True,
         internal=True,
-        replies_blocked=True,
         block_reasons=[DMARC_FAIL],
     )
 

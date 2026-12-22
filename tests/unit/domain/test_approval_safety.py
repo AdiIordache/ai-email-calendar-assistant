@@ -56,7 +56,7 @@ def render_all(
         event=event(summary=text, location=text, attendees=[text]),
     )
     mail = email(subject=text, from_name=text, from_address=address)
-    facts = decision(summary=text, block_reasons=list(reasons), replies_blocked=bool(reasons))
+    facts = decision(summary=text, block_reasons=list(reasons))
     proposal = PROPOSAL.model_copy(update={"notes": [text]})
     _, body = render_approval_request(approval, mail, facts, proposal, timezone=TZ)
     return body
@@ -65,9 +65,7 @@ def render_all(
 def render_notification(
     text: str, *, address: str = "jane@example.com", reasons: tuple[str, ...] = ()
 ) -> str:
-    facts = decision(
-        urgent=True, summary=text, block_reasons=list(reasons), replies_blocked=bool(reasons)
-    )
+    facts = decision(urgent=True, summary=text, block_reasons=list(reasons))
     _, body = render_manager_notification(
         email(subject=text, from_name=text, from_address=address), facts
     )

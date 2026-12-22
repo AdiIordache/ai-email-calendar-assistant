@@ -18,7 +18,6 @@ def _plan(label: str, *reasons: str) -> ActionPlan:
     made = decision(
         primary_label=label,
         is_financial_document=label == "INFO_ONLY",
-        replies_blocked=bool(reasons),
         block_reasons=list(reasons),
     )
     return build_plan(made, signals(), PolicyConfig())
