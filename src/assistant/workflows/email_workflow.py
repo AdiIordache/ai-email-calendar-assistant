@@ -17,7 +17,6 @@ from typing import Any
 from temporalio import workflow
 from temporalio.exceptions import (
     ActivityError,
-    ApplicationError,
     RetryState,
     is_cancelled_exception,
 )
@@ -50,6 +49,7 @@ with workflow.unsafe.imports_passed_through():
         AuditInput,
         Fetched,
         RunOptions,
+        application_error,
     )
     from assistant.workflows.contracts import (
         APPROVAL_SIGNAL,
@@ -121,6 +121,7 @@ class EmailWorkflow:
 
     @workflow.query(name=STATUS_QUERY)
     def status(self) -> EmailWorkflowStatus:
+        """Where the run is, for an operator in the Temporal UI."""
         request_id = self._request.request_id if self._request else None
         return EmailWorkflowStatus(stage=self._stage, request_id=request_id)
 
@@ -174,6 +175,8 @@ class EmailWorkflow:
         return None
 
     async def _ask_and_execute(self, fetched: Fetched, decided: Decided) -> Outcome:
+        """Ask the manager, wait for the answer or the expiry, record it, and carry out the
+        gated actions only if the recorded status is approved."""
         drafted = await self._draft(fetched, decided)
         self._request = await self._io(
             Activities.prepare_approval, fetched.email, decided, drafted, str(workflow.uuid4())
@@ -198,6 +201,8 @@ class EmailWorkflow:
         decided_at = answer.received_at if answer else request.expires_at
 
         self._mark_gated(ActionStatus(wanted.value))
+        # Set before it is recorded: if recording fails, the request must not count as unanswered,
+        # which would withdraw it.
         self._status = wanted
         # The store's answer is the one that counts: a decision is recorded once.
         self._status = await self._io(
@@ -267,6 +272,7 @@ class EmailWorkflow:
         return None
 
     async def _wait_for_answer(self, expires_at: datetime) -> ApprovalDecision | None:
+        """The answer, or None at the expiry. It may have arrived before the wait began."""
         left = max(expires_at - workflow.now(), timedelta(0))
         with suppress(TimeoutError):
             await workflow.wait_condition(lambda: self._answer() is not None, timeout=left)
@@ -327,6 +333,7 @@ class EmailWorkflow:
         return outcome if written else Outcome.FAILED
 
     async def _audit(self, outcome: Outcome, **details: Any) -> None:
+        """Write the audit entry; ``details`` are further fields of ``AuditInput``."""
         entry = AuditInput(
             message_id=self._message_id,
             email=self._fetched.email if self._fetched else None,
@@ -431,16 +438,8 @@ class EmailWorkflow:
         return await within_budget()
 
 
-def _application_error(error: ActivityError) -> ApplicationError | None:
-    """What the activity last raised, also behind a timeout."""
-    cause: BaseException | None = error.cause
-    while cause is not None and not isinstance(cause, ApplicationError):
-        cause = cause.__cause__
-    return cause
-
-
 def _message_deleted(error: ActivityError | _StepFailed) -> bool:
-    cause = _application_error(error) if isinstance(error, ActivityError) else None
+    cause = application_error(error) if isinstance(error, ActivityError) else None
     return cause is not None and cause.type == MESSAGE_DELETED
 
 
@@ -448,7 +447,7 @@ def _reason(error: ActivityError | _StepFailed) -> str:
     """The step and the error it last ended with."""
     if isinstance(error, _StepFailed):
         return str(error)
-    cause = _application_error(error)
+    cause = application_error(error)
     if cause is None:
         return f"{error.activity_type} failed: {error.cause or error}"
     return f"{error.activity_type} failed: {cause.type}: {cause.message}"

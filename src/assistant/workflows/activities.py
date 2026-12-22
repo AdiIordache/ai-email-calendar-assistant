@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, Field
 from temporalio import activity
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError
 
 from assistant import pipeline
 from assistant.config import LLMProvider, Settings
@@ -70,13 +70,15 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# The rest of an attempt beside its network calls: the store, and the wait for the calendar
+# lock (ports.LOCK_WAIT_SECONDS).
 _TIMEOUT_MARGIN_SECONDS = 30
 # The development bridge waits this long for a hand-written answer (llm.bridge) and
 # heartbeats at every poll; a missing heartbeat means the worker is gone.
 _BRIDGE_WAIT_SECONDS = 1800
 _BRIDGE_HEARTBEAT = timedelta(minutes=2)
-_ERROR_CHARS = 500
-_DAY = timedelta(days=1)
+_ERROR_CHARS = 500  # of one error message, in history and in the log line
+_LIMIT_WINDOW = timedelta(days=1)  # over which the limits per sender count
 # How long a proposed time stays held while its reply is drafted; then the approval request
 # holds it. A run that never gets to ask gives the time back after this.
 _HOLD = timedelta(minutes=15)
@@ -97,7 +99,7 @@ class _MessageDeletedError(PermanentError):
 
 
 class _OutdatedError(Exception):
-    """An approved text is not true any more; the message says why, in words of ours."""
+    """An approved text is not true any more; the message says why, in fixed words."""
 
 
 # --------------------------------------------------------------------------- payloads
@@ -294,7 +296,7 @@ class Activities:
         of the plan goes on."""
         store = self._deps.store
         try:
-            replies = await store.count_auto_replies(email.from_address, now - _DAY)
+            replies = await store.count_auto_replies(email.from_address, now - _LIMIT_WINDOW)
         except PermanentError as error:
             line = {"event": "auto_reply_lookup_refused", "message_id": email.message_id}
             logger.warning(json.dumps(line | {"error": str(error)[:_ERROR_CHARS]}))
@@ -314,7 +316,7 @@ class Activities:
             email.message_id,
             email.from_address,
             now,
-            since=now - _DAY,
+            since=now - _LIMIT_WINDOW,
             limit=self._settings.auto_reply_daily_limit,
         ):
             return pipeline.AUTO_REPLY_LIMIT_REACHED
@@ -381,13 +383,14 @@ class Activities:
             return None
 
     async def _reserve_notice(self, email: Email) -> str | None:
+        """Count the notice under the sender's daily limit before it is sent; why not, or None."""
         now = self._deps.clock()
         try:
             reserved = await self._deps.store.reserve_notice(
                 email.message_id,
                 email.from_address,
                 now,
-                since=now - _DAY,
+                since=now - _LIMIT_WINDOW,
                 limit=self._settings.notify_daily_limit,
             )
         except PermanentError:  # over-long: the limit cannot be kept for it
@@ -484,23 +487,23 @@ class Activities:
             if request.draft_subject is None or request.draft_body is None:
                 raise PermanentError("the approved request has no reply text")
             template = next((a.template for a in request.actions if a.template is not None), None)
-            if template is None:
-                reply = ReplyDraft(subject=request.draft_subject, body=request.draft_body)
-                mail = pipeline.drafted_reply(email, reply, settings=self._settings)
-                proposal = decided.proposal
-                offered = proposal.alternatives if proposal and request.event is None else []
-                check = partial(self._slot_problem, offered) if offered else None
-                try:
-                    await self._send_once(email.message_id, "drafted_reply", mail, check=check)
-                except _OutdatedError as outdated:
-                    return str(outdated)
+            if template is not None:
+                mail = pipeline.template_reply(
+                    email, decided.decision, template, settings=self._settings
+                )
+                # The settings may have changed while the manager decided: send what was shown.
+                mail = mail.model_copy(update={"body_text": request.draft_body})
+                await self._send_once(email.message_id, "template_reply", mail)
                 return None
-            mail = pipeline.template_reply(
-                email, decided.decision, template, settings=self._settings
-            )
-            # The settings may have changed while the manager decided: send what was shown.
-            mail = mail.model_copy(update={"body_text": request.draft_body})
-            await self._send_once(email.message_id, "template_reply", mail)
+            reply = ReplyDraft(subject=request.draft_subject, body=request.draft_body)
+            mail = pipeline.drafted_reply(email, reply, settings=self._settings)
+            proposal = decided.proposal
+            offered = proposal.alternatives if proposal and request.event is None else []
+            check = partial(self._slot_problem, offered) if offered else None
+            try:
+                await self._send_once(email.message_id, "drafted_reply", mail, check=check)
+            except _OutdatedError as outdated:
+                return str(outdated)
             return None
 
     @activity.defn
@@ -511,14 +514,21 @@ class Activities:
         is recognised. ``actions`` are listed with their result."""
         async with self._step("send_notice", email.message_id, action=kind.value):
             request = await self._request(request_id)
-            mail = await self._notice(request, email, kind, actions)
+            asked = await self._approval_mail(request)
+            mail = pipeline.approval_notice(
+                request, email, kind, actions, asked=asked, settings=self._settings
+            )
             await self._send_once(email.message_id, f"{kind.value}:{request_id}", mail)
 
     # ----------------------------------------------------------------- audit
 
     @activity.defn
     async def write_audit(self, entry: AuditInput) -> None:
-        """Replace the message's audit entry; a later entry always has a later time."""
+        """Replace the message's audit entry.
+
+        The store ignores an entry older than the one it has, and the clocks of two workers
+        can differ, so a later entry is always given a later time.
+        """
         async with self._step(
             "write_audit",
             entry.message_id,
@@ -632,14 +642,6 @@ class Activities:
             settings=self._settings,
         )
 
-    async def _notice(
-        self, request: ApprovalRequest, email: Email, kind: NoticeKind, actions: list[ActionRecord]
-    ) -> OutgoingEmail:
-        asked = await self._approval_mail(request)
-        return pipeline.approval_notice(
-            request, email, kind, actions, asked=asked, settings=self._settings
-        )
-
     async def _approval_mail(self, request: ApprovalRequest) -> Email | None:
         """The approval mail as Gmail stored it, or None when it cannot be found any more."""
         key = ids.ledger_key(request.message_id, _request_action(request))
@@ -692,8 +694,9 @@ class Activities:
         # An unexpected exception may quote anything, so only its type is reported.
         message = str(error) if known else f"unexpected {type(error).__name__}"
         if isinstance(error, CircuitOpenError):
-            # Says why the circuit is open, if this step saw it: heartbeat details survive
-            # from one attempt to the next.
+            # An open circuit hides the failure that opened it. If an earlier attempt of this
+            # step saw that failure, it left it in the heartbeat details, the only state that
+            # one attempt can hand to the next; hand it on again.
             earlier = next((d for d in activity.info().heartbeat_details if d), None)
             if earlier is not None:
                 activity.heartbeat(earlier)
@@ -738,6 +741,14 @@ def _error_type(error: Exception) -> tuple[str, bool]:
             return "EndpointUnavailable", False
         case _:
             return "Transient", False
+
+
+def application_error(error: ActivityError) -> ApplicationError | None:
+    """What the failed activity last raised, also behind a timeout; None when it never did."""
+    cause: BaseException | None = error.cause
+    while cause is not None and not isinstance(cause, ApplicationError):
+        cause = cause.__cause__
+    return cause
 
 
 def _auto_reply_kind(email: Email) -> str:
