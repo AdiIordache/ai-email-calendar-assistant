@@ -200,6 +200,16 @@ MAY_IMPORT: dict[str, set[str]] = {
         "resilience.rules",
     },
     "mcp_server.server": {"config", "mcp_server.tools", "ports"},
+    # Its composition root connects the store and the model: no Google.
+    "mcp_server.__main__": {
+        "config",
+        "logging_setup",
+        "mcp_server",
+        "ports",
+        "store.breakers",
+        "store.postgres",
+        "wiring",
+    },
     "wiring": {"config", "llm.factory", "ports", "resilience"},
     "workflows.deps": ANYTHING,
     "worker": ANYTHING,
