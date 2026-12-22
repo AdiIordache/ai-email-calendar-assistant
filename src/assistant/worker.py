@@ -70,7 +70,6 @@ from assistant.breakers import (
     BreakerStatus,
     BreakerStore,
     CircuitState,
-    PostgresBreakerStore,
 )
 from assistant.config import LLMProvider, Settings
 from assistant.dashboard.metrics import MetricsCache, render_metrics
@@ -84,6 +83,7 @@ from assistant.llm.factory import build_llm_client
 from assistant.logging_setup import JsonFormatter, configure_logging, secret_values, weak_secrets
 from assistant.ports import PermanentError, StateReader, TransientError
 from assistant.resilience import Breakers, GuardedLLM, OnChange, TransitionReason, build_breakers
+from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import Pool, create_pool, database_error
 from assistant.workflows.activities import Activities
 from assistant.workflows.contracts import POLL_SCHEDULE_ID, POLL_WORKFLOW

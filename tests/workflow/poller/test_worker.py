@@ -35,7 +35,6 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from assistant import worker
-from assistant.breakers import MemoryBreakerStore
 from assistant.domain.models import (
     ActionRecord,
     ActionStatus,
@@ -47,6 +46,7 @@ from assistant.domain.models import (
 )
 from assistant.ports import PermanentError, TransientError
 from assistant.resilience import GMAIL, CircuitState, TransitionReason, build_breakers
+from assistant.store.breakers import MemoryBreakerStore
 from assistant.workflows.contracts import POLL_SCHEDULE_ID, POLL_WORKFLOW
 from assistant.workflows.poller import PollOutcome, PollSummary
 from tests.unit.dashboard.builders import approval, audit_entry

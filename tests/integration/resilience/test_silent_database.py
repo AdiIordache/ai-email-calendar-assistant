@@ -10,7 +10,8 @@ from collections.abc import AsyncIterator
 import pytest
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from assistant.resilience import CircuitBreaker, CircuitState, PostgresBreakerStore
+from assistant.resilience import CircuitBreaker, CircuitState
+from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import create_pool
 from tests.unit.resilience.support import POLICY, T0, Dependency, FakeClock, admit, status
 

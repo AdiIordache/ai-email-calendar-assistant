@@ -15,8 +15,8 @@ from assistant.resilience import (
     GuardedCalendar,
     GuardedGmail,
     GuardedLLM,
-    MemoryBreakerStore,
 )
+from assistant.store.breakers import MemoryBreakerStore
 from tests.unit.resilience.support import POLICY, THRESHOLD, FakeClock, fail_times, status
 
 PORTS: list[tuple[type, type]] = [

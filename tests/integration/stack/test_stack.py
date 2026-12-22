@@ -19,7 +19,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
 from assistant import worker
-from assistant.breakers import CALENDAR, GMAIL, LLM, PostgresBreakerStore
+from assistant.breakers import CALENDAR, GMAIL, LLM
 from assistant.config import Settings
 from assistant.domain.models import (
     ActionStatus,
@@ -42,6 +42,7 @@ from assistant.resilience import (
     GuardedLLM,
     build_breakers,
 )
+from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import Pool, PostgresStore
 from assistant.workflows import activities as activity_module
 from assistant.workflows import deps as workflow_deps

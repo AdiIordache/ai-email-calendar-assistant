@@ -37,8 +37,8 @@ from assistant.resilience import (
     CircuitBreaker,
     CircuitOpenError,
     CircuitState,
-    MemoryBreakerStore,
 )
+from assistant.store.breakers import MemoryBreakerStore
 from tests.unit.resilience.support import (
     POLICY,
     RESET,

@@ -20,13 +20,8 @@ from assistant import worker
 from assistant.config import Settings
 from assistant.logging_setup import secret_values
 from assistant.ports import PermanentError, TransientError
-from assistant.resilience import (
-    BreakerPolicy,
-    CircuitState,
-    FailureKind,
-    MemoryBreakerStore,
-    TransitionReason,
-)
+from assistant.resilience import BreakerPolicy, CircuitState, FailureKind, TransitionReason
+from assistant.store.breakers import MemoryBreakerStore
 from tests.unit.pipeline.support import make_settings
 from tests.workflow.test_deps import COMPLETE
 

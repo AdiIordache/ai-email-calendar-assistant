@@ -10,15 +10,10 @@ from bs4 import BeautifulSoup
 from fastapi.testclient import TestClient
 
 import assistant.dashboard.app as dashboard_app
-from assistant.breakers import (
-    BreakerMode,
-    BreakerPolicy,
-    BreakerStatus,
-    FailureKind,
-    MemoryBreakerStore,
-)
+from assistant.breakers import BreakerMode, BreakerPolicy, BreakerStatus, FailureKind
 from assistant.dashboard.app import create_app
 from assistant.ports import PermanentError, TransientError
+from assistant.store.breakers import MemoryBreakerStore
 from assistant.store.memory import MemoryStore
 from tests.unit.dashboard.builders import NOW, FixedClock, settings
 from tests.unit.dashboard.client import html

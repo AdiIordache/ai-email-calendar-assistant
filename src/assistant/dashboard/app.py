@@ -10,7 +10,6 @@ It has no login: it is bound to localhost and reached through an SSH tunnel in t
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -30,7 +29,8 @@ from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
-from assistant.breakers import BreakerStatus, BreakerStore, PostgresBreakerStore
+from assistant.bounded_wait import answer_in_time
+from assistant.breakers import BreakerStatus, BreakerStore
 from assistant.config import Settings, get_settings
 from assistant.dashboard.connections import connections
 from assistant.dashboard.metrics import MetricsCache, render_metrics
@@ -56,6 +56,7 @@ from assistant.dashboard.security import AllowedHosts, SecurityHeaders, security
 from assistant.dashboard.totals import NO_LABEL, WINDOW, is_urgent, summarize
 from assistant.domain.models import ApprovalStatus, AuditEntry, Outcome
 from assistant.ports import AuditReader, PermanentError, StateReader, TransientError
+from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import PostgresStore, create_pool
 from assistant.store.rules import require_key
 
@@ -79,8 +80,6 @@ _HEALTH_TIMEOUT_SECONDS = 2.0
 # How long the overview waits for the breaker states, which are only an extra.
 _BREAKERS_TIMEOUT_SECONDS = 2.0
 _READ = ["GET", "HEAD"]
-# Reads that ran out of time and are still being cancelled.
-_abandoned: set[asyncio.Task[object]] = set()
 
 _ERROR_MESSAGES = {
     404: "There is nothing at this address.",
@@ -290,7 +289,7 @@ async def _overview(request: Request) -> HTMLResponse:
 async def _breaker_states(breakers: BreakerStore) -> dict[str, BreakerStatus] | None:
     """The stored states, or None when they cannot be read: that never breaks the page."""
     try:
-        return await _answer_in_time(breakers.snapshot(), _BREAKERS_TIMEOUT_SECONDS)
+        return await _ask_store(breakers.snapshot(), _BREAKERS_TIMEOUT_SECONDS)
     except Exception as exc:
         logger.warning("breaker states unavailable: %s: %s", type(exc).__name__, exc)
         return None
@@ -393,30 +392,16 @@ async def _list_page(store: AuditReader, query: ListQuery) -> tuple[list[AuditEn
 
 async def _health(request: Request) -> JSONResponse:
     try:
-        await _answer_in_time(_dashboard(request).store.get_cursor(), _HEALTH_TIMEOUT_SECONDS)
+        await _ask_store(_dashboard(request).store.get_cursor(), _HEALTH_TIMEOUT_SECONDS)
     except Exception as exc:  # any failure, expected or not, means not healthy
         logger.warning("health check failed: %s: %s", type(exc).__name__, exc)
         return JSONResponse({"status": "unavailable"}, status_code=503)
     return JSONResponse({"status": "ok"})
 
 
-async def _answer_in_time[T](call: Coroutine[Any, Any, T], limit: float) -> T:
-    """Await ``call`` for at most ``limit`` seconds. Not ``asyncio.timeout``: that waits for
-    the cancelled query to end, which on a stalled server takes psycopg ten seconds more."""
-    task = asyncio.create_task(call)
-    done, _ = await asyncio.wait({task}, timeout=limit)
-    if done:
-        return task.result()
-    _abandoned.add(task)  # the event loop keeps only a weak reference
-    task.add_done_callback(_forget)
-    task.cancel()
-    raise TransientError(f"the store did not answer within {limit} seconds")
-
-
-def _forget(task: asyncio.Task[object]) -> None:
-    _abandoned.discard(task)
-    if not task.cancelled():
-        task.exception()  # read it, or asyncio logs it as never retrieved
+async def _ask_store[T](question: Coroutine[Any, Any, T], seconds: float) -> T:
+    too_late = f"the store did not answer within {seconds} seconds"
+    return await answer_in_time(question, seconds, too_late=too_late)
 
 
 async def _metrics(request: Request) -> Response:

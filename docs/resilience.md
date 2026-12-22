@@ -3,8 +3,8 @@
 The assistant calls three outside systems: Gmail, Google Calendar and a language-model API.
 Each call runs inside a Temporal activity. Three layers keep an outage of one of them from
 turning into lost mail or a storm of requests. The code is `src/assistant/resilience.py`;
-the breaker state and its stores are in
-`src/assistant/breakers.py`; the research behind the choices is summarised at the end.
+the rules of the breakers are in `src/assistant/breakers.py`, the stores of their state in
+`src/assistant/store/breakers.py`; the research behind the choices is summarised at the end.
 
 ## The three layers
 

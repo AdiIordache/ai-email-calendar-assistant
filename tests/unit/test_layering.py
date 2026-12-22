@@ -28,6 +28,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     "domain.models": set(),
     "ports": {"domain.models"},
     "http_errors": set(),
+    "bounded_wait": {"ports"},
     "logging_setup": {"config", "ports"},
     # The rules. No I/O, no adapter.
     "domain": {"config", "domain", "ports"},
@@ -40,9 +41,9 @@ MAY_IMPORT: dict[str, set[str]] = {
     "store": {"config", "domain", "ports", "store"},
     "store.rules": {"ports"},  # what both stores accept: no PostgreSQL
     "store.memory": {"domain", "ports", "store.rules"},
-    # The circuit breakers: their state with its two stores, one of them on PostgreSQL, then the
-    # guards around the ports.
-    "breakers": {"config", "ports", "store"},
+    "store.breakers": {"bounded_wait", "breakers", "ports", "store.postgres", "store.rules"},
+    # The circuit breakers: their rules, then the guards around the ports.
+    "breakers": {"config"},
     "resilience": {"breakers", "config", "domain", "ports"},
     # Temporal. The workflows decide the order of the steps, the activities do them through ports.
     "workflows": set(),  # a new module here needs a row of its own
@@ -75,7 +76,15 @@ MAY_IMPORT: dict[str, set[str]] = {
     # The dashboard reads the store and the breaker states: no Google, no model, no Temporal.
     "dashboard": {"breakers", "config", "dashboard", "domain", "ports", "store.rules"},
     # The composition roots. The dashboard's connects only the store.
-    "dashboard.app": {"breakers", "config", "dashboard", "domain", "ports", "store"},
+    "dashboard.app": {
+        "bounded_wait",
+        "breakers",
+        "config",
+        "dashboard",
+        "domain",
+        "ports",
+        "store",
+    },
     "workflows.deps": ANYTHING,
     "worker": ANYTHING,
 }
@@ -86,6 +95,7 @@ EXCEPTIONS: dict[tuple[str, str], str] = {
         "build_resilient_llm is wiring: it builds the primary and the fallback model. Its place "
         "is workflows.deps"
     ),
+    ("resilience", "store.breakers"): "the old address of the breaker stores, for workflows.deps",
     ("workflows.activities", "llm.bridge"): (
         "one constant, the wait of the development bridge, from which the time limit of a model "
         "step is computed"

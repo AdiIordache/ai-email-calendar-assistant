@@ -13,11 +13,11 @@ from assistant.resilience import (
     CircuitState,
     FailoverLLM,
     GuardedLLM,
-    MemoryBreakerStore,
     TransitionReason,
     build_breakers,
     build_resilient_llm,
 )
+from assistant.store.breakers import MemoryBreakerStore
 from tests.unit.resilience.support import FakeClock, fail_times
 from tests.unit.resilience.test_failover import REQUEST, FakeModel
 
