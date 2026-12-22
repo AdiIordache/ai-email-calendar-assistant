@@ -21,7 +21,8 @@ from psycopg.rows import dict_row
 
 from assistant.config import Settings
 from assistant.ports import TransientError
-from assistant.store.postgres import Pool, database_error, require_aware, require_text
+from assistant.store.postgres import Pool, database_error
+from assistant.store.rules import require_aware, require_text
 
 # A wait the server asks for (Retry-After) is honoured up to this long.
 SERVER_WAIT_CAP_SECONDS = 3600.0

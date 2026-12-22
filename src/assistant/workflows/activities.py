@@ -63,7 +63,7 @@ from assistant.resilience import (
     activity_retry_policy,
     retry_schedule,
 )
-from assistant.store.postgres import as_utc, require_aware
+from assistant.store.rules import as_utc, require_aware
 
 if TYPE_CHECKING:
     from assistant.workflows.deps import Deps

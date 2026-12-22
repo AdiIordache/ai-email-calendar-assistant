@@ -56,7 +56,8 @@ from assistant.dashboard.security import AllowedHosts, SecurityHeaders, security
 from assistant.dashboard.totals import NO_LABEL, WINDOW, is_urgent, summarize
 from assistant.domain.models import ApprovalStatus, AuditEntry, Outcome
 from assistant.ports import PermanentError, Store, TransientError
-from assistant.store.postgres import PostgresStore, create_pool, require_key
+from assistant.store.postgres import PostgresStore, create_pool
+from assistant.store.rules import require_key
 
 logger = logging.getLogger(__name__)
 
