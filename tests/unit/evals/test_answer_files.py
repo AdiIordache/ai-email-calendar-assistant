@@ -264,6 +264,16 @@ async def test_perfect_answer_files_give_the_same_grades_as_a_direct_run(tmp_pat
     assert {run.usage.model for run in imported if run.usage} == {"tier-1"}
 
 
+async def test_half_an_emoji_in_an_answer_file_does_not_cost_the_case(tmp_path: Path) -> None:
+    path = tmp_path / "a.answer.json"
+    path.write_text(json.dumps(perfect_answer(case(1)) | {"summary": "party \ud83c"}), "utf-8")
+
+    run = await _import(path)
+
+    assert run.error is None
+    run.model_dump_json()
+
+
 def _valid() -> str:
     return json.dumps(perfect_answer(case(1)))
 

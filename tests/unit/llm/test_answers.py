@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -102,10 +103,15 @@ def test_validate_response_picks_the_model_by_schema_name() -> None:
         validate_response("Unknown", {})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="known limit: half of an emoji (an unpaired surrogate) passes validation, but the "
-    "result of the step cannot be written as JSON, so each retry pays for the model call again",
-)
 def test_an_accepted_answer_can_be_written_as_json() -> None:
-    parse_classification(_response(_classification(summary="party \ud83c"))).model_dump_json()
+    """Half of an emoji (an unpaired surrogate) is valid JSON, but no text can hold it."""
+    answer = parse_classification(_response(_classification(summary="party \ud83c")))
+
+    assert answer.summary == "party \ufffd"
+    answer.model_dump_json()
+
+
+def test_a_whole_emoji_is_kept() -> None:
+    draft = parse_draft(_response({"subject": "s", "body": json.loads(r'"\ud83c\udf89"')}))
+
+    assert draft.body == "\U0001f389"
