@@ -16,7 +16,12 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from assistant.domain.models import ActionStatus, ActionType, ApprovalVerdict, Outcome
-from assistant.ports import EndpointUnavailableError, PermanentError, TransientError
+from assistant.ports import (
+    EndpointProblem,
+    EndpointUnavailableError,
+    PermanentError,
+    TransientError,
+)
 from assistant.resilience import BreakerPolicy, CircuitBreaker, GuardedLLM
 from assistant.store.breakers import MemoryBreakerStore
 from assistant.store.memory import MemoryStore
@@ -87,7 +92,7 @@ async def test_no_secret_or_content_reaches_the_logs_the_ledger_or_the_audit(
 @pytest.mark.parametrize(
     ("error", "why"),
     [
-        (EndpointUnavailableError(f"HTTP 401: API key rejected {LEAK}"), "authentication"),
+        (EndpointUnavailableError(LEAK, problem=EndpointProblem.AUTHENTICATION), "authentication"),
         (TransientError(f"HTTP 503: {LEAK} {BODY}"), "5 failures in a row"),
         (TransientError(f"HTTP 429: {LEAK}", retry_after_seconds=3600), "asked to wait"),
     ],

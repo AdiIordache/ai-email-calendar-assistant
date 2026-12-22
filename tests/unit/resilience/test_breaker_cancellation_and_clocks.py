@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from assistant.ports import EndpointUnavailableError, TransientError
+from assistant.ports import EndpointProblem, EndpointUnavailableError, TransientError
 from assistant.resilience import (
     Admission,
     BreakerMode,
@@ -309,7 +309,7 @@ async def test_51_a_small_clock_difference_leaves_a_fresh_lease_alone(
         (TransientError("secret words", retry_after_seconds=30), 1, "asked to wait 30 s"),
         (EndpointUnavailableError("secret words"), 1, "endpoint unavailable"),
         (
-            EndpointUnavailableError("openai: HTTP 401: API key rejected"),
+            EndpointUnavailableError("secret words", problem=EndpointProblem.AUTHENTICATION),
             1,
             "endpoint unavailable: authentication",
         ),

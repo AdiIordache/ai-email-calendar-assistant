@@ -53,6 +53,7 @@ from assistant.domain.models import (
 from assistant.ports import (
     CalendarPort,
     ContentRefusedError,
+    EndpointProblem,
     EndpointUnavailableError,
     GmailPort,
     LLMClient,
@@ -389,25 +390,11 @@ def _failure_kind(error: Exception) -> tuple[FailureKind, float]:
     return FailureKind.TRANSIENT, 0.0
 
 
-# Words in our own adapters' endpoint errors, and what they mean for the person who has to
-# act. Only the meaning is ever stored or shown, never the text of the error.
-_ENDPOINT_PROBLEMS = (
-    ("quota", "quota exhausted"),
-    ("billing", "billing"),
-    ("key rejected", "authentication"),
-    ("oauth error", "authentication"),
-    ("refresh token", "authentication"),
-    ("http 401", "authentication"),
-    ("deployment not found", "model or deployment not found"),
-    ("access denied", "access denied"),
-)
-
-
 def endpoint_problem(error: EndpointUnavailableError) -> str:
-    """Why an endpoint is unavailable, in a few words of our own."""
-    text = str(error).lower()
-    problem = next((meaning for words, meaning in _ENDPOINT_PROBLEMS if words in text), None)
-    return ENDPOINT_UNAVAILABLE if problem is None else f"{ENDPOINT_UNAVAILABLE}: {problem}"
+    """Why an endpoint is unavailable, as it is stored and shown: never the text of the error."""
+    if error.problem is EndpointProblem.UNKNOWN:
+        return ENDPOINT_UNAVAILABLE
+    return f"{ENDPOINT_UNAVAILABLE}: {error.problem}"
 
 
 # ---------------------------------------------------------------------------- guarded ports

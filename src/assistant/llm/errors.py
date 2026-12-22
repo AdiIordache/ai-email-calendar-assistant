@@ -15,18 +15,25 @@ from collections.abc import Mapping
 from assistant.http_errors import retry_after_seconds
 from assistant.ports import (
     ContentRefusedError,
+    EndpointProblem,
     EndpointUnavailableError,
     PermanentError,
     TransientError,
 )
 
-KEY_REJECTED = "API key rejected"
-BILLING = "billing problem on the account"
-PERMISSION = "access denied for this key"
-NOT_FOUND = "model or deployment not found"
-QUOTA = "quota or spend limit exhausted"
-
-_NEEDS_A_PERSON = {401: KEY_REJECTED, 402: BILLING, 403: PERMISSION, 404: NOT_FOUND}
+_NEEDS_A_PERSON = {
+    401: EndpointProblem.AUTHENTICATION,
+    402: EndpointProblem.BILLING,
+    403: EndpointProblem.ACCESS_DENIED,
+    404: EndpointProblem.MODEL_NOT_FOUND,
+}
+# How the message of the error names the problem, where that says more than the problem's own words.
+_IN_THE_MESSAGE = {
+    EndpointProblem.AUTHENTICATION: "API key rejected",
+    EndpointProblem.BILLING: "billing problem on the account",
+    EndpointProblem.ACCESS_DENIED: "access denied for this key",
+    EndpointProblem.QUOTA_EXHAUSTED: "quota or spend limit exhausted",
+}
 
 _MAX_PROVIDER_TEXT = 300
 
@@ -37,7 +44,7 @@ def status_error(
     message: str,
     headers: Mapping[str, str],
     *,
-    problem: str | None = None,
+    problem: EndpointProblem | None = None,
     refused: bool = False,
 ) -> PermanentError | TransientError:
     """The error for an HTTP error response; ``problem`` and ``refused`` are what the adapter
@@ -48,7 +55,9 @@ def status_error(
     wait = retry_after_seconds(headers)
     if problem:
         return EndpointUnavailableError(
-            f"{provider}: HTTP {status}: {problem}", retry_after_seconds=wait
+            f"{provider}: HTTP {status}: {_IN_THE_MESSAGE.get(problem, problem)}",
+            problem=problem,
+            retry_after_seconds=wait,
         )
     text = f"{provider}: HTTP {status}: {provider_text(message)}"
     if _is_transient_status(status):

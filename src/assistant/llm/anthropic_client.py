@@ -18,8 +18,13 @@ from anthropic.types import Message, TextBlock
 
 from assistant.domain.models import LLMRequest, LLMResponse, ModelUsage
 from assistant.llm.adapter_rules import output_token_ceiling, parse_json_object
-from assistant.llm.errors import QUOTA, provider_text, status_error
-from assistant.ports import ContentRefusedError, PermanentError, TransientError
+from assistant.llm.errors import provider_text, status_error
+from assistant.ports import (
+    ContentRefusedError,
+    EndpointProblem,
+    PermanentError,
+    TransientError,
+)
 
 PROVIDER = "anthropic"
 # The monthly spend cap has an error code (429). A spend limit the organization set itself
@@ -98,13 +103,13 @@ class AnthropicLLMClient:
         )
 
 
-def _problem(exc: anthropic.APIStatusError) -> str | None:
+def _problem(exc: anthropic.APIStatusError) -> EndpointProblem | None:
     """An exhausted spend cap or spend limit, which only a person can lift."""
     text = exc.api_message or (exc.body if isinstance(exc.body, str) else "")
     if exc.status_code == 429 and exc.error_code == SPEND_CAP_CODE:
-        return QUOTA
+        return EndpointProblem.QUOTA_EXHAUSTED
     if exc.status_code in (400, 429) and _SPEND_LIMIT.search(text):
-        return QUOTA
+        return EndpointProblem.QUOTA_EXHAUSTED
     return None
 
 

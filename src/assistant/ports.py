@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from contextlib import AbstractAsyncContextManager
 from datetime import datetime
+from enum import StrEnum
 from typing import Any, Protocol
 
 from assistant.domain.models import (
@@ -74,10 +75,33 @@ class TransientError(Exception):
         self.retry_after_seconds = retry_after_seconds
 
 
+class EndpointProblem(StrEnum):
+    """What a person has to repair at an endpoint. The values are stored and shown as they are."""
+
+    AUTHENTICATION = "authentication"
+    ACCESS_DENIED = "access denied"
+    API_NOT_ENABLED = "API not enabled"
+    MODEL_NOT_FOUND = "model or deployment not found"
+    QUOTA_EXHAUSTED = "quota exhausted"
+    BILLING = "billing"
+    UNKNOWN = "unknown"
+
+
 class EndpointUnavailableError(TransientError):
-    """The endpoint will fail every request until a person fixes it: a rejected key, a missing
-    model or deployment, an exhausted quota or spend limit. Retried and failed over like any
-    transient error, but the circuit for that endpoint opens at once and for longer."""
+    """The endpoint will fail every request until a person fixes it. Retried and failed over like
+    any transient error, but the circuit for that endpoint opens at once and for longer.
+
+    ``problem`` is all of the error that is stored and shown; the message may quote the provider.
+    """
+
+    def __init__(
+        self,
+        *args: object,
+        problem: EndpointProblem = EndpointProblem.UNKNOWN,
+        retry_after_seconds: float | None = None,
+    ) -> None:
+        super().__init__(*args, retry_after_seconds=retry_after_seconds)
+        self.problem = problem
 
 
 class RecentMessages(NewMessages):
