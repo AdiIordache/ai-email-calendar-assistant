@@ -9,10 +9,9 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from assistant.domain.characters import CONTROL_FORMAT_AND_SURROGATE
 from assistant.domain.models import Language, TemplateId
 
-# Control, invisible-format (zero-width, bidi, tag) and lone-surrogate characters.
-_INVISIBLE = frozenset({"Cc", "Cf", "Cs"})
 # Fillers that render blank but are not whitespace: Hangul fillers and the blank braille cell.
 _BLANK_LOOKING = frozenset("\u115f\u1160\u2800\u3164\uffa0")
 # Re:, Re[2]:, AW: (German), Antw:/Antwort: (Dutch, German), SV: (Nordic) and the
@@ -73,12 +72,12 @@ def single_line(text: str) -> str:
     Used wherever outside text is shown inside our own text, so it can never start a
     line of its own or hide characters from the reader.
     """
-    kept = (
-        " " if ch.isspace() else ch
-        for ch in text
-        if ch.isspace() or (unicodedata.category(ch) not in _INVISIBLE and ch not in _BLANK_LOOKING)
-    )
+    kept = (" " if ch.isspace() else ch for ch in text if ch.isspace() or not _is_invisible(ch))
     return " ".join("".join(kept).split())
+
+
+def _is_invisible(ch: str) -> bool:
+    return unicodedata.category(ch) in CONTROL_FORMAT_AND_SURROGATE or ch in _BLANK_LOOKING
 
 
 def defang_links(text: str, *, strict: bool) -> str:

@@ -8,7 +8,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from assistant.mail.parse import strip_quoted_reply
+from assistant.mail.quotes import strip_quoted_reply
 from assistant.ports import PermanentError
 
 from ._signal_support import signals_of

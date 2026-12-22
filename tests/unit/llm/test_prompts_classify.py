@@ -10,8 +10,9 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from assistant.domain.models import AuthResult, Classification, Link, LLMRequest, PrimaryLabel
-from assistant.llm.prompts import LEFT_MARK, PROMPT_VERSION, RIGHT_MARK, build_classify_request
+from assistant.llm.prompts import PROMPT_VERSION, build_classify_request
 from assistant.llm.schema import strict_json_schema
+from assistant.llm.untrusted import LEFT_MARK, RIGHT_MARK
 from assistant.ports import PermanentError
 from tests.unit.llm.builders import make_email, make_signals
 

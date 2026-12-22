@@ -76,7 +76,6 @@ def apply_guardrails(
         language=classification.language,
         reply_kind=reply_kind,
         needs_review=classification.confidence is Confidence.LOW,
-        replies_blocked=bool(block_reasons),
         block_reasons=block_reasons,
         overrides=overrides,
         summary=classification.summary,

@@ -9,7 +9,8 @@ import pytest
 
 from assistant.domain.models import Decision, DraftPurpose, Language, Link, PrimaryLabel, ReplyKind
 from assistant.llm.bridge import request_id
-from assistant.llm.prompts import LEFT_MARK, RIGHT_MARK, build_classify_request, build_draft_request
+from assistant.llm.prompts import build_classify_request, build_draft_request
+from assistant.llm.untrusted import LEFT_MARK, RIGHT_MARK
 from tests.unit.llm.builders import make_email, make_signals
 
 # Characters that read as an angle bracket: fullwidth and small forms (NFKC-equal to < and >),

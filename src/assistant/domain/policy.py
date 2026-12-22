@@ -141,7 +141,7 @@ def _template_reply(decision: Decision, config: PolicyConfig) -> Action | None:
     template = _template_for(decision)
     if template is None:
         return None
-    if decision.replies_blocked or decision.block_reasons or decision.needs_review:
+    if decision.replies_blocked or decision.needs_review:
         return None
     mode = (
         config.sales_decline_mode

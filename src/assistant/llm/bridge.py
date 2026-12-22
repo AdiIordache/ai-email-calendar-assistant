@@ -22,8 +22,8 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from assistant.domain.models import LLMRequest, LLMResponse, ModelUsage
-from assistant.llm.prompts import validate_response
-from assistant.llm.schema import provider_text
+from assistant.llm.answers import validate_response
+from assistant.llm.errors import provider_text
 from assistant.ports import PermanentError, TransientError
 
 PROVIDER = "bridge"

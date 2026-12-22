@@ -77,7 +77,7 @@ def signal_sets() -> st.SearchStrategy[Signals]:
 
 
 def decisions() -> st.SearchStrategy[Decision]:
-    """Decisions with every flag drawn independently, including inconsistent ones."""
+    """Decisions with every flag drawn independently, including unlikely combinations."""
     return st.builds(
         Decision,
         primary_label=st.sampled_from(PrimaryLabel),
@@ -86,7 +86,6 @@ def decisions() -> st.SearchStrategy[Decision]:
         language=st.sampled_from(Language),
         reply_kind=st.sampled_from(ReplyKind),
         needs_review=st.booleans(),
-        replies_blocked=st.booleans(),
         block_reasons=st.lists(st.sampled_from(ALL_BLOCK_REASONS), unique=True),
         meeting=meetings,
     )

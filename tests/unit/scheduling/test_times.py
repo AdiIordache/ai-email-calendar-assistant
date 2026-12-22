@@ -9,7 +9,11 @@ import pytest
 
 from assistant.config import SchedulingConfig
 from assistant.domain.models import MeetingDetails, ProposedTime, TimeSlot
-from assistant.scheduling.times import resolve_proposed_times
+from assistant.scheduling.times import (
+    MAX_DURATION_MINUTES,
+    MIN_DURATION_MINUTES,
+    resolve_proposed_times,
+)
 
 BERLIN = ZoneInfo("Europe/Berlin")
 NEW_YORK = ZoneInfo("America/New_York")
@@ -238,6 +242,15 @@ def test_an_implausible_meeting_duration_falls_back_to_the_default(minutes: int)
     slot = only_slot(proposed("2026-03-10T09:00"), duration=minutes)
 
     assert slot.end == datetime(2026, 3, 10, 9, 30, tzinfo=BERLIN)
+
+
+def test_the_configuration_has_the_same_bounds_for_the_default_length() -> None:
+    """``config.py`` writes its two numbers out: this fails when only one place is changed."""
+    for minutes in (MIN_DURATION_MINUTES, MAX_DURATION_MINUTES):
+        SchedulingConfig(default_meeting_minutes=minutes)
+    for minutes in (MIN_DURATION_MINUTES - 1, MAX_DURATION_MINUTES + 1):
+        with pytest.raises(ValueError, match="DEFAULT_MEETING_MINUTES"):
+            SchedulingConfig(default_meeting_minutes=minutes)
 
 
 @pytest.mark.parametrize("end_local", ["2026-03-10T10:00", "2026-03-10T09:00"])

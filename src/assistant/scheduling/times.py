@@ -15,18 +15,16 @@ from functools import cache
 from zoneinfo import ZoneInfo, available_timezones
 
 from assistant.config import SchedulingConfig
+from assistant.domain.characters import CONTROL_AND_FORMAT
 from assistant.domain.models import MeetingDetails, ProposedTime, TimeSlot
 from assistant.domain.weekdays import WEEKDAY_NAMES
 
-# The bounds SchedulingConfig also sets for the default meeting length.
+# SchedulingConfig has the same bounds for the default length; a test keeps the two equal.
 MIN_DURATION_MINUTES = 5
 MAX_DURATION_MINUTES = 480
 MAX_PROPOSALS = 10  # an email proposing more is noise or an attack; the rest get one note
 HORIZON = timedelta(days=365)  # later starts are more likely a misread year than a plan
 NOTE_PHRASE_LIMIT = 80
-# Control (escape sequences, NUL) and format characters (bidi overrides, zero-width spaces)
-# could hide or reorder text in a note the manager reads.
-_HIDDEN = frozenset({"Cc", "Cf"})
 
 _LOCAL_TIME = re.compile(r"\s*(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?\s*")
 _OFFSET = re.compile(r"(?:(?:UTC|GMT)\s*)?([+\-\u2212])\s*(\d{1,2})(?::?(\d{2}))?", re.IGNORECASE)
@@ -387,7 +385,10 @@ def _zone_label(zone: tzinfo) -> str:
 
 def _quote(text: str) -> str:
     """``text`` in single quotes for a note: one line, no hidden characters, capped in length."""
-    visible = "".join(c for c in text if c.isspace() or unicodedata.category(c) not in _HIDDEN)
+    # Control and format characters could hide or reorder text in a note the manager reads.
+    visible = "".join(
+        c for c in text if c.isspace() or unicodedata.category(c) not in CONTROL_AND_FORMAT
+    )
     collapsed = " ".join(visible.split())
     if len(collapsed) > NOTE_PHRASE_LIMIT:
         collapsed = collapsed[: NOTE_PHRASE_LIMIT - 1] + "\u2026"

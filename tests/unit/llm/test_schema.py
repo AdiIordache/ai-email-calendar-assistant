@@ -8,7 +8,8 @@ import pytest
 from pydantic import BaseModel, Field
 
 from assistant.domain.models import Classification, ReplyDraft
-from assistant.llm.schema import normalize_enum_case, strict_json_schema
+from assistant.llm.answers import normalize_enum_case
+from assistant.llm.schema import strict_json_schema
 from assistant.ports import PermanentError
 
 _FORBIDDEN_KEYWORDS = {

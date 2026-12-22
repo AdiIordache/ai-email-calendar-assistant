@@ -13,7 +13,7 @@ from assistant.domain.models import (
     PrimaryLabel,
     ReplyDraft,
 )
-from assistant.llm.prompts import parse_classification, parse_draft, validate_response
+from assistant.llm.answers import parse_classification, parse_draft, validate_response
 from assistant.ports import PermanentError
 
 

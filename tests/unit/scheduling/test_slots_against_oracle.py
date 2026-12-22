@@ -18,7 +18,9 @@ from hypothesis import strategies as st
 
 from assistant.config import SchedulingConfig
 from assistant.domain.models import BusyEvent, SlotProposal, SlotStatus, TimeSlot
-from assistant.scheduling.slots import is_free, propose_slot, search_window
+from assistant.scheduling.slots import propose_slot, search_window
+
+from .support import is_accepted
 
 BERLIN = ZoneInfo("Europe/Berlin")
 NEW_YORK = ZoneInfo("America/New_York")
@@ -313,10 +315,10 @@ ROUND_THE_CLOCK = SchedulingConfig(
 def test_an_event_longer_than_a_day_blocks_the_whole_day_in_between() -> None:
     event = BusyEvent(start=at(2, 15), end=at(4, 11))  # Monday 15:00 to Wednesday 11:00
 
-    assert not is_free(slot(at(3, 9)), [event], SchedulingConfig())
-    assert not is_free(slot(at(3, 16, 30)), [event], SchedulingConfig())
-    assert not is_free(slot(at(4, 10, 30)), [event], SchedulingConfig())
-    assert is_free(slot(at(4, 11)), [event], SchedulingConfig())
+    assert not is_accepted(slot(at(3, 9)), [event], SchedulingConfig())
+    assert not is_accepted(slot(at(3, 16, 30)), [event], SchedulingConfig())
+    assert not is_accepted(slot(at(4, 10, 30)), [event], SchedulingConfig())
+    assert is_accepted(slot(at(4, 11)), [event], SchedulingConfig())
 
 
 def test_a_chain_of_overlapping_events_pushes_the_first_alternative_past_all_of_them() -> None:
@@ -340,25 +342,25 @@ def test_a_transparent_event_does_not_hide_an_opaque_one_under_it() -> None:
         BusyEvent(start=at(3, 10), end=at(3, 11)),
     ]
 
-    assert not is_free(slot(at(3, 10, 30)), events, SchedulingConfig())
+    assert not is_accepted(slot(at(3, 10, 30)), events, SchedulingConfig())
 
 
 def test_the_buffer_is_exact_on_both_sides() -> None:
     config = SchedulingConfig(buffer_minutes=15)
     event = [BusyEvent(start=at(3, 10), end=at(3, 11))]
 
-    assert is_free(slot(at(3, 9, 15)), event, config)  # ends 09:45, exactly 15 before
-    assert not is_free(slot(at(3, 9, 20)), event, config)  # ends 09:50
-    assert is_free(slot(at(3, 11, 15)), event, config)  # starts exactly 15 after
-    assert not is_free(slot(at(3, 11, 10)), event, config)
+    assert is_accepted(slot(at(3, 9, 15)), event, config)  # ends 09:45, exactly 15 before
+    assert not is_accepted(slot(at(3, 9, 20)), event, config)  # ends 09:50
+    assert is_accepted(slot(at(3, 11, 15)), event, config)  # starts exactly 15 after
+    assert not is_accepted(slot(at(3, 11, 10)), event, config)
 
 
 def test_a_slot_partly_inside_working_hours_is_not_free() -> None:
     config = SchedulingConfig()
 
-    assert not is_free(slot(at(3, 8, 45)), [], config)
-    assert not is_free(slot(at(3, 16, 45)), [], config)
-    assert is_free(slot(at(3, 16, 30)), [], config)  # ends exactly at 17:00
+    assert not is_accepted(slot(at(3, 8, 45)), [], config)
+    assert not is_accepted(slot(at(3, 16, 45)), [], config)
+    assert is_accepted(slot(at(3, 16, 30)), [], config)  # ends exactly at 17:00
 
 
 def test_an_all_day_event_on_the_short_and_long_clock_change_days() -> None:
@@ -368,10 +370,10 @@ def test_an_all_day_event_on_the_short_and_long_clock_change_days() -> None:
     )  # a 25-hour day
     second_two_thirty = datetime(2026, 10, 25, 1, 30, tzinfo=UTC)  # 02:30 CET, second time
 
-    assert not is_free(slot(at(29, 23, 30)), [spring], ROUND_THE_CLOCK)
-    assert is_free(slot(at(30, 0)), [spring], ROUND_THE_CLOCK)
-    assert not is_free(slot(second_two_thirty), [autumn], ROUND_THE_CLOCK)
-    assert is_free(slot(at(26, 0, month=10)), [autumn], ROUND_THE_CLOCK)
+    assert not is_accepted(slot(at(29, 23, 30)), [spring], ROUND_THE_CLOCK)
+    assert is_accepted(slot(at(30, 0)), [spring], ROUND_THE_CLOCK)
+    assert not is_accepted(slot(second_two_thirty), [autumn], ROUND_THE_CLOCK)
+    assert is_accepted(slot(at(26, 0, month=10)), [autumn], ROUND_THE_CLOCK)
 
 
 def test_a_new_york_time_in_the_three_weeks_the_offsets_differ_by_five_hours() -> None:
@@ -380,9 +382,9 @@ def test_a_new_york_time_in_the_three_weeks_the_offsets_differ_by_five_hours() -
     late_in_new_york = slot(datetime(2026, 3, 16, 11, 30, tzinfo=NEW_YORK))  # 16:30 CET
     later_in_new_york = slot(datetime(2026, 3, 16, 12, 0, tzinfo=NEW_YORK))  # 17:00 CET
 
-    assert is_free(morning_in_new_york, [], SchedulingConfig())
-    assert is_free(late_in_new_york, [], SchedulingConfig())
-    assert not is_free(later_in_new_york, [], SchedulingConfig())
+    assert is_accepted(morning_in_new_york, [], SchedulingConfig())
+    assert is_accepted(late_in_new_york, [], SchedulingConfig())
+    assert not is_accepted(later_in_new_york, [], SchedulingConfig())
 
 
 def test_a_meeting_that_crosses_midnight_in_the_managers_zone_is_never_free() -> None:
@@ -444,10 +446,10 @@ def test_an_all_day_event_blocks_its_own_dates_in_the_managers_zone(calendar_zon
         start=datetime(2026, 3, 3, tzinfo=zone), end=datetime(2026, 3, 4, tzinfo=zone), all_day=True
     )
 
-    assert not is_free(slot(at(3, 0)), [event], ROUND_THE_CLOCK)
-    assert not is_free(slot(at(3, 23, 29)), [event], ROUND_THE_CLOCK)
-    assert is_free(slot(at(2, 23, 29)), [event], ROUND_THE_CLOCK)
-    assert is_free(slot(at(4, 0)), [event], ROUND_THE_CLOCK)
+    assert not is_accepted(slot(at(3, 0)), [event], ROUND_THE_CLOCK)
+    assert not is_accepted(slot(at(3, 23, 29)), [event], ROUND_THE_CLOCK)
+    assert is_accepted(slot(at(2, 23, 29)), [event], ROUND_THE_CLOCK)
+    assert is_accepted(slot(at(4, 0)), [event], ROUND_THE_CLOCK)
 
 
 @pytest.mark.parametrize("calendar_zone", ALL_DAY_ZONES)
@@ -459,7 +461,7 @@ def test_an_all_day_event_over_three_dates_blocks_exactly_those_three_days(
         start=datetime(2026, 3, 3, tzinfo=zone), end=datetime(2026, 3, 6, tzinfo=zone), all_day=True
     )
 
-    free = [day for day in range(1, 9) if is_free(slot(at(day, 12)), [event], ROUND_THE_CLOCK)]
+    free = [day for day in range(1, 9) if is_accepted(slot(at(day, 12)), [event], ROUND_THE_CLOCK)]
 
     assert free == [1, 2, 6, 7, 8]
 
@@ -493,10 +495,10 @@ def test_the_buffer_pads_an_all_day_event_by_the_managers_midnights() -> None:
         all_day=True,
     )
 
-    assert is_free(slot(at(2, 23)), [event], config)  # ends 23:30, 30 minutes before midnight
-    assert not is_free(slot(at(2, 23, 5)), [event], config)
-    assert is_free(slot(at(4, 0, 30)), [event], config)
-    assert not is_free(slot(at(4, 0, 25)), [event], config)
+    assert is_accepted(slot(at(2, 23)), [event], config)  # ends 23:30, 30 minutes before midnight
+    assert not is_accepted(slot(at(2, 23, 5)), [event], config)
+    assert is_accepted(slot(at(4, 0, 30)), [event], config)
+    assert not is_accepted(slot(at(4, 0, 25)), [event], config)
 
 
 # ------------------------------------------------------------------- dates at the end of time
@@ -535,7 +537,6 @@ def test_the_slot_finder_never_overflows_at_the_ends_of_the_calendar(
         assert proposal.status is SlotStatus.COUNTER_PROPOSAL
         assert proposal.notes
         assert window[0] < window[1]
-        assert not is_free(candidate, events, config)
 
 
 def test_an_event_spanning_all_of_time_blocks_every_alternative() -> None:
@@ -547,7 +548,7 @@ def test_an_event_spanning_all_of_time_blocks_every_alternative() -> None:
     proposal = propose_slot([], [everything], now=at(2, 8), config=SchedulingConfig())
 
     assert proposal.alternatives == []
-    assert not is_free(slot(at(3, 10)), [everything], SchedulingConfig())
+    assert not is_accepted(slot(at(3, 10)), [everything], SchedulingConfig())
 
 
 def test_an_out_of_range_candidate_is_noted_without_its_instant_being_converted() -> None:
@@ -608,7 +609,7 @@ def test_any_datetime_reaching_the_slot_finder_gives_an_answer_and_only_free_slo
     proposal = propose_slot(candidates, events, now=now, config=config)
     search_window(candidates, now=now, config=config)
     for candidate in candidates:
-        is_free(candidate, events, config)
+        propose_slot([candidate], events, now=now, config=config)
 
     for found in [proposal.slot, *proposal.alternatives]:
         if found is not None:

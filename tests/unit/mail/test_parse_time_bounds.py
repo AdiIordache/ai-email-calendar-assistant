@@ -12,7 +12,7 @@ from collections.abc import Callable
 import pytest
 
 from assistant.domain.models import Link
-from assistant.mail.parse import strip_quoted_reply
+from assistant.mail.quotes import strip_quoted_reply
 
 from ._support import parse
 

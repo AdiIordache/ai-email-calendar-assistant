@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from assistant.domain.characters import FORMAT
 from assistant.domain.guardrails import (
     DMARC_FAIL,
     REPLY_TO_MISMATCH,
@@ -117,7 +118,7 @@ def parse_verdict(body_text: str) -> ApprovalVerdict:
 def _without_format_characters(text: str) -> str:
     if text.isascii():  # no format characters below U+0080
         return text
-    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    return "".join(ch for ch in text if unicodedata.category(ch) not in FORMAT)
 
 
 def approval_subject(token: str, original_subject: str) -> str:
