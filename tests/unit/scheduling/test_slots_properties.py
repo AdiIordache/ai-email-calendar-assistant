@@ -11,7 +11,9 @@ from hypothesis import strategies as st
 
 from assistant.config import SchedulingConfig
 from assistant.domain.models import BusyEvent, SlotProposal, SlotStatus, TimeSlot
-from assistant.scheduling.slots import is_free, propose_slot, search_window
+from assistant.scheduling.slots import propose_slot, search_window
+
+from .support import is_accepted
 
 BERLIN = ZoneInfo("Europe/Berlin")
 INPUT_ZONES: list[tzinfo] = [
@@ -147,7 +149,7 @@ def check_slots_are_valid(scenario: Scenario, proposal: SlotProposal) -> None:
     """Free, after now, in order, never overlapping, on the half-hour grid, the right length."""
     zone = ZoneInfo(scenario.config.timezone)
     for timeslot in returned_slots(proposal):
-        assert is_free(timeslot, scenario.busy, scenario.config)
+        assert is_accepted(timeslot, scenario.busy, scenario.config)
         assert utc(timeslot.start) > utc(scenario.now)
         assert utc(timeslot.end) > utc(timeslot.start)
 
@@ -189,7 +191,7 @@ def test_the_first_usable_candidate_is_chosen_and_every_earlier_one_noted(
         index
         for index, candidate in enumerate(scenario.candidates)
         if utc(candidate.start) > utc(scenario.now)
-        and is_free(candidate, scenario.busy, scenario.config)
+        and is_accepted(candidate, scenario.busy, scenario.config)
     ]
     if usable:
         assert proposal.status is SlotStatus.PROPOSED_FREE

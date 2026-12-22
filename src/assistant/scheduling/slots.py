@@ -37,23 +37,6 @@ _LONGEST_SLOT = timedelta(days=2)
 _SLOT_TIMES = "slot and event times"  # what the error about a naive datetime names
 
 
-def is_free(slot: TimeSlot, busy: list[BusyEvent], config: SchedulingConfig) -> bool:
-    """True when ``slot`` lies inside working hours on a working day and no event blocks it.
-
-    Events are padded by ``config.buffer_minutes`` on both sides; transparent events never
-    block. An all-day event blocks its own dates (the wall dates of its start and end, end
-    exclusive, in the zone it is written in) as whole days in the configured zone, so a
-    holiday in a calendar kept in another zone blocks the same date here. Touching is not
-    overlapping. A slot too close to the ends of the calendar to handle is never free.
-    """
-    zone = ZoneInfo(config.timezone)
-    if not _in_range(slot, zone):
-        return False
-    return _in_working_time(slot, config, zone) and not _conflicts(
-        slot, _blocked_intervals(busy, config, zone)
-    )
-
-
 def propose_slot(
     candidates: list[TimeSlot],
     busy: list[BusyEvent],
@@ -135,7 +118,11 @@ def _in_working_time(slot: TimeSlot, config: SchedulingConfig, zone: ZoneInfo) -
 def _blocked_intervals(
     busy: list[BusyEvent], config: SchedulingConfig, zone: ZoneInfo
 ) -> list[_Interval]:
-    """The time each event takes, buffer included; events marked free take none."""
+    """The time each event takes, buffer included; events marked free take none.
+
+    An all-day event takes its own dates as whole days in ``zone``, so a holiday in a calendar
+    kept in another zone blocks the same date here.
+    """
     pad = timedelta(minutes=config.buffer_minutes)
     blocked: list[_Interval] = []
     for event in busy:
@@ -166,6 +153,7 @@ def _own_days(event: BusyEvent, zone: ZoneInfo) -> _Interval:
 
 
 def _conflicts(slot: TimeSlot, blocked: list[_Interval]) -> bool:
+    """Whether the slot overlaps a blocked interval; touching one is not overlapping."""
     start, end = _utc(slot.start), _utc(slot.end)
     return any(block_start < end and start < block_end for block_start, block_end in blocked)
 

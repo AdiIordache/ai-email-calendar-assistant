@@ -9,7 +9,9 @@ import pytest
 
 from assistant.config import SchedulingConfig
 from assistant.domain.models import BusyEvent, SlotProposal, SlotStatus, TimeSlot
-from assistant.scheduling.slots import is_free, propose_slot, search_window
+from assistant.scheduling.slots import propose_slot, search_window
+
+from .support import is_accepted
 
 BERLIN = ZoneInfo("Europe/Berlin")
 NEW_YORK = ZoneInfo("America/New_York")
@@ -61,45 +63,45 @@ def minutes_of(timeslot: TimeSlot) -> float:
     return (timeslot.end.astimezone(UTC) - timeslot.start.astimezone(UTC)).total_seconds() / 60
 
 
-# --------------------------------------------------------------------------- is_free: time
+# --------------------------------------------------------------------------- one slot: working time
 
 
-def test_a_slot_inside_working_hours_on_a_working_day_is_free() -> None:
-    assert is_free(slot(3, 10), [], CONFIG)
+def test_a_slot_inside_working_hours_on_a_working_day_is_accepted() -> None:
+    assert is_accepted(slot(3, 10), [], CONFIG)
 
 
 @pytest.mark.parametrize(("hour", "minute"), [(9, 0), (16, 30)])
-def test_a_slot_touching_the_edges_of_the_working_day_is_free(hour: int, minute: int) -> None:
-    assert is_free(slot(3, hour, minute), [], CONFIG)
+def test_a_slot_touching_the_edges_of_the_working_day_is_accepted(hour: int, minute: int) -> None:
+    assert is_accepted(slot(3, hour, minute), [], CONFIG)
 
 
 @pytest.mark.parametrize(("hour", "minute"), [(8, 30), (8, 59), (16, 45), (17, 0), (22, 0)])
 def test_a_slot_reaching_outside_working_hours_is_not_free(hour: int, minute: int) -> None:
-    assert not is_free(slot(3, hour, minute), [], CONFIG)
+    assert not is_accepted(slot(3, hour, minute), [], CONFIG)
 
 
 @pytest.mark.parametrize("day", [7, 8])
 def test_a_slot_on_the_weekend_is_not_free(day: int) -> None:
-    assert not is_free(slot(day, 10), [], CONFIG)
+    assert not is_accepted(slot(day, 10), [], CONFIG)
 
 
 def test_working_days_come_from_the_configuration() -> None:
     config = SchedulingConfig(working_days=[5])
 
-    assert is_free(slot(7, 10), [], config)
-    assert not is_free(slot(3, 10), [], config)
+    assert is_accepted(slot(7, 10), [], config)
+    assert not is_accepted(slot(3, 10), [], config)
 
 
 def test_a_slot_over_midnight_is_not_free_even_with_round_the_clock_hours() -> None:
     config = SchedulingConfig(working_hours_start=time(0, 0), working_hours_end=time(23, 59))
     overnight = TimeSlot(start=at(3, 23, 30), end=at(4, 0, 30))
 
-    assert not is_free(overnight, [], config)
+    assert not is_accepted(overnight, [], config)
 
 
 @pytest.mark.parametrize("minutes", [0, -30])
 def test_a_slot_that_does_not_end_after_it_starts_is_not_free(minutes: int) -> None:
-    assert not is_free(slot(3, 10, minutes=minutes), [], CONFIG)
+    assert not is_accepted(slot(3, 10, minutes=minutes), [], CONFIG)
 
 
 def test_working_hours_are_evaluated_in_the_configured_zone() -> None:
@@ -107,31 +109,31 @@ def test_working_hours_are_evaluated_in_the_configured_zone() -> None:
     start = at(3, 4, zone=NEW_YORK)
     early_in_new_york = TimeSlot(start=start, end=start + timedelta(minutes=30))
 
-    assert is_free(early_in_new_york, [], CONFIG)
-    assert not is_free(early_in_new_york, [], SchedulingConfig(timezone="America/New_York"))
+    assert is_accepted(early_in_new_york, [], CONFIG)
+    assert not is_accepted(early_in_new_york, [], SchedulingConfig(timezone="America/New_York"))
 
 
-# --------------------------------------------------------------------------- is_free: events
+# --------------------------------------------------------------------------- one slot: events
 
 
 def test_an_overlapping_event_blocks_the_slot() -> None:
-    assert not is_free(slot(3, 10), [busy(at(3, 10, 15), at(3, 10, 45))], CONFIG)
-    assert not is_free(slot(3, 10, minutes=120), [busy(at(3, 11), at(3, 11, 15))], CONFIG)
-    assert not is_free(slot(3, 10), [busy(at(3, 9), at(3, 12))], CONFIG)
+    assert not is_accepted(slot(3, 10), [busy(at(3, 10, 15), at(3, 10, 45))], CONFIG)
+    assert not is_accepted(slot(3, 10, minutes=120), [busy(at(3, 11), at(3, 11, 15))], CONFIG)
+    assert not is_accepted(slot(3, 10), [busy(at(3, 9), at(3, 12))], CONFIG)
 
 
 def test_touching_an_event_without_a_buffer_is_not_an_overlap() -> None:
     events = [busy(at(3, 9), at(3, 10)), busy(at(3, 10, 30), at(3, 11))]
 
-    assert is_free(slot(3, 10), events, CONFIG)
+    assert is_accepted(slot(3, 10), events, CONFIG)
 
 
 def test_events_are_compared_as_instants_whatever_their_zone() -> None:
     # 09:00 to 09:30 UTC is 10:00 to 10:30 in Berlin on 3 March.
     event = busy(datetime(2026, 3, 3, 9, 0, tzinfo=UTC), datetime(2026, 3, 3, 9, 30, tzinfo=UTC))
 
-    assert not is_free(slot(3, 10), [event], CONFIG)
-    assert is_free(slot(3, 9), [event], CONFIG)
+    assert not is_accepted(slot(3, 10), [event], CONFIG)
+    assert is_accepted(slot(3, 9), [event], CONFIG)
 
 
 def test_a_transparent_event_never_blocks() -> None:
@@ -140,34 +142,34 @@ def test_a_transparent_event_never_blocks() -> None:
         busy(at(3, 0), at(4, 0), transparent=True, all_day=True),
     ]
 
-    assert is_free(slot(3, 10), events, CONFIG)
+    assert is_accepted(slot(3, 10), events, CONFIG)
 
 
 def test_the_buffer_pads_both_sides_of_an_event() -> None:
     config = SchedulingConfig(buffer_minutes=15)
     events = [busy(at(3, 11), at(3, 12))]
 
-    assert not is_free(slot(3, 10, 30), events, config)  # ends 11:00, inside the buffer before
-    assert is_free(slot(3, 10, 15), events, config)  # ends 10:45, just clear
-    assert not is_free(slot(3, 12), events, config)  # starts 12:00, inside the buffer after
-    assert is_free(slot(3, 12, 15), events, config)
+    assert not is_accepted(slot(3, 10, 30), events, config)  # ends 11:00, inside the buffer before
+    assert is_accepted(slot(3, 10, 15), events, config)  # ends 10:45, just clear
+    assert not is_accepted(slot(3, 12), events, config)  # starts 12:00, inside the buffer after
+    assert is_accepted(slot(3, 12, 15), events, config)
 
 
 def test_an_all_day_event_blocks_its_whole_local_day() -> None:
     events = [all_day(3)]
 
-    assert not is_free(slot(3, 9), events, CONFIG)
-    assert not is_free(slot(3, 16, 30), events, CONFIG)
-    assert is_free(slot(2, 16, 30), events, CONFIG)
-    assert is_free(slot(4, 9), events, CONFIG)
+    assert not is_accepted(slot(3, 9), events, CONFIG)
+    assert not is_accepted(slot(3, 16, 30), events, CONFIG)
+    assert is_accepted(slot(2, 16, 30), events, CONFIG)
+    assert is_accepted(slot(4, 9), events, CONFIG)
 
 
 def test_an_all_day_event_over_several_days_blocks_each_of_them() -> None:
     events = [all_day(3, days=2)]
 
-    assert not is_free(slot(3, 10), events, CONFIG)
-    assert not is_free(slot(4, 10), events, CONFIG)
-    assert is_free(slot(5, 10), events, CONFIG)
+    assert not is_accepted(slot(3, 10), events, CONFIG)
+    assert not is_accepted(slot(4, 10), events, CONFIG)
+    assert is_accepted(slot(5, 10), events, CONFIG)
 
 
 def test_an_all_day_event_from_another_zone_blocks_its_own_date_in_the_local_zone() -> None:
@@ -175,12 +177,12 @@ def test_an_all_day_event_from_another_zone_blocks_its_own_date_in_the_local_zon
     # date: it blocks Berlin's 3 March and nothing of 4 March.
     event = busy(datetime(2026, 3, 3, tzinfo=UTC), datetime(2026, 3, 4, tzinfo=UTC), all_day=True)
 
-    assert not is_free(slot(3, 10), [event], CONFIG)
-    assert is_free(slot(4, 9), [event], CONFIG)
-    assert is_free(slot(4, 16), [event], CONFIG)
+    assert not is_accepted(slot(3, 10), [event], CONFIG)
+    assert is_accepted(slot(4, 9), [event], CONFIG)
+    assert is_accepted(slot(4, 16), [event], CONFIG)
 
 
-# --------------------------------------------------------------------------- propose_slot
+# --------------------------------------------------------------------------- several slots
 
 
 def test_a_free_proposed_time_is_proposed() -> None:
@@ -398,8 +400,6 @@ def test_naive_candidates_and_events_are_rejected() -> None:
     with pytest.raises(ValueError, match="timezone-aware"):
         propose([slot(3, 10)], [naive_event])
     with pytest.raises(ValueError, match="timezone-aware"):
-        is_free(slot(3, 10), [naive_event], CONFIG)
-    with pytest.raises(ValueError, match="timezone-aware"):
         search_window([naive_slot], now=NOW, config=CONFIG)
 
 
@@ -458,7 +458,7 @@ def test_the_window_reaches_events_whose_buffer_spills_into_the_searched_days() 
 
     start, end = search_window([first, last], now=at(2, 10), config=config)
 
-    assert not is_free(first, [before], config)
-    assert not is_free(last, [after], config)
+    assert not is_accepted(first, [before], config)
+    assert not is_accepted(last, [after], config)
     assert start < before.end
     assert after.start < end
