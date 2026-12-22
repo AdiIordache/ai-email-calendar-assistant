@@ -133,12 +133,19 @@ class TriageResult(BaseModel):
     notes: list[str] = Field(description="what this dry run did not do")
 
 
+def _address(address: str, clean: Clean) -> str:
+    """The address, readable: each side of the "@" by itself, as ``clean`` hides the name before
+    one. A token or a secret on either side is still hidden."""
+    name, at, domain = address.rpartition("@")
+    return prompt_line(clean(name) + at + clean(domain), limit=_ADDRESS_CHARS)
+
+
 def email_summary(entry: AuditEntry, approval: ApprovalStatus | None, clean: Clean) -> EmailSummary:
     return EmailSummary(
         message_id=entry.message_id,
         received_at=entry.received_at,
         updated_at=entry.updated_at,
-        sender=prompt_line(entry.from_address, limit=_ADDRESS_CHARS),
+        sender=_address(entry.from_address, clean),
         subject=clean(entry.subject),
         label=primary_label(entry),
         labels=entry.labels,
