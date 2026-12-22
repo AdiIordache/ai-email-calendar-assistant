@@ -36,11 +36,11 @@ from assistant.mcp_server.results import (
     PendingApprovals,
     Status,
     TriageResult,
-    cleaner,
     email_details,
     email_summary,
 )
 from assistant.mcp_server.triage import triage
+from assistant.monitoring.text import cleaner
 from assistant.monitoring.totals import WINDOW, is_urgent, primary_label, summarize
 from assistant.pipeline.outgoing import NoticeKind
 from assistant.ports import LLMClient, PermanentError, StateReader, TransientError

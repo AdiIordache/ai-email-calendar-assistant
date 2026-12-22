@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-
 from pydantic import ValidationError
 
-from assistant.config import Settings
+from assistant.config import Settings, setting_problems
 from assistant.google.gmail import recipient_address
 from assistant.ports import PermanentError
 
@@ -24,7 +22,7 @@ def load_settings() -> Settings:
     try:
         settings = Settings()
     except ValidationError as error:
-        raise PermanentError("; ".join(_problems(error))) from None
+        raise PermanentError("; ".join(setting_problems(error))) from None
     if not 1 <= settings.poll_interval_seconds <= _MAX_POLL_INTERVAL_SECONDS:
         raise PermanentError(
             f"POLL_INTERVAL_SECONDS must be between 1 and {_MAX_POLL_INTERVAL_SECONDS}"
@@ -57,14 +55,3 @@ def _is_one_address(address: str) -> bool:
         return recipient_address(address) == address
     except PermanentError:
         return False
-
-
-def _problems(error: ValidationError) -> Iterator[str]:
-    for problem in error.errors(include_url=False, include_input=False):
-        cause = problem.get("ctx", {}).get("error")
-        if isinstance(cause, ValidationError):  # its text would quote the values
-            yield from _problems(cause)
-            continue
-        text = str(cause) if cause is not None else problem["msg"]
-        name = str(problem["loc"][0]).upper() if problem["loc"] else ""
-        yield text if name in text else f"{name}: {text}"

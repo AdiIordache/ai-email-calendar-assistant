@@ -149,6 +149,19 @@ MAY_IMPORT: dict[str, set[str]] = {
     },
     # What the dashboard and the worker both show.
     "monitoring": {"domain", "monitoring"},
+    "monitoring.text": {"config", "llm.untrusted", "logging_setup"},
+    # What `make report` prints. Only its command connects anything: the store, to read it.
+    "report": {"config", "domain.models", "monitoring", "report", "resilience.rules"},
+    "report.__main__": {
+        "config",
+        "domain.models",
+        "monitoring",
+        "ports",
+        "report",
+        "resilience.rules",
+        "store.breakers",
+        "store.postgres",
+    },
     # The dashboard reads the store and the breaker states: no Google, no model, no Temporal.
     "dashboard": {
         "config",
@@ -172,19 +185,14 @@ MAY_IMPORT: dict[str, set[str]] = {
     },
     # The optional MCP server: it reads the store and decides about an email without acting on it.
     "mcp_server": set(),  # a new module here needs a row of its own
-    "mcp_server.results": {
-        "config",
-        "domain.models",
-        "llm.untrusted",
-        "logging_setup",
-        "monitoring.totals",
-    },
+    "mcp_server.results": {"domain.models", "monitoring.text", "monitoring.totals"},
     "mcp_server.triage": {
         "bounded_wait",
         "config",
         "domain.models",
         "mail",
         "mcp_server.results",
+        "monitoring.text",
         "pipeline.decisions",
         "ports",
     },
@@ -194,6 +202,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "domain",
         "mcp_server.results",
         "mcp_server.triage",
+        "monitoring.text",
         "monitoring.totals",
         "pipeline.outgoing",
         "ports",

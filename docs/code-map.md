@@ -112,6 +112,7 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/logging_setup.py` | JSON log lines without private data |
 | `src/assistant/monitoring/totals.py` | totals over the latest audit entries |
 | `src/assistant/monitoring/service_levels.py` | error rate, handling time, approval wait and model latency of the latest emails |
+| `src/assistant/monitoring/text.py` | cleans untrusted text that is shown outside the assistant |
 | `src/assistant/monitoring/metrics.py` | the Prometheus metrics from the database |
 | `src/assistant/monitoring/hosts.py` | refuses requests for an unknown host name |
 | `src/assistant/dashboard/app.py` | the read-only pages |
@@ -119,9 +120,12 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/dashboard/connections.py` | the breaker table on the overview |
 | `src/assistant/dashboard/present.py` | how values are shown |
 | `src/assistant/dashboard/security.py` | the security headers |
+| `src/assistant/report/__main__.py` | `make report`: reads the database once and prints |
+| `src/assistant/report/content.py` | what the report says, with every untrusted text cleaned; its JSON form |
+| `src/assistant/report/text.py` | the report as text for a terminal |
 | `src/assistant/mcp_server/tools.py` | the five read-only tools of the optional MCP server |
 | `src/assistant/mcp_server/triage.py` | its dry run: what the assistant would do with an email |
-| `src/assistant/mcp_server/results.py` | what the tools return, and how text from an email is cleaned |
+| `src/assistant/mcp_server/results.py` | what the tools return, and which fields hold text from an email |
 | `src/assistant/mcp_server/server.py` | registers the tools with the MCP SDK; the log line, the host check |
 | `src/assistant/mcp_server/__main__.py` | the command line; connects the database, read-only, and the model |
 

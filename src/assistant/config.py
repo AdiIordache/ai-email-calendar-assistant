@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from datetime import time
 from enum import StrEnum
 from functools import lru_cache
 from math import inf
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The shortest and longest meeting the assistant books, in minutes: for the default length
@@ -359,3 +367,15 @@ def _host_names(value: str) -> frozenset[str]:
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def setting_problems(error: ValidationError) -> Iterator[str]:
+    """What is wrong with the settings, by variable, never with a value."""
+    for problem in error.errors(include_url=False, include_input=False):
+        cause = problem.get("ctx", {}).get("error")
+        if isinstance(cause, ValidationError):  # its text would quote the values
+            yield from setting_problems(cause)
+            continue
+        text = str(cause) if cause is not None else problem["msg"]
+        name = str(problem["loc"][0]).upper() if problem["loc"] else ""
+        yield text if name in text else f"{name}: {text}"

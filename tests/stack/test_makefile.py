@@ -15,10 +15,10 @@ PROFILE = "docker compose --profile mcp"
 pytestmark = pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
 
 
-def _would_run(target: str) -> str:
+def _would_run(target: str, *variables: str) -> str:
     environment = {"PATH": os.environ["PATH"]}
     return subprocess.run(  # noqa: S603 (our own Makefile)
-        ["make", "-n", target],  # noqa: S607
+        ["make", "-n", target, *variables],  # noqa: S607
         cwd=ROOT,
         env=environment,
         capture_output=True,
@@ -40,3 +40,14 @@ def test_a_started_mcp_server_is_stopped_and_shown_with_the_rest(target: str) ->
     commands = [line for line in _would_run(target).splitlines() if "docker compose" in line]
     assert commands
     assert all(PROFILE in line for line in commands)
+
+
+def test_make_report_only_reads_with_the_image_that_is_there() -> None:
+    [command] = [line for line in _would_run("report").splitlines() if "docker compose" in line]
+    assert command.strip() == (
+        "docker compose run --rm --no-deps -T worker python -m assistant.report"
+    )
+
+
+def test_make_report_passes_the_arguments_on() -> None:
+    assert _would_run("report", "ARGS=--json --limit 5").rstrip().endswith("--json --limit 5")
