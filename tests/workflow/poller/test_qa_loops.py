@@ -32,8 +32,11 @@ def model() -> LabelLLM:
 class Machine:
     """Answers every mail the assistant sent to ``address``, once each."""
 
-    def __init__(self, inbox: Inbox, address: str, *, new_thread: bool, body: str) -> None:
+    def __init__(
+        self, inbox: Inbox, address: str, *, new_thread: bool, body: str, proven: bool = True
+    ) -> None:
         self.inbox, self.address, self.new_thread, self.body = inbox, address, new_thread, body
+        self.headers = dmarc_pass(address.partition("@")[2]) if proven else {}
         self.answered = 0
 
     def answer(self) -> int:
@@ -46,7 +49,7 @@ class Machine:
             self.inbox.deliver(
                 subject=f"Automatic reply: {mail.subject}",
                 from_address=self.address,
-                headers=dmarc_pass(self.address.partition("@")[2]),
+                headers=self.headers,
                 thread_id="" if self.new_thread else mail.thread_id,
                 body_text=self.body,
             )
@@ -168,3 +171,23 @@ async def test_the_inbox_owner_answers_the_notification(temporal: WorkflowEnviro
 
     assert summary.started == 0
     assert len(inbox.gmail.sent) == 1
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="policy.py notifies the manager without a limit: mail that is not proven to come "
+    "from the manager cannot be ignored for its subject alone (anyone could hide a mail so), "
+    "so the stop has to be a limit on notifications",
+)
+async def test_the_managers_machine_without_dmarc_answers_in_new_threads(
+    temporal: WorkflowEnvironment,
+) -> None:
+    inbox = await started_inbox(temporal, llm=model())
+    inbox.deliver(
+        subject="[URGENT] outage",
+        from_address="ops@three.example",
+        headers=dmarc_pass("three.example"),
+    )
+    machine = Machine(inbox, MANAGER, new_thread=True, body="Away.", proven=False)
+    counts = await _growth(inbox, machine)
+    assert counts[-1] == counts[-2], counts
