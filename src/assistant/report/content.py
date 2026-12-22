@@ -22,7 +22,7 @@ from assistant.domain.models import (
     PrimaryLabel,
 )
 from assistant.monitoring.service_levels import Records, ServiceLevels, service_levels
-from assistant.monitoring.totals import is_urgent, received
+from assistant.monitoring.totals import is_urgent, needs_review, received
 from assistant.resilience.rules import CIRCUITS, BreakerMode, BreakerStatus, CircuitState
 from assistant.shown_text import Clean, shown_address
 
@@ -41,7 +41,8 @@ class Section(StrEnum):
 
 
 class Email(BaseModel):
-    """One processed email. Sender, subject and the details of the actions are untrusted text."""
+    """One processed email. Sender, subject, reason and the details of the actions are untrusted
+    text."""
 
     message_id: str
     received_at: datetime
@@ -50,6 +51,7 @@ class Email(BaseModel):
     label: PrimaryLabel | None  # None: it failed before it was classified
     urgent: bool
     outcome: Outcome
+    reason: str | None  # why it failed or needs review; None: neither, or not recorded
     approval: ApprovalStatus | None  # None: the manager was not asked
     actions: list[ActionRecord]
 
@@ -127,12 +129,20 @@ def _email(entry: AuditEntry, request: ApprovalRequest | None, clean: Clean) -> 
         label=entry.primary_label,
         urgent=is_urgent(entry),
         outcome=entry.outcome,
+        reason=_reason(entry, clean),
         approval=request and request.status,
         actions=[
             action.model_copy(update={"detail": action.detail and clean(action.detail)})
             for action in entry.actions
         ],
     )
+
+
+def _reason(entry: AuditEntry, clean: Clean) -> str | None:
+    """The error and why something was held back, for an email a person has to look at."""
+    if entry.outcome is not Outcome.FAILED and not needs_review(entry):
+        return None
+    return clean("; ".join(filter(None, [entry.error, *entry.block_reasons]))) or None
 
 
 def _levels(records: Records, now: datetime, clean: Clean) -> ServiceLevels:

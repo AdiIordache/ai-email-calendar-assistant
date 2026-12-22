@@ -172,8 +172,9 @@ would show is in the log lines above: polls in `poll_completed`, failed steps in
 ## Service levels
 
 `make report` prints them from the audit trail and the approvals, for the last 24 hours and the last
-7 days. It runs in the worker's image, changes nothing, and works while the worker is down. On the
-VM of `deploy/gcp`: `sudo docker compose -p email-assistant exec worker python -m assistant.report`.
+7 days. It runs in a container of its own that gets only the database and the time zone, changes
+nothing, and works while the worker is down. On the VM of `deploy/gcp`:
+`sudo make -C /opt/assistant/current report`.
 
 An email belongs to a window by the time it was received. Every figure stands beside the number of
 samples it is made of. p50 and p95 are nearest-rank percentiles: a value that was measured, which at
@@ -195,7 +196,12 @@ The figures cover at most the latest 500 emails and 500 approval requests. When 
 more, the report says so.
 
 In "Connections", `closed` means that calls go through. `open` comes with the reason and the time of
-the next try: "A circuit is open", below.
+the next try: "A circuit is open", below. The database holds no time of the last poll, so the report
+cannot show that the polls stopped: look for `poll_completed` in the log, at the schedule `poll-inbox` in
+the Temporal UI, or run `make stack-check`.
+
+Under an email that failed or needs review, the line `reason` gives the error and why something was
+held back, cut to the width of a terminal; `--json` has up to 300 characters of it.
 
 Text from emails is cleaned before it is printed, and tokens are hidden. The report shows senders and
 subjects, so treat its output like the mail itself.
@@ -241,8 +247,9 @@ subject. "Current Details" shows sender, subject, label, the model's summary, ea
 only with approval) and its status, the approval, the outcome with the error or why something was held
 back, and the model calls with tokens and time. A worker must be running: the UI asks it for the card,
 also for a finished run. Text from the email is cleaned: secrets and approval tokens are hidden, web
-addresses are replaced by `[link]`, invisible characters are removed, long text is cut, and markdown or
-HTML in it does nothing. The email's body and the draft are not on the card, but they are in the event
+addresses are replaced by `[link]` (with a scheme, with `www.`, or a host with a path; one with a port and
+no scheme, `example.com:8080/pay`, stays as plain text that nobody can click), invisible characters are
+removed, long text is cut, and markdown or HTML in it does nothing. The email's body and the draft are not on the card, but they are in the event
 history. In the timeline, repeated steps carry a title, such as `change_labels • archive`.
 
 **A namespace without the attributes** (Temporal Cloud, a server of your own). `make up` creates them.
@@ -267,8 +274,7 @@ PostgreSQL a namespace holds at most 10 Keyword and 3 Bool attributes, shared by
 **An email is labelled `NeedsReview`.** Open its run in the Temporal UI
 ("Finding runs in Temporal"): its card says why, and which actions were done. Do what is
 missing by hand, then remove the label. The assistant does not take the email up again. An email
-without a run has only its line in `make report`, which does not say why: read `error` in its
-`audit_entry` log line, or ask the MCP server (`get_email`).
+without a run is only in `make report`: its line `reason` says why.
 
 **An approval seems stuck.** `make report` shows `approval: pending` at the email, and how
 long the oldest request has waited.

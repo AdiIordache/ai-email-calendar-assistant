@@ -44,9 +44,12 @@ def test_a_started_mcp_server_is_stopped_and_shown_with_the_rest(target: str) ->
 
 def test_make_report_only_reads_with_the_image_that_is_there() -> None:
     [command] = [line for line in _would_run("report").splitlines() if "docker compose" in line]
-    assert command.strip() == (
-        "docker compose run --rm --no-deps -T worker python -m assistant.report"
-    )
+    assert command.strip() == "docker compose run --rm --no-deps -T report"
+
+
+def test_the_test_of_the_stack_runs_the_report_as_make_report_does() -> None:
+    script = (ROOT / "scripts/stack_check.sh").read_text(encoding="utf-8")
+    assert '"${compose[@]}" run --rm --no-deps -T report ' in script
 
 
 def test_make_report_passes_the_arguments_on() -> None:

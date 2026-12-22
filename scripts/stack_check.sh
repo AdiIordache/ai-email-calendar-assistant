@@ -72,7 +72,7 @@ page() { # name, service, container port, path
 page "Temporal UI" temporal-ui 8080 /
 
 # --- the report reads the database, as `make report` does
-if "${compose[@]}" exec -T worker python -m assistant.report >/dev/null 2>&1; then
+if "${compose[@]}" run --rm --no-deps -T report </dev/null >/dev/null 2>&1; then
   ok "report"
 else
   failed "report: make report shows the error"
