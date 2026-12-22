@@ -45,11 +45,8 @@ def settings(**values: object) -> Settings:
     """Settings from these values only, never from the environment's ``.env``."""
     base: dict[str, object] = {
         "manager_timezone": "Europe/Berlin",
-        "temporal_ui_url": "http://localhost:8080",
         "temporal_namespace": "default",
         "database_url": UNREACHABLE_DATABASE,
-        # Starlette's test client calls the app as "testserver".
-        "dashboard_allowed_hosts": "testserver,localhost",
     }
     return Settings(_env_file=None, **{**base, **values})  # type: ignore[call-arg]
 

@@ -179,10 +179,6 @@ class Settings(BaseSettings):
     temporal_namespace: str = "email-assistant"
     temporal_api_key: str = ""
     temporal_task_queue: str = "assistant"
-    temporal_ui_url: str = "http://localhost:8080"
-    # Host names the dashboard answers to (it has no login): local access, and the compose
-    # service name for a metrics scraper. "*" allows any host.
-    dashboard_allowed_hosts: str = "localhost,127.0.0.1,[::1],dashboard"
     worker_health_port: int = 9464
     # The optional MCP server (it has no login). Host names without ports.
     mcp_host: str = "127.0.0.1"  # the address it listens on
@@ -313,12 +309,6 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def _check_dashboard_hosts(self) -> Settings:
-        if not self.dashboard_hosts():
-            raise ValueError("DASHBOARD_ALLOWED_HOSTS must name at least one host (or *)")
-        return self
-
-    @model_validator(mode="after")
     def _check_mcp_server(self) -> Settings:
         if not self.mcp_host.strip():
             raise ValueError("MCP_HOST must be an address to listen on")
@@ -328,10 +318,6 @@ class Settings(BaseSettings):
                 "brackets (there is no *)"
             )
         return self
-
-    def dashboard_hosts(self) -> frozenset[str]:
-        """The Host names the dashboard answers to, lower case, without ports."""
-        return _host_names(self.dashboard_allowed_hosts)
 
     def mcp_hosts(self) -> frozenset[str]:
         """The Host names the MCP server answers to, lower case, without ports."""

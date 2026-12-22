@@ -2,8 +2,8 @@
 
 Rules are at the bottom and I/O is at the edge. The logic knows the outside world only through
 the interfaces in ``ports``; the adapters implement them; only the composition roots
-(``wiring``, ``workflows.deps``, ``worker``, ``dashboard.app``, ``mcp_server.__main__``) choose an
-adapter and connect it.
+(``wiring``, ``workflows.deps``, ``worker``, ``report.__main__``, ``mcp_server.__main__``) choose
+an adapter and connect it.
 
 The imports are read from the source with ``ast``, nothing is imported, and an import inside a
 function or under ``TYPE_CHECKING`` counts like any other. Names are relative to ``assistant``;
@@ -76,7 +76,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     },
     # Retries, circuit breakers and model failover.
     "resilience": set(),  # a new module here needs a row of its own
-    "resilience.rules": {"config"},  # the breakers' rules: the dashboard and the stores use them
+    "resilience.rules": {"config"},  # the breakers' rules: the report and the stores use them
     "resilience.retries": {"config", "resilience.rules"},
     "resilience.circuit": {"ports", "resilience.rules"},
     "resilience.guarded": {"domain.models", "ports", "resilience.circuit"},
@@ -156,7 +156,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "workflows.poller",
         "workflows.steps",
     },
-    # What the dashboard and the worker both show.
+    # What the report and the MCP server both show.
     "monitoring": {"domain", "monitoring"},
     # What `make report` prints. Only its command connects anything: the store, to read it.
     "report": {
@@ -177,27 +177,6 @@ MAY_IMPORT: dict[str, set[str]] = {
         "shown_text",
         "store.breakers",
         "store.postgres",
-    },
-    # The dashboard reads the store and the breaker states: no Google, no model, no Temporal.
-    "dashboard": {
-        "config",
-        "dashboard",
-        "domain",
-        "monitoring",
-        "ports",
-        "resilience.rules",
-        "store.rules",
-    },
-    # The composition roots. The dashboard's connects only the store.
-    "dashboard.app": {
-        "bounded_wait",
-        "config",
-        "dashboard",
-        "domain",
-        "monitoring",
-        "ports",
-        "resilience.rules",
-        "store",
     },
     # The optional MCP server: it reads the store and decides about an email without acting on it.
     "mcp_server": set(),  # a new module here needs a row of its own
@@ -245,9 +224,13 @@ MAY_IMPORT: dict[str, set[str]] = {
     # Its parts that connect nothing.
     "worker.settings": {"config", "google.gmail", "ports"},
     "worker.schedule": {"config", "ports", "workflows.contracts"},
-    "worker.health": {"monitoring.hosts", "ports"},
+    "worker.health": {"ports", "worker.hosts"},
+    "worker.hosts": set(),
     "worker.search_attributes": {"workflows.tags"},
 }
+
+# There is no web page here, so nothing needs what one is built with.
+NOT_NEEDED = {"fastapi", "jinja2", "prometheus_client"}
 
 # Imports that break a rule above and are kept, each with its reason.
 EXCEPTIONS: dict[tuple[str, str], str] = {
@@ -286,6 +269,17 @@ def test_nothing_depends_on_the_optional_mcp_server() -> None:
         if _covers("mcp_server", imported)
     }
     assert not [module for module in importers if not _covers("mcp_server", module)]
+
+
+def test_nothing_imports_what_only_a_web_page_needs() -> None:
+    """The removed dashboard, and libraries that other packages may still install."""
+    found = [
+        f"{module} imports {name}"
+        for module, path in _modules()
+        for name in sorted(_imported_names(path.read_text(encoding="utf-8")))
+        if name.split(".")[0] in NOT_NEEDED or _covers("assistant.dashboard", name)
+    ]
+    assert not found
 
 
 def test_every_exception_is_still_needed() -> None:
@@ -337,16 +331,22 @@ def _modules() -> Iterator[tuple[str, Path]]:
 
 def _imports(source: str) -> set[str]:
     """The modules of this package that ``source`` imports."""
+    found = {
+        name if _is_module(name) else name.rpartition(".")[0] for name in _imported_names(source)
+    }
+    return {name.removeprefix("assistant.") for name in found if _covers("assistant", name)}
+
+
+def _imported_names(source: str) -> set[str]:
+    """What ``source`` imports, from this package or another, each with its full dotted name."""
     found: set[str] = set()
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             assert not node.level, "write absolute imports: this check cannot read relative ones"
-            for alias in node.names:
-                name = f"{node.module}.{alias.name}"  # may be a module of the package
-                found.add(name if _is_module(name) else str(node.module))
-    return {name.removeprefix("assistant.") for name in found if _covers("assistant", name)}
+            found.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return found
 
 
 def _is_module(name: str) -> bool:

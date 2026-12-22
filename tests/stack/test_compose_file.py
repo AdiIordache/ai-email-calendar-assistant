@@ -19,7 +19,7 @@ NOT_FOR_THE_MCP_SERVER = {
     *("google_client_id", "google_client_secret", "google_refresh_token", "google_calendar_id"),
     # of the workflows, the other processes and the eval runner
     *("temporal_address", "temporal_namespace", "temporal_api_key", "temporal_task_queue"),
-    *("temporal_ui_url", "dashboard_allowed_hosts", "worker_health_port"),
+    "worker_health_port",
     *("retry_initial_seconds", "retry_backoff_coefficient", "retry_max_interval_seconds"),
     *("retry_max_attempts", "retry_budget_seconds", "poll_interval_seconds", "full_sync_days"),
     *("auto_reply_daily_limit", "notify_daily_limit", "approval_reminder_hours"),

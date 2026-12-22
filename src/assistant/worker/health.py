@@ -15,8 +15,8 @@ from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 from starlette.types import Scope
 
-from assistant.monitoring.hosts import AllowedHosts
 from assistant.ports import PermanentError
+from assistant.worker.hosts import AllowedHosts
 
 _NAMES = frozenset({"localhost", "127.0.0.1", "[::1]", "worker"})
 

@@ -69,7 +69,7 @@ def http_app(tools: Tools, settings: Settings) -> Starlette:
     """The server over streamable HTTP at ``/mcp``, with ``/healthz`` beside it.
 
     Stateless: every request stands alone, so a restart breaks no client. The SDK refuses a
-    request for another host name (DNS rebinding, see ``monitoring.hosts``) or from a page of
+    request for another host name (DNS rebinding, see ``worker.hosts``) or from a page of
     another site.
     """
 
