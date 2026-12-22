@@ -124,7 +124,7 @@ services:
 
   temporal-ui:
     <<: *locked-down
-    image: temporalio/ui:2.56.1
+    image: temporalio/ui:2.56.4
     depends_on:
       temporal:
         condition: service_healthy

@@ -142,3 +142,11 @@ def test_no_service_asks_for_more_than_a_plain_container() -> None:
         "docker.sock",
     ):
         assert wider not in COMPOSE, wider
+
+
+def test_the_temporal_ui_is_a_version_that_current_chrome_can_start() -> None:
+    # Up to 2.56.1 the page's own content-security policy ('strict-dynamic' with a hash) makes
+    # Chrome 160 refuse the page's start script: every file loads and the page stays empty.
+    match = re.search(r"image: temporalio/ui:(\d+)\.(\d+)\.(\d+)", COMPOSE)
+    assert match is not None
+    assert tuple(int(part) for part in match.groups()) >= (2, 56, 4)
