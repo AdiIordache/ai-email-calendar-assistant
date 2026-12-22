@@ -554,8 +554,9 @@ def _auto_reply_kind(email: Email) -> str:
 
 
 def storable_time(moment: datetime, fallback: datetime) -> datetime:
-    """``moment``, or ``fallback`` when the database cannot hold it: the sender writes the
-    Date header, and a nonsense date must not cost the message its audit entry."""
+    """``moment``, or ``fallback`` when the database cannot hold it: without a time from
+    Gmail it is the sender's Date header, and a nonsense date there must not cost the message its
+    audit entry."""
     try:
         require_aware(received_at=moment)
         as_utc(moment)

@@ -32,7 +32,7 @@ class ApprovalDecision(BaseModel):
 
     request_id: str
     verdict: ApprovalVerdict  # APPROVE or REJECT; UNCLEAR replies are answered by the router
-    reply_message_id: str  # Gmail id of the manager's reply (for the audit trail)
+    reply_message_id: str  # Gmail id of the manager's reply, for the history and the log
     received_at: datetime
 
 

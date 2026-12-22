@@ -170,7 +170,7 @@ class Decision(BaseModel):
     reason: str = ""
     meeting: MeetingDetails | None = None
 
-    # Written into every payload, as when it was a stored field, and ignored when one is read.
+    # Written into every payload, for whoever reads the history, and ignored when one is read.
     @computed_field  # type: ignore[prop-decorator]
     @property
     def replies_blocked(self) -> bool:

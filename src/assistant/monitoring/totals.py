@@ -95,8 +95,8 @@ def summarize(entries: Sequence[AuditEntry]) -> Totals:
 
 
 def _received(entry: AuditEntry) -> datetime:
-    """When the email arrived, at the latest when it was processed: ``received_at`` is the
-    Date header, so the sender chooses it and could place it in the future."""
+    """When the email arrived, at the latest when it was processed: ``received_at`` is
+    the sender's Date header when Gmail gave no time, and that may lie in the future."""
     return min(entry.received_at, entry.updated_at)
 
 

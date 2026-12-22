@@ -31,7 +31,7 @@ from assistant.resilience.rules import (
     require,
 )
 
-# The name is part of every line, so it stays the one operators know.
+# Part of every log line, which alerts may match: fixed, whatever this module is called.
 logger = logging.getLogger("assistant.resilience")
 
 # A breaker whose own store fails logs at most one warning per this many seconds.

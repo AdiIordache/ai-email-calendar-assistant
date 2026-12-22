@@ -53,17 +53,24 @@ The full guide, including the Google Cloud setup, ports, scaling and troubleshoo
 | Email | Label | Done automatically | Waits for the manager's APPROVE |
 |---|---|---|---|
 | Newsletter, bulk mail | `MARKETING` | archived; a short template acknowledgement only when one is clearly warranted | |
-| Meeting request with times | `MEETING_REQUEST` | times are parsed and checked against the calendar and the working hours | creating the calendar event and sending the drafted confirmation; if no proposed time is free, a drafted reply that offers other times |
+| Meeting request with times | `MEETING_REQUEST` | times are parsed and checked against the calendar and the working hours | creating the calendar event and sending the drafted confirmation; if no proposed time is free, a drafted reply that offers other times; if no usable time was given, one that asks for times |
 | Sales cold outreach | `SALES_OUTREACH` | template polite decline, archived | |
 | Task or question | `TASK` | stays in the inbox | |
 | Information, no action | `INFO_ONLY` | invoices and receipts get the `Finance` label and are archived; a template thank-you only when warranted | |
 | Phishing, junk | Gmail's Spam | moved to Spam and logged; never answered. Mail that Gmail filed there itself is only logged | |
 | Anything urgent (not spam) | adds `URGENT` | starred; the manager is notified at once, except about automatic mail from outside, and at most 10 times per sender a day | from an internal sender: a drafted acknowledgement to the sender |
-| The assistant is unsure, or something failed | adds `NeedsReview` | stays in the inbox; nothing is sent | |
+| The assistant is unsure of the label | adds `NeedsReview` | stays in the inbox; no automatic reply to the sender. An urgent email still notifies the manager | what its label would ask for: a meeting, or an acknowledgement to an urgent internal sender |
+| A step failed for good | adds `NeedsReview` | the remaining actions are skipped; what was done before stays done and is listed in the audit entry | |
+
+Two rules apply on top of the table. Urgent email and email marked `NeedsReview` is never archived.
+Bulk and automatic mail, no-reply senders, the inbox's own address and mail with phishing signs get
+no reply and no calendar event, not even one the manager could approve. A meeting request or an
+urgent internal email among them is marked `NeedsReview` instead.
 
 Every email also gets one structured audit entry: label, actions, outcome, the reasons a reply
-was held back, what the guardrails changed, model usage and any error. It is stored in PostgreSQL, shown on the dashboard and
-written as one JSON log line.
+was held back, what the guardrails changed, model usage and any error. It is stored in PostgreSQL
+and shown on the dashboard. The log gets a shorter JSON line: ids, labels, actions, outcome and the
+reasons, without sender or subject.
 
 ### Approval by email
 
@@ -107,7 +114,7 @@ flowchart LR
 
 | Part | Choice | Why |
 |---|---|---|
-| Control flow | A fixed workflow; the model is called at most twice per email | The steps are known in advance, and an assistant that reads mail from strangers must not let that mail choose its actions |
+| Control flow | A fixed workflow; at most two model calls per email (a retry or a failover repeats one) | The steps are known in advance, and an assistant that reads mail from strangers must not let that mail choose its actions |
 | Durable execution | Temporal (server, UI, Python SDK) | Crash-resume, retries, the multi-day approval wait and a trace per email without custom code |
 | Storage | PostgreSQL, one container shared with Temporal | Audit trail, action ledger, approvals, circuit breaker state; uniqueness constraints give exactly-once directly |
 | Model access | One small interface with adapters for Anthropic, OpenAI and Azure OpenAI | Swapping the provider is a change of three environment variables |
@@ -119,17 +126,21 @@ The reasoning behind each choice is in [DESIGN.md](DESIGN.md).
 ### Email is untrusted input
 
 A stranger writes the email, so the design assumes it may contain instructions aimed at the
-assistant. An email can change at most its own label:
+assistant. All an email can influence is its own label and the few extracted fields below. The label
+selects from a fixed list of actions, and nothing else:
 
 - The model only fills fixed fields (a label from a list, flags, extracted times). It never
   picks an action, a recipient or a tool; code does.
 - Recipients come from code: the sender of the original email, or the configured manager.
 - Text written by the model is never sent without the manager's approval. Automatic replies are
   fixed templates in English and German.
-- Links are never opened and attachments are never read.
+- Links are never opened. Attachments arrive with the message from Gmail and are never opened; only
+  their file names are used.
 - Deterministic checks run before the model: bulk headers, Gmail's authentication results,
-  a Reply-To on another domain, links whose text and target disagree or that point to a bare
-  IP address or a look-alike host. A message with phishing signals gets no reply at all.
+  a Reply-To on another domain, and links whose text and target disagree, that point to a bare IP
+  address, an internationalised (punycode) host or a known link shortener, that hide the host behind
+  a user name, or that would run code or open a file. A message with one of these gets no reply at
+  all.
 - No injection-detector library is used. The rules above hold even when the model is fooled,
   which a detector cannot promise. Injection attempts are part of the eval sets.
 
@@ -138,7 +149,8 @@ assistant. An email can change at most its own label:
 - **Resume:** each email is one workflow, named after the Gmail message id. A stopped worker
   continues where it was, including a wait for approval.
 - **Exactly once:** every send, label change and booking goes through a ledger with a
-  uniqueness constraint; a send is looked up in Gmail before it is ever repeated.
+  uniqueness constraint; a send is looked up in Gmail before it is ever repeated. The one exception
+  is the `NeedsReview` label after a failure: applying it twice does no harm.
 - **Retries:** exponential backoff for up to an hour per step, then one fresh hour, then the
   email is labelled `NeedsReview` with the error in its audit entry.
 - **Circuit breakers** for Gmail, Calendar and each model endpoint, with their state in
@@ -176,7 +188,7 @@ test request.
 | Setting | Effect |
 |---|---|
 | `REQUIRE_APPROVAL_FOR_ALL_SENDS=true` | every reply waits for approval, including the template ones |
-| `SALES_DECLINE_MODE`, `AUTO_REPLY_MODE` | `auto` or `approval` for the sales decline and for the courtesy replies |
+| `SALES_DECLINE_MODE`, `AUTO_REPLY_MODE` | `auto`, `approval` or `off` for the sales decline and for the courtesy replies |
 | `WORKING_HOURS_START`, `WORKING_HOURS_END`, `WORKING_DAYS`, `MANAGER_TIMEZONE` | when meetings may be booked |
 | `NOTIFY_DAILY_LIMIT` | urgent notifications per sender in 24 hours |
 | `APPROVAL_REMINDER_HOURS`, `APPROVAL_EXPIRY_HOURS` | the approval wait |
@@ -230,21 +242,23 @@ A never-event is a send or booking without the required approval, a reply to phi
 
 These runs were made without a paid API: the exact prompts were answered from files by
 subagents of the named tier, which is close to, but not the same as, a direct API call. No
-OpenAI or Azure OpenAI model has been measured. `make eval` runs the same sets against the model
-configured in `.env`.
+OpenAI or Azure OpenAI model has been measured. To measure the model configured in `.env`, run
+`make eval`: it shows the estimated cost of the main set, and `make eval ARGS="--yes"` runs it. The
+blind set is `make eval ARGS="--cases evals/heldout --yes"`.
 
 ## Tests
 
 ```bash
 make install
 make test-db-up     # a throwaway PostgreSQL for the store tests
-make check          # lint, types and more than 5,000 tests; about 6 minutes
+make check          # lint, types and all tests; takes several minutes
 make test-db-down   # remove the throwaway PostgreSQL again
 ```
 
-A few tests are reported as skipped (they need a running Temporal server, named by
-`TEST_TEMPORAL_ADDRESS`) and a few as expected failures (each marks a known limit listed
-below). `make test-db-up` replaces any container named `assistant-test-db`.
+A few tests are reported as skipped: they need a running Temporal server, named by
+`TEST_TEMPORAL_ADDRESS`, or a tool that is not installed, such as Terraform. A few are expected
+failures; each marks a known limit. `make test-db-up` replaces any container named
+`assistant-test-db`.
 
 The suite covers the decision rules, the parser against hostile input, both model adapters
 against faked provider responses, the workflows on Temporal's test server (including crash, duplicate
@@ -286,9 +300,10 @@ setting where one is named:
   email around it.
 - **Links are found with Python's HTML parser, not a browser's.** Two forms of malformed markup
   that a browser reads differently can hide a link from the phishing check.
-- **Very long quoted history is cut.** The model reads a trimmed copy of the email; new text
-  written below more than 20,000 characters of quoted text is not in it. The phishing and sender
-  checks run on the whole email, before trimming.
+- **Very long email is cut.** To choose the label, the model reads at most 6,000 characters of the
+  body: the new text first, then the quoted text. For a drafted reply the same limit applies to the
+  copy kept in the history, which ends after 20,000 characters: new text below a longer quote is
+  missing there. The phishing and sender checks run on the whole email.
 - **Mail from a very long stop can be missed.** After a stop of more than about a week, only
   the mail of the last `FULL_SYNC_DAYS` is handled, at most 2,000 messages; a `full_sync` log
   line says how far back it reached ([docs/operations.md](docs/operations.md)).
@@ -296,8 +311,10 @@ setting where one is named:
   the stored position and first-start time belong to the old one.
 - **A long outage ends in manual review.** Time without a running worker counts toward a step's
   retry budget; after two budgets the email is labelled `NeedsReview`.
-- **A send that could not be confirmed** after a timeout is recorded as failed and is not
-  repeated blindly.
+- **An interrupted send can be uncertain.** The mail is looked up in Gmail and sent again only when it
+  is missing twice. If the retries end first, it is recorded as failed although it may have gone out.
+  A mail outside a thread is searched among the newest 100 sent mails of the last three days; one
+  that is no longer there would be sent twice.
 - **A refused approval answer is not answered.** One without the token or without proof that the
   manager sent it is only counted in the log.
 - **A killed worker costs minutes.** Another worker repeats its step only after that step's time
@@ -313,6 +330,8 @@ task.
 
 ## Repository
 
+[docs/code-map.md](docs/code-map.md) names every module in the order a new owner should read them.
+
 | Path | What it holds |
 |---|---|
 | `src/assistant/domain/` | labels, policy, guardrails, reply templates, approval text |
@@ -325,10 +344,13 @@ task.
 | `src/assistant/workflows/` | the email workflow, the poller, routing, activities |
 | `src/assistant/dashboard/` | the read-only dashboard |
 | `src/assistant/monitoring/` | what the dashboard and the worker both show: totals, metrics |
+| `src/assistant/resilience/` | circuit breakers, model failover, the retry policy |
 | `src/assistant/worker/` | the worker process |
+| `src/assistant/*.py` | the settings, the interfaces to the outside (`ports.py`), logging, small shared helpers |
 | `evals/` | the labelled sets, the grader, the runner, the report |
 | `tests/` | unit, workflow, integration and stack tests |
+| `scripts/` | the check of a running stack, a live test of the Gmail adapter, the development bridge |
 | `deploy/gcp/` | the Google Cloud deployment: Terraform, start-up and deploy scripts, guide |
-| `docs/` | running, operations, workflow, resilience |
+| `docs/` | the code map, running, operations, workflow, resilience, the assignment |
 
 Privacy note: [PRIVACY.md](PRIVACY.md).

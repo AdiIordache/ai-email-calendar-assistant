@@ -139,7 +139,7 @@ class Settings(BaseSettings):
     retry_backoff_coefficient: float = 2.0
     retry_max_interval_seconds: float = 300.0
     retry_max_attempts: int = 30  # safety cap; the time budget below is the real limit
-    retry_budget_seconds: float = 3600.0  # give up on one step after this long (then NeedsReview)
+    retry_budget_seconds: float = 3600.0  # per step, granted twice; then NeedsReview
     circuit_failure_threshold: int = 5
     circuit_failure_window_seconds: float = 600.0  # failures older than this do not count
     circuit_reset_seconds: float = 60.0  # first open period; doubles on each failed trial

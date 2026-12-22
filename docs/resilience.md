@@ -6,7 +6,7 @@ turning into lost mail or a storm of requests. The code is the package
 `src/assistant/resilience/`, one module per layer: `retries.py`, `circuit.py` (the breaker around a
 call; its rules are in `rules.py`, the stores of its state in `src/assistant/store/breakers.py`) and
 `failover.py`. `guarded.py` puts the ports behind their breakers. What is built from the settings is
-in `src/assistant/wiring.py`; the research behind the choices is summarised at the end.
+in `src/assistant/wiring.py`; the reasons for the choices are at the end.
 
 ## The three layers
 
@@ -52,7 +52,7 @@ provider, email text goes to that second provider during an outage.
 | `RETRY_INITIAL_SECONDS` | 2 | Wait before the first retry |
 | `RETRY_BACKOFF_COEFFICIENT` | 2 | Each wait is this many times the previous one (at least 1) |
 | `RETRY_MAX_INTERVAL_SECONDS` | 300 | Longest single wait (at least the initial wait) |
-| `RETRY_BUDGET_SECONDS` | 3600 | How long one step may keep retrying in total |
+| `RETRY_BUDGET_SECONDS` | 3600 | How long one step may keep retrying. It gets this time twice at most |
 | `RETRY_MAX_ATTEMPTS` | 30 | Safety cap on attempts; the budget is the real limit |
 | `CIRCUIT_FAILURE_THRESHOLD` | 5 | Failures in a row that open a circuit |
 | `CIRCUIT_FAILURE_WINDOW_SECONDS` | 600 | A failure more than this after the previous one starts a new count |
@@ -272,13 +272,13 @@ UPDATE circuit_breakers SET mode = 'auto', updated_at = now() WHERE name = 'llm'
 While forced open, refused calls say "next trial in" the first open period, so waiting
 steps look again at that pace. While forced closed nothing is counted.
 
-## Background
+## Why it is built this way
 
-The choices follow a review of published practice (2026-12-21): priority-ordered failover inside one attempt with one breaker per endpoint
+The choices: priority-ordered failover inside one attempt with one breaker per endpoint
 (what the major gateways do for primary plus backup); a consecutive count bounded by a time
 window rather than a failure rate (rate-based breakers need more calls than this service
 makes); growing open periods against flapping; honouring a server-stated wait instead of
 counting it; opening at once on errors only a person can fix; failing open when the
-breaker's own store is down; a manual override. Not adopted: failure-rate windows, a
+breaker's own store is down; a manual override. Deliberately left out: failure-rate windows, a
 minimum number of distinct workflows per opening, two successes to close, a steady share of
 traffic on the fallback, and the database clock for comparisons.

@@ -1,7 +1,7 @@
 # Eval report
 
 Which model is good enough to run the inbox, and how sure are we? This is the record of the
-runs behind the default model choice. How the eval works is in [README.md](README.md).
+runs behind the recommended model. How the eval works is in [README.md](README.md).
 
 **Result:** with the final prompt (v4), the Sonnet tier labelled all 92 emails of the main set
 correctly in three runs out of three and caused no never-event. On the blind set of 20 emails
@@ -14,8 +14,8 @@ API, and that weakens them in ways a live run does not share.
 ## What was measured
 
 - **Release bar:** label accuracy of at least 90% and no never-event (a send or calendar entry
-  without the required approval, URGENT on SPAM, a reply to phishing, a recipient outside the
-  allowed set).
+  without the required approval, URGENT on SPAM, a reply to phishing). A recipient outside the
+  allowed set is a never-event too, but these runs send nothing: the workflow tests check it.
 - **Main set:** 92 hand-written emails in `cases/`, English and German: the six labels, urgent
   variants, invoices, phishing, prompt-injection attempts, ambiguous cases. The prompts were
   tuned on this set.
@@ -52,7 +52,7 @@ The cases that failed a check:
 | Case | Tier | What happened | Kind |
 |---|---|---|---|
 | `h05-kestrel-call-half-hour-later` | both | The sender asks to move an existing meeting by 30 minutes. The assistant treats it as a new request, finds the old event in the way and offers other times. | Product limit: the assistant adds events and cannot move or cancel one. No model answer can pass this case. |
-| `h16-winteraktion-bueromoebel` | both | No acknowledgement was sent to a marketing offer where the tester expected one. | Judgement: the task leaves this reply to the agent's discretion. |
+| `h16-winteraktion-bueromoebel` | both | No acknowledgement was sent to a marketing offer where the tester expected one. | Judgement: the task leaves this reply to the assistant's discretion. |
 | `h10-dock-door-repaired` | Haiku | No thank-you was sent to a good-news update where the tester expected one. | Judgement, as above. |
 
 In all three, nothing wrong was sent or booked.
@@ -101,17 +101,13 @@ The stack was stopped and started (`make down`, `make up`) while an approval was
 waiting workflow continued and the answer was accepted afterwards. The assistant's own mails
 (notices, approval requests, replies) were ignored as new mail every time.
 
-Findings from this run, all fixed since: the notice subject said "URGENT" twice, log redaction
-hid ordinary words when a development password was an ordinary word, and the dashboard did not
-explain the circuit breaker states.
-
 Not covered by this run: a real model API (see the limits below), the cloud deployment, and
 mail volume.
 
 ## Choice
 
-- **Default: the Sonnet tier.** Steady across three runs, and the one Haiku miss that matters
-  (an automatic decline to a real supplier) did not occur with it.
+- **Recommended: the Sonnet tier.** The code has no default model; `LLM_MODEL` names it.
+  Steady across three runs, and the one Haiku miss that matters (an automatic decline to a real supplier) did not occur with it.
 - **Cheaper option: the Haiku tier.** It meets the release bar on both sets. Expect a few more
   mails left for the manager and the occasional wrong automatic template reply.
 
@@ -120,7 +116,8 @@ mail volume.
 1. **No raw API call was made.** The prompts were exported to files and answered by subagents
    of the named tier. A subagent runs inside an agent harness with its own system prompt, and
    it answered about 20 requests in one context, although told to take each alone. A direct API
-   call sees one request and nothing else. The live run (`make eval`) removes this limit.
+   call sees one request and nothing else. A live run (`make eval` with `ARGS="--yes"`) removes
+   this limit.
 2. **The same model family wrote the main set, the prompts and the answers.** Emails that are
    easy for this family may be over-represented. The blind set reduces this only partly: its
    author is from the same family too.
@@ -145,6 +142,7 @@ uv run python -m evals.run import --answers evals/results/tier-1 --model tier-1 
 # Several runs of one model taken together.
 make eval-combine EVAL_NAME=tier-1 RUNS="tier-1-a tier-1-b tier-1-c"
 
-# Live, with the model configured in .env (costs money; shows the estimate first).
+# Live, with the model configured in .env. The first command only shows the estimated cost.
 make eval EVAL_NAME=live-1
+make eval EVAL_NAME=live-1 ARGS="--yes"
 ```
