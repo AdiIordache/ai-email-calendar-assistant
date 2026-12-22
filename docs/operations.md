@@ -72,6 +72,7 @@ from WARNING on whatever it says, because at DEBUG they write whole prompts.
 | `poll_completed` | one finished poll, see below |
 | `list_new`, `route_message`, `save_cursor`, `give_up_on`, `record_failure` | one attempt of a step of the poll |
 | the names in `docs/workflow.md`, "Steps" | one attempt of a step of an email workflow |
+| `full_sync` (WARNING) | Gmail no longer knew the position in the inbox, so recent mail was listed instead: `window_days`, `since` (the time it reached back to), `listed`, `truncated`. See "The worker was stopped for a long time" |
 | `already_handled` | the message had a workflow before, so none was started |
 | `failure_not_recorded` (ERROR) | a message could not be routed and the store refused its id: look for it in Gmail |
 | `circuit_changed` | a circuit breaker opened, half-opened or closed: `dependency`, `old`, `new`, `reason`. ERROR when the reason is `endpoint_error`, because only a person can repair that |
@@ -168,6 +169,18 @@ wait of up to 15 minutes. `docs/resilience.md` tells how to close a circuit by h
 **`poll_completed` stopped.** Is a worker running? Is the schedule `poll-inbox` paused, or a poll
 hanging (Temporal UI)? A hanging poll is ended after 3 hours; terminating it is safe, since the
 next one starts from the same place.
+
+**The worker was stopped for a long time.** Gmail remembers the position in the inbox for about a
+week. After a shorter stop all mail is handled. After a longer one the first poll lists the inbox
+mail of the last `FULL_SYNC_DAYS` (7) instead, never from before the assistant's first start, and
+skips what was handled already. **Older mail is not handled.** To reach further back, raise
+`FULL_SYNC_DAYS` (at most 30) before you start the worker again; afterwards it has no effect.
+Look for the `full_sync` line: `since` says how far back it reached. With `"truncated": true` there
+were more than 2,000 messages, and the oldest were left out. The line repeats with every poll until
+all of that mail is routed, 100 messages at a time, and `since` stays the same meanwhile.
+Then search Gmail for inbox mail from the time of the stop that has none of the assistant's labels,
+and handle it by hand. An installation made before the first start was remembered takes the first
+poll after its update as the first start: update it while it is running, not after a long stop.
 
 **A message was routed wrongly or its routing failed.** It has an audit entry with the error. A
 message that cannot be routed is given up on after 5 unexpected errors, or after failing in 10

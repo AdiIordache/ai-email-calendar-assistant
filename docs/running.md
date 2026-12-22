@@ -75,10 +75,15 @@ docker compose exec worker python -m assistant.worker --check --llm
 What the logs and metrics mean, and what to do when something is wrong: `docs/operations.md`.
 
 **The data** lives in the Docker volume `email-assistant_pgdata`: the audit trail, the approvals, the
-position in the inbox, and the Temporal history. Temporal keeps the trace of a finished run, which
-the dashboard links to, for `TEMPORAL_RETENTION_DAYS` (1 to 365, default 30). `make up` applies a
-change, also to an installation that exists; it counts for runs that finish afterwards. Mail that arrives while the stack is down is handled
-after the next start. After `make reset` it starts from "now" again.
+position in the inbox, and the Temporal history. After `make reset` it starts from "now" again.
+
+Mail that arrives while the stack is down is handled after the next start. After a stop of more than
+about a week, only the mail of the last `FULL_SYNC_DAYS` (1 to 30, default 7) is:
+`docs/operations.md`, "The worker was stopped for a long time".
+
+Temporal keeps the trace of a finished run, which the dashboard links to, for
+`TEMPORAL_RETENTION_DAYS` (1 to 365, default 30). `make up` applies a change, also to an installation
+that exists; it counts for runs that finish afterwards.
 
 **Ports** are bound to 127.0.0.1, so only this machine reaches them: neither the dashboard nor the
 Temporal UI has a login.

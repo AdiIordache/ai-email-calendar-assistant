@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import io
 import json
-import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from temporalio.testing import WorkflowEnvironment
 
-from assistant.logging_setup import configure_logging
+from assistant.logging_setup import JsonFormatter, secret_values
 from assistant.ports import TransientError
 from assistant.workflows import poller
 from tests.unit.pipeline.support import RECEIVED_AT
@@ -198,24 +196,18 @@ async def test_a_first_poll_that_fails_does_not_count_as_the_first_start(
 
 
 async def test_a_full_sync_writes_one_json_line_without_mail_content(
-    temporal: WorkflowEnvironment, monkeypatch: pytest.MonkeyPatch
+    temporal: WorkflowEnvironment, caplog: pytest.LogCaptureFixture
 ) -> None:
     inbox, _ = await _inbox(temporal)
     inbox.gmail.expire_cursor()
     for _ in range(2):
         inbox.deliver(date=RECEIVED_AT - timedelta(days=1))
-    root, ours = logging.getLogger(), logging.getLogger("assistant")
-    monkeypatch.setattr(root, "handlers", [])
-    monkeypatch.setattr(root, "level", root.level)
-    monkeypatch.setattr(ours, "level", ours.level)
-    stream = io.StringIO()
-    configure_logging(inbox.settings, stream=stream)
+    formatter = JsonFormatter(secret_values(inbox.settings))
 
     await inbox.world.env.run(inbox.poller.list_new)
 
-    [line] = [
-        e for e in map(json.loads, stream.getvalue().splitlines()) if e["event"] == "full_sync"
-    ]
+    written = [json.loads(formatter.format(record)) for record in caplog.records]
+    [line] = [event for event in written if event["event"] == "full_sync"]
     assert line["level"] == "WARNING"
     assert (
         line.items()
