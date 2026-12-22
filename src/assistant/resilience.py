@@ -95,20 +95,6 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 
-def __getattr__(name: str) -> Any:
-    """The old address of what moved. ``workflows.deps`` still imports it from here; delete this
-    function when nothing does."""
-    if name in ("MemoryBreakerStore", "PostgresBreakerStore"):
-        from assistant.store import breakers
-
-        return getattr(breakers, name)
-    if name in ("build_breakers", "build_resilient_llm"):
-        from assistant import wiring
-
-        return getattr(wiring, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 # A breaker whose own store fails logs at most one warning per this many seconds.
 _STORE_WARNING_INTERVAL_SECONDS = 60.0
 

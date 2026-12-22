@@ -26,15 +26,13 @@ from assistant.resilience import (
     CircuitState,
     GuardedCalendar,
     GuardedGmail,
-    MemoryBreakerStore,
     OnChange,
-    PostgresBreakerStore,
     TransitionReason,
     activity_retry_policy,
-    build_breakers,
-    build_resilient_llm,
 )
+from assistant.store.breakers import MemoryBreakerStore, PostgresBreakerStore
 from assistant.store.postgres import PostgresStore, create_pool
+from assistant.wiring import build_breakers, build_resilient_llm
 
 logger = logging.getLogger(__name__)
 
@@ -126,9 +124,20 @@ async def build_deps(
 def log_transition(
     name: str, old: CircuitState, new: CircuitState, reason: TransitionReason
 ) -> None:
-    """One line per change of a circuit, wherever it was caused."""
-    line = {"event": "circuit_breaker", "breaker": name, "old": old, "new": new, "reason": reason}
-    logger.warning(json.dumps(line))
+    """One line per change of a circuit, wherever it was caused.
+
+    An error when only a person can close the circuit again (a rejected key, an exhausted
+    quota); a warning otherwise.
+    """
+    line = {
+        "event": "circuit_changed",
+        "old": old,
+        "new": new,
+        "reason": reason,
+        "dependency": name,
+    }
+    level = logging.ERROR if reason is TransitionReason.ENDPOINT_ERROR else logging.WARNING
+    logger.log(level, json.dumps(line))
 
 
 def _log_failover(reason: str) -> None:

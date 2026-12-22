@@ -115,8 +115,6 @@ MAY_IMPORT: dict[str, set[str]] = {
 
 # Imports that break a rule above and are kept, each with its reason.
 EXCEPTIONS: dict[tuple[str, str], str] = {
-    ("resilience", "store.breakers"): "the old address of the breaker stores, for workflows.deps",
-    ("resilience", "wiring"): "the old address of the functions there, for workflows.deps",
     ("workflows.activities", "llm.bridge"): (
         "one constant, the wait of the development bridge, from which the time limit of a model "
         "step is computed"

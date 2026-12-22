@@ -48,13 +48,26 @@ def test_a_breaker_transition_is_one_json_log_line(caplog: pytest.LogCaptureFixt
     with caplog.at_level(logging.WARNING, logger="assistant.workflows.deps"):
         log_transition("llm", CircuitState.CLOSED, CircuitState.OPEN, TransitionReason.THRESHOLD)
 
-    assert json.loads(caplog.records[0].getMessage()) == {
-        "event": "circuit_breaker",
-        "breaker": "llm",
+    [record] = caplog.records
+    assert record.levelno == logging.WARNING
+    assert json.loads(record.getMessage()) == {
+        "event": "circuit_changed",
         "old": "closed",
         "new": "open",
         "reason": "threshold",
+        "dependency": "llm",
     }
+
+
+def test_a_circuit_only_a_person_can_close_is_logged_as_an_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="assistant.workflows.deps"):
+        log_transition(
+            "llm", CircuitState.CLOSED, CircuitState.OPEN, TransitionReason.ENDPOINT_ERROR
+        )
+
+    assert caplog.records[0].levelno == logging.ERROR
 
 
 def test_the_jitter_stays_within_its_bound() -> None:

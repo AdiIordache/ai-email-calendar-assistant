@@ -99,7 +99,8 @@ fi
 schedule_query='
 import asyncio
 
-from assistant.worker import connect_temporal, load_settings
+from assistant.worker.connections import connect_temporal
+from assistant.worker.settings import load_settings
 from assistant.workflows.contracts import POLL_WORKFLOW
 
 

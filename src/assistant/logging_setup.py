@@ -140,11 +140,6 @@ class JsonFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         fields = self._fields(record)
-        level = record.levelname
-        if fields["event"] == "circuit_breaker":  # as ``workflows.deps`` writes it
-            fields |= {"event": "circuit_changed", "dependency": fields.pop("breaker", None)}
-            if fields.get("reason") == "endpoint_error":  # a person must act
-                level = "ERROR"
         for context in ("temporal_workflow", "temporal_activity"):
             details = getattr(record, context, None)
             if isinstance(details, dict) and "workflow_id" in details:
@@ -153,7 +148,7 @@ class JsonFormatter(logging.Formatter):
             fields |= _exception(record.exc_info[1])
         line = {
             "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
-            "level": level,
+            "level": record.levelname,
             "logger": record.name,
         }
         return json.dumps({**self._clean(fields), **line}, ensure_ascii=False)

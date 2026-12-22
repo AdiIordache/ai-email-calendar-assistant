@@ -49,7 +49,6 @@ from evals.budget import BudgetExceededError
 from evals.grader import CaseResult, grade_case, never_events, ungraded
 from evals.loader import EvalCase, EvalContext
 from evals.scenario import eval_calendar
-from evals.scenario import eval_settings as eval_settings  # the pipeline tests take it from here
 
 MAX_REASON_CHARS = 300
 # Look-alikes for the characters that would open a tag, a link or code in a Markdown report.

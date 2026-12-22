@@ -1,5 +1,5 @@
 """What an HTTP error response says about waiting, read the same way for every API that shares
-these rules: the model providers and Google Calendar."""
+these rules: the model providers, Gmail and Google Calendar."""
 
 from __future__ import annotations
 

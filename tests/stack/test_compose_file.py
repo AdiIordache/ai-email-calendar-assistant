@@ -42,7 +42,7 @@ def test_the_worker_can_be_scaled() -> None:
 
 
 def test_the_worker_gets_longer_to_stop_than_it_needs() -> None:
-    from assistant.worker import GRACEFUL_STOP
+    from assistant.worker.process import GRACEFUL_STOP
 
     period = re.search(r"stop_grace_period: (\d+)s", _service("worker"))
     assert period
