@@ -209,10 +209,15 @@ def _recipient(to: str) -> Address:
     return address
 
 
+def _is_message_id(text: str) -> bool:
+    """Whether ``text`` is an ``<id@domain>`` that can be sent and searched for as the key."""
+    return _MESSAGE_ID.fullmatch(text) is not None and len(text) - len("<>") <= _MAX_KEY_LENGTH
+
+
 def _key_of(message_id: str) -> str:
     """The X-Assistant-Key value of ``OutgoingEmail.message_id``: the bracketed id
     ``<id@domain>`` without its brackets."""
-    if not _MESSAGE_ID.fullmatch(message_id) or len(message_id) - 2 > _MAX_KEY_LENGTH:
+    if not _is_message_id(message_id):
         raise PermanentError(
             "refusing to send: the idempotency key (message_id) must look like <id@domain>"
         )
@@ -291,7 +296,7 @@ def idempotency_key(key: str) -> str:
     control characters...): no mail was ever sent with it.
     """
     bare = key.removeprefix("<").removesuffix(">")
-    if not _MESSAGE_ID.fullmatch(f"<{bare}>") or len(bare) > _MAX_KEY_LENGTH:
+    if not _is_message_id(f"<{bare}>"):
         raise PermanentError(f"invalid idempotency key {key!r}: expected <id@domain>")
     return bare
 
@@ -315,6 +320,10 @@ class _ClientError(PermanentError):
     def __init__(self, message: str, status: int) -> None:
         super().__init__(message)
         self.status = status
+
+
+def _gone(message_id: str) -> NotFoundError:
+    return NotFoundError(f"Gmail message {message_id} does not exist (any more)")
 
 
 def _error_reasons(content: bytes) -> set[str]:
@@ -418,6 +427,9 @@ def _map_error(exc: Exception, operation: str) -> PermanentError | TransientErro
     return None
 
 
+# --------------------------------------------------------------------------- helpers
+
+
 def _is_sent_with_key(message: dict[str, Any], key: str) -> bool:
     """Only mail this account sent counts: mail from outside may copy the header."""
     headers = message.get("payload", {}).get("headers", [])
@@ -430,10 +442,6 @@ def _sent_message(message: dict[str, Any]) -> SentMessage:
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
-
-
-def _gone(message_id: str) -> NotFoundError:
-    return NotFoundError(f"Gmail message {message_id} does not exist (any more)")
 
 
 # --------------------------------------------------------------------------- adapter
@@ -597,7 +605,7 @@ class GmailAdapter(GmailPort):
         sent = await self._execute(
             self._users().messages().send(userId=self._user_id, body=body), "messages.send"
         )
-        return SentMessage(message_id=str(sent["id"]), thread_id=str(sent["threadId"]))
+        return _sent_message(sent)
 
     async def find_sent(self, key: str, *, thread_id: str | None = None) -> SentMessage | None:
         """The newest SENT message with X-Assistant-Key ``key``: first in ``thread_id``, then
@@ -651,22 +659,9 @@ class GmailAdapter(GmailPort):
                 if read >= _FIND_SENT_MAX:
                     return None
                 read += 1
-                try:
-                    message = await self._execute(
-                        self._users()
-                        .messages()
-                        .get(
-                            userId=self._user_id,
-                            id=entry["id"],
-                            format="metadata",
-                            metadataHeaders=[KEY_HEADER],
-                        ),
-                        "messages.get",
-                    )
-                except _ClientError as exc:
-                    if exc.status == 404:  # deleted since the listing
-                        continue
-                    raise
+                message = await self._message_metadata(entry["id"])
+                if message is None:  # deleted since the listing
+                    continue
                 if _is_sent_with_key(message, key):
                     return _sent_message(message)
                 if int(message.get("internalDate", 0)) < oldest_ms:
@@ -675,6 +670,25 @@ class GmailAdapter(GmailPort):
             if not page_token or read >= _FIND_SENT_MAX:
                 return None
             params["pageToken"] = page_token
+
+    async def _message_metadata(self, message_id: str) -> dict[str, Any] | None:
+        """The message's labels, date and key header; None when it does not exist (any more)."""
+        try:
+            return await self._execute(
+                self._users()
+                .messages()
+                .get(
+                    userId=self._user_id,
+                    id=message_id,
+                    format="metadata",
+                    metadataHeaders=[KEY_HEADER],
+                ),
+                "messages.get",
+            )
+        except _ClientError as exc:
+            if exc.status == 404:
+                return None
+            raise
 
     # ----------------------------------------------------------------------- labels
 

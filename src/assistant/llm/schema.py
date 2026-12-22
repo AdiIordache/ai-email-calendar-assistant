@@ -182,13 +182,14 @@ def _matches_type(value: Any, kind: Any) -> bool:
 # On reasoning models the output limit also covers the reasoning, so a structured answer of
 # ``max_output_tokens`` needs headroom. The cap stays below the Anthropic SDK's limit for
 # non-streaming calls.
+_REASONING_HEADROOM = 4  # times the answer's own limit
 MIN_OUTPUT_CEILING = 4096
 MAX_OUTPUT_CEILING = 16384
 
 
 def output_token_ceiling(max_output_tokens: int) -> int:
     """The output limit sent to the provider for an answer of ``max_output_tokens``."""
-    return min(max(4 * max_output_tokens, MIN_OUTPUT_CEILING), MAX_OUTPUT_CEILING)
+    return min(max(_REASONING_HEADROOM * max_output_tokens, MIN_OUTPUT_CEILING), MAX_OUTPUT_CEILING)
 
 
 MAX_PROVIDER_TEXT = 300

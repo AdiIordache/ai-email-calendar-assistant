@@ -62,6 +62,7 @@ NON_LATIN_HOST_NOTE = "(the host name uses non-Latin or look-alike letters)"
 MAX_LINKS = 20
 MAX_LIST_ITEMS = 10
 MAX_LINE_CHARS = 300
+_MAX_LINK_TEXT_CHARS = 100
 DRAFT_BODY_CHAR_BUDGET = 6000
 
 CLASSIFY_SYSTEM_PROMPT = """\
@@ -598,7 +599,7 @@ def _links_lines(links: list[Link]) -> list[str]:
         return []
     lines = ["Links (visible text, then the host the link points to):"]
     for link in links[:MAX_LINKS]:
-        text = _line(_replace_urls(link.text), limit=100)
+        text = _line(_replace_urls(link.text), limit=_MAX_LINK_TEXT_CHARS)
         shown = _quoted(text) if text else "(no visible text)"
         lines.append(f"- {shown} links to {_host(link.url)}")
     if len(links) > MAX_LINKS:
