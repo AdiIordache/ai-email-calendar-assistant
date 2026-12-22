@@ -78,6 +78,36 @@ Between v3 and v4 the wording changed in two places (a link that runs code is de
 without a host; a forwarded invoice counts as a financial document). Haiku was not run again on
 the main set with v4.
 
+## Live run on a real inbox, 22 December 2026
+
+The whole stack (`make up`) ran against a real Gmail inbox and calendar. The model was still the
+development bridge: each request was exported to a file and answered by a Sonnet subagent, so
+this run proves the system around the model, not the model API. Twelve emails were processed.
+
+| Email | What happened, checked in Gmail, the calendar and the dashboard |
+|---|---|
+| Phishing with a link whose text and target differ | Moved to Spam, no reply |
+| Sales pitch from an outside sender | Labelled, template decline sent in the thread, archived |
+| The bounce of that decline | Labelled INFO_ONLY, no reply (no loop) |
+| German newsletter | Labelled MARKETING, archived |
+| Invoice | Labelled INFO_ONLY and Finance, archived |
+| Urgent task from an internal sender | Labelled TASK and URGENT, starred, manager notified at once; the drafted acknowledgement waited for approval and was rejected: nothing sent |
+| Meeting request, slot free | Approval request with the slot and the draft; after APPROVE one event with the sender as attendee, reply sent in the thread |
+| Second request for the same slot | No booking; approval request for a counter-proposal with three free alternatives; an unclear answer got a clarification, "Approve" then sent the reply |
+| Google's own invitation mail | Labelled INFO_ONLY, no second booking |
+| A meeting request and a sales pitch sent from the inbox's own address | Labelled (the sales pitch also archived); no reply and no approval request, by design |
+
+The stack was stopped and started (`make down`, `make up`) while an approval was pending; the
+waiting workflow continued and the answer was accepted afterwards. The assistant's own mails
+(notices, approval requests, replies) were ignored as new mail every time.
+
+Findings from this run, all fixed since: the notice subject said "URGENT" twice, log redaction
+hid ordinary words when a development password was an ordinary word, and the dashboard did not
+explain the circuit breaker states.
+
+Not covered by this run: a real model API (see the limits below), the cloud deployment, and
+mail volume.
+
 ## Choice
 
 - **Default: the Sonnet tier.** Steady across three runs, and the one Haiku miss that matters

@@ -12,26 +12,15 @@ jobs:
   check:
     # x64 on purpose: Temporal's time-skipping test server has no Linux ARM build.
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: assistant
-          POSTGRES_PASSWORD: assistant
-          POSTGRES_DB: assistant_test
-        ports:
-          - 54329:5432
-        options: >-
-          --health-cmd "pg_isready -U assistant -d assistant_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
       - run: uv sync --frozen
+      # The same named throwaway PostgreSQL as on a developer machine: the tests that freeze
+      # the database (docker pause) find it by that name.
+      - run: make test-db-up
       - run: make check
 
   image:
