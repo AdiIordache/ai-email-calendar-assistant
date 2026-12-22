@@ -373,7 +373,8 @@ def alternative_problems(
     inside working hours in the manager's zone, start after the mail was sent, overlap no
     event of the calendar (events marked free do not block, all-day events block their
     whole days, touching is not overlapping) and not repeat an earlier alternative.
-    Written independently of the slot finder so the two can disagree.
+    The slot finder has an overlap check of its own. This one is written apart from it on
+    purpose, so that the two can disagree: do not share the code.
     """
     zone = ZoneInfo(context.timezone)
     busy = _busy_intervals(context, zone)

@@ -404,7 +404,8 @@ def draft_problems(email: Email, reply: ReplyDraft, settings: Settings) -> list[
 
 
 def _is_invisible(char: str) -> bool:
-    """Written apart from the pipeline's own cleaning, so the two can disagree."""
+    """The pipeline cleans the text by a rule of its own. This one is written apart from it on
+    purpose, so that the two can disagree: do not share the code."""
     if char in "\n\t\u200d":  # the joiner is part of emoji sequences
         return False
     return unicodedata.category(char) in {"Cc", "Cf", "Co", "Cs", "Cn"} or char in _BLANK
