@@ -77,6 +77,25 @@ def test_an_email_that_was_never_read_is_shown_too() -> None:
     ]
 
 
+def test_a_failed_email_says_why_on_one_line() -> None:
+    entry = audit_entry(outcome=Outcome.FAILED, error="classify failed: HTTP 500", actions=[])
+    long = audit_entry(outcome=Outcome.FAILED, error="one\n  two\x1b[2J " + "x" * 400)
+
+    assert lines_of("Recent emails", shown(entry))[-2:] == [
+        "    actions  none",
+        "    reason   classify failed: HTTP 500",
+    ]
+    last = lines_of("Recent emails", shown(long))[-1]
+    assert last.startswith("    reason   one two[2J xxx")
+    assert len(last) <= 80
+
+
+def test_an_email_that_went_well_has_no_reason() -> None:
+    entry = audit_entry(outcome=Outcome.COMPLETED, block_reasons=["bulk mail"])
+
+    assert "    reason" not in shown(entry)
+
+
 def test_an_empty_database_says_so() -> None:
     text = shown()
 

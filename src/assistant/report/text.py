@@ -71,6 +71,8 @@ def _emails(emails: Sequence[Email], at: Moment) -> Iterator[str]:
         yield f"    from     {_cut(email.sender, _TEXT_CELLS) or '(unknown)'}"
         yield f"    subject  {_cut(email.subject, _TEXT_CELLS) or '(no subject)'}"
         yield f"    actions  {', '.join(actions) or 'none'}"
+        if email.reason:
+            yield f"    reason   {_cut(email.reason, _TEXT_CELLS)}"
 
 
 def _levels(levels: ServiceLevels) -> Iterator[str]:

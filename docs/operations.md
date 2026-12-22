@@ -197,6 +197,9 @@ more, the report says so.
 In "Connections", `closed` means that calls go through. `open` comes with the reason and the time of
 the next try: "A circuit is open", below.
 
+Under an email that failed or needs review, the line `reason` gives the error and why something was
+held back, cut to the width of a terminal; `--json` has up to 300 characters of it.
+
 Text from emails is cleaned before it is printed, and tokens are hidden. The report shows senders and
 subjects, so treat its output like the mail itself.
 
@@ -267,8 +270,7 @@ PostgreSQL a namespace holds at most 10 Keyword and 3 Bool attributes, shared by
 **An email is labelled `NeedsReview`.** Open its run in the Temporal UI
 ("Finding runs in Temporal"): its card says why, and which actions were done. Do what is
 missing by hand, then remove the label. The assistant does not take the email up again. An email
-without a run has only its line in `make report`, which does not say why: read `error` in its
-`audit_entry` log line, or ask the MCP server (`get_email`).
+without a run is only in `make report`: its line `reason` says why.
 
 **An approval seems stuck.** `make report` shows `approval: pending` at the email, and how
 long the oldest request has waited.
