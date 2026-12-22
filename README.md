@@ -180,6 +180,13 @@ test request.
 | `NOTIFY_DAILY_LIMIT` | urgent notifications per sender in 24 hours |
 | `APPROVAL_REMINDER_HOURS`, `APPROVAL_EXPIRY_HOURS` | the approval wait |
 
+**Keeping and catching up**
+
+| Setting | Effect |
+|---|---|
+| `TEMPORAL_RETENTION_DAYS` (30) | how long the trace of a finished run is kept; about 2 GB of disk at the default, because every poll of the inbox is a run too |
+| `FULL_SYNC_DAYS` (7) | after a stop so long that Gmail forgot the position in the inbox (about a week), how many days back mail is still handled; never from before the first start |
+
 ## Deploy to Google Cloud
 
 The same stack runs on one Compute Engine VM. With a Google Cloud project that has billing, the
@@ -267,14 +274,20 @@ setting where one is named:
 - **One host.** The stack runs on one machine without high availability. The growth path is a
   managed Temporal, a managed PostgreSQL and Gmail push delivery.
 - **The dashboard and the Temporal UI have no login.** They are bound to localhost. The
-  Temporal history holds the trimmed email text, drafts and approval tokens, unencrypted;
-  whoever can read the database or the Temporal UI can read them.
+  Temporal history holds the trimmed email text, drafts and approval tokens, unencrypted, for
+  `TEMPORAL_RETENTION_DAYS` after a run finished; whoever can read the database or the Temporal
+  UI can read them.
 - **Nothing is pruned.** The audit trail and the ledger grow by a few rows per email and no job
   removes old rows; at one inbox that is megabytes a year.
 - **A restored backup can answer mail twice.** The restored database has forgotten what happened
   after the snapshot, so mail handled since then is handled again.
 - **Attachments are not read.** An invoice that is only an attachment is recognised from the
   email around it.
+- **Mail from a very long stop can be missed.** After a stop of more than about a week, only
+  the mail of the last `FULL_SYNC_DAYS` is handled, at most 2,000 messages; a `full_sync` log
+  line says how far back it reached ([docs/operations.md](docs/operations.md)).
+- **One inbox per database.** To point the assistant at another inbox, run `make reset` first;
+  the stored position and first-start time belong to the old one.
 - **A long outage ends in manual review.** Time without a running worker counts toward a step's
   retry budget; after two budgets the email is labelled `NeedsReview`.
 - **A send that could not be confirmed** after a timeout is recorded as failed and is not
