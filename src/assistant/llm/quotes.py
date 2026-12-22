@@ -1,4 +1,11 @@
-"""Tell the new text of an email from the earlier messages quoted in it."""
+"""Tell the new text of an email from the earlier messages quoted in it, for the prompt.
+
+The model sees both parts, the quoted one marked as such and the first to be cut for length. A
+wrong guess loses little, so many signs count: any letter case, forwarded messages, Outlook's
+block of headers. ``mail.quotes`` looks for quoted text too, with stricter rules, because it
+throws the quoted part away. Do not merge the two: what this module returns is sent to the model,
+and a change needs a new ``llm.prompts.PROMPT_VERSION``.
+"""
 
 from __future__ import annotations
 

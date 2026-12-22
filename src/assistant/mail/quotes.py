@@ -1,4 +1,11 @@
-"""The manager's own words in an answer: a reply without the mail quoted below it."""
+"""Cut a reply down to what its writer typed, to read the manager's verdict from it.
+
+``llm.quotes`` looks for quoted text too, with other rules, because its mistakes cost something
+else. Here everything below the cut is thrown away, so only clear signs of a quote count: a ">" at
+the start of a line, an exact "On ... wrote:" or "Am ... schrieb ...:", an Outlook separator.
+There nothing is thrown away and more counts as quoted. Do not merge the two: that would change
+what the model is sent.
+"""
 
 from __future__ import annotations
 
