@@ -4,20 +4,20 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from assistant.dashboard.totals import (
-    NO_LABEL,
-    UsageRow,
-    is_urgent,
-    needs_review,
-    primary_label,
-    summarize,
-)
 from assistant.domain.models import (
     FINANCE_LABEL,
     NEEDS_REVIEW_LABEL,
     URGENT_LABEL,
     Outcome,
     PrimaryLabel,
+)
+from assistant.monitoring.totals import (
+    NO_LABEL,
+    UsageRow,
+    is_urgent,
+    needs_review,
+    primary_label,
+    summarize,
 )
 from tests.unit.dashboard.builders import NOW, audit_entry, usage
 

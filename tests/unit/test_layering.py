@@ -73,8 +73,18 @@ MAY_IMPORT: dict[str, set[str]] = {
         "workflows.contracts",
         "workflows.routing",
     },
+    # What the dashboard and the worker both show.
+    "monitoring": {"domain", "monitoring"},
     # The dashboard reads the store and the breaker states: no Google, no model, no Temporal.
-    "dashboard": {"breakers", "config", "dashboard", "domain", "ports", "store.rules"},
+    "dashboard": {
+        "breakers",
+        "config",
+        "dashboard",
+        "domain",
+        "monitoring",
+        "ports",
+        "store.rules",
+    },
     # The composition roots. The dashboard's connects only the store.
     "dashboard.app": {
         "bounded_wait",
@@ -82,6 +92,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "config",
         "dashboard",
         "domain",
+        "monitoring",
         "ports",
         "store",
     },

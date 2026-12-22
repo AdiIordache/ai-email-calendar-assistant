@@ -323,6 +323,7 @@ task.
 | `src/assistant/store/` | PostgreSQL store and migrations |
 | `src/assistant/workflows/` | the email workflow, the poller, routing, activities |
 | `src/assistant/dashboard/` | the read-only dashboard |
+| `src/assistant/monitoring/` | what the dashboard and the worker both show: totals, metrics |
 | `src/assistant/worker.py` | the worker process |
 | `evals/` | the labelled sets, the grader, the runner, the report |
 | `tests/` | unit, workflow, integration and stack tests |

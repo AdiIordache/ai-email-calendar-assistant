@@ -1,4 +1,4 @@
-"""Prometheus metrics, computed from the store on request and cached for ten seconds.
+"""The Prometheus metrics that both processes serve, and the cache for what they compute.
 
 Each computation fills a registry of its own, so no state is shared between apps or
 between computations, and a series that no longer exists simply disappears.
@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from prometheus_client import CollectorRegistry, Gauge, generate_latest
 
-from assistant.dashboard.totals import WINDOW, Totals
+from assistant.monitoring.totals import WINDOW, Totals
 
 CACHE_SECONDS = 10
 

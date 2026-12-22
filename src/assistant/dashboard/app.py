@@ -33,7 +33,6 @@ from assistant.bounded_wait import answer_in_time
 from assistant.breakers import BreakerStatus, BreakerStore
 from assistant.config import Settings, get_settings
 from assistant.dashboard.connections import connections
-from assistant.dashboard.metrics import MetricsCache, render_metrics
 from assistant.dashboard.present import (
     action_name,
     display,
@@ -52,9 +51,11 @@ from assistant.dashboard.query import (
     ListQuery,
     parse_list_query,
 )
-from assistant.dashboard.security import AllowedHosts, SecurityHeaders, security_headers
-from assistant.dashboard.totals import NO_LABEL, WINDOW, is_urgent, summarize
+from assistant.dashboard.security import SecurityHeaders, security_headers
 from assistant.domain.models import ApprovalStatus, AuditEntry, Outcome
+from assistant.monitoring.hosts import AllowedHosts
+from assistant.monitoring.metrics import MetricsCache, render_metrics
+from assistant.monitoring.totals import NO_LABEL, WINDOW, is_urgent, summarize
 from assistant.ports import AuditReader, PermanentError, StateReader, TransientError
 from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import PostgresStore, create_pool

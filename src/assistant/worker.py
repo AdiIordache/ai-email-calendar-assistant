@@ -72,15 +72,15 @@ from assistant.breakers import (
     CircuitState,
 )
 from assistant.config import LLMProvider, Settings
-from assistant.dashboard.metrics import MetricsCache, render_metrics
-from assistant.dashboard.security import AllowedHosts
-from assistant.dashboard.totals import WINDOW, summarize
 from assistant.domain.models import ApprovalStatus, LLMRequest
 from assistant.google.auth import build_calendar_service
 from assistant.google.calendar import CalendarAdapter
 from assistant.google.gmail import recipient_address
 from assistant.llm.factory import build_llm_client
 from assistant.logging_setup import JsonFormatter, configure_logging, secret_values, weak_secrets
+from assistant.monitoring.hosts import AllowedHosts
+from assistant.monitoring.metrics import MetricsCache, render_metrics
+from assistant.monitoring.totals import WINDOW, summarize
 from assistant.ports import PermanentError, StateReader, TransientError
 from assistant.resilience import Breakers, GuardedLLM, OnChange, TransitionReason
 from assistant.store.breakers import PostgresBreakerStore
