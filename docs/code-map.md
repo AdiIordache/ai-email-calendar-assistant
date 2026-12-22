@@ -29,6 +29,7 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/pipeline/outgoing.py` | builds every mail the assistant sends |
 | `src/assistant/domain/templates.py` | the fixed reply texts |
 | `src/assistant/pipeline/audit.py` | the record of what was decided and done |
+| `src/assistant/pipeline/run_card.py` | what the Temporal UI shows a person about a run |
 | `src/assistant/pipeline/trim.py` | the shortened copy of an email that workflow history keeps |
 | `src/assistant/pipeline/checks.py` | refuses a time without a time zone |
 | `src/assistant/domain/ids.py` | the ids of runs, ledger rows, mails and events; the approval token |
@@ -113,6 +114,7 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/bounded_wait.py` | stops waiting for an answer after a time |
 | `src/assistant/http_errors.py` | reads how long a server asks to wait |
 | `src/assistant/logging_setup.py` | JSON log lines without private data |
+| `src/assistant/shown_text.py` | text from an email, cleaned to be shown: no tokens, secrets or hidden characters |
 | `src/assistant/monitoring/totals.py` | totals over the latest audit entries |
 | `src/assistant/monitoring/metrics.py` | the Prometheus metrics from the database |
 | `src/assistant/monitoring/hosts.py` | refuses requests for an unknown host name |

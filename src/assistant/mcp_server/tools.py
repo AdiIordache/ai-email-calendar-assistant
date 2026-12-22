@@ -36,7 +36,6 @@ from assistant.mcp_server.results import (
     PendingApprovals,
     Status,
     TriageResult,
-    cleaner,
     email_details,
     email_summary,
 )
@@ -45,6 +44,7 @@ from assistant.monitoring.totals import WINDOW, is_urgent, primary_label, summar
 from assistant.pipeline.outgoing import NoticeKind
 from assistant.ports import LLMClient, PermanentError, StateReader, TransientError
 from assistant.resilience.rules import CIRCUITS, BreakerStatus, BreakerStore
+from assistant.shown_text import cleaner
 
 # Longest wait of one tool for the store, whatever it asks.
 STORE_SECONDS = 5.0
