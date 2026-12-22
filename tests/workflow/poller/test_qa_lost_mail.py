@@ -88,10 +88,11 @@ async def test_a_start_repeated_after_a_crash_does_not_run_a_finished_email_agai
         handle = temporal.client.get_workflow_handle(email_workflow_id(message_id))
         first = (await handle.describe()).run_id
         del inbox.store._ledger[f"{message_id}:route"]  # type: ignore[attr-defined]
-        assert cursor is not None
-        await inbox.store.set_cursor(cursor)
-        await inbox.poll()
+        inbox.store._cursor = cursor  # type: ignore[attr-defined]
+        again = await inbox.poll()
+        await inbox.finished(message_id)
 
+    assert again.started == 1  # routed again, not skipped
     assert (await handle.describe()).run_id == first
 
 
