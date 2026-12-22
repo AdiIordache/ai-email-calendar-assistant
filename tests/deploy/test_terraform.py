@@ -127,14 +127,15 @@ def test_shellcheck_has_nothing_to_say(run: Run) -> None:
     assert result.returncode == 0, result.stdout
 
 
-needs_terraform = pytest.mark.skipif(
-    shutil.which("terraform") is None, reason="terraform is not installed"
-)
+# The installed one, by its path. Only for fmt, init without a backend, and validate: these need
+# no account and reach no project.
+TERRAFORM = shutil.which("terraform") or ""
+needs_terraform = pytest.mark.skipif(not TERRAFORM, reason="terraform is not installed")
 
 
 @needs_terraform
 def test_the_terraform_code_is_formatted(run: Run) -> None:
-    result = run("terraform", "fmt", "-check", "-diff", GCP)
+    result = run(TERRAFORM, "fmt", "-check", "-diff", GCP)
     assert result.returncode == 0, result.stdout
 
 
@@ -147,12 +148,12 @@ def test_the_terraform_code_is_valid(run: Run, scratch: Path) -> None:
     temporary = tempfile.gettempdir()
     env = {"TF_DATA_DIR": str(scratch / "tf"), "TF_PLUGIN_CACHE_DIR": str(cache),
            "TMPDIR": temporary}  # fmt: skip
-    init = run("terraform", f"-chdir={GCP}", "init", "-backend=false", "-input=false",
+    init = run(TERRAFORM, f"-chdir={GCP}", "init", "-backend=false", "-input=false",
                "-lockfile=readonly", env=env)  # fmt: skip
     if init.returncode and "registry.terraform.io" in init.stderr:
         pytest.skip("the Terraform registry cannot be reached")
     assert init.returncode == 0, init.stderr
-    result = run("terraform", f"-chdir={GCP}", "validate", env=env)
+    result = run(TERRAFORM, f"-chdir={GCP}", "validate", env=env)
     assert result.returncode == 0, result.stdout + result.stderr
 
 

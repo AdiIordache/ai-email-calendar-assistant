@@ -43,7 +43,15 @@ def stub(scratch: Path) -> Stub:
 
 @pytest.fixture
 def run(scratch: Path) -> Run:
-    """Runs a command with the fake ones first on PATH and nothing from the caller's settings."""
+    """Runs a command with the fake ones first on PATH and nothing from the caller's settings.
+
+    Without a fake, gcloud and terraform fail: an installed one could reach a real project.
+    """
+    refused = scratch / "refused"
+    refused.mkdir()
+    for tool in ("gcloud", "terraform"):
+        (refused / tool).write_text(f"#!/bin/bash\necho 'no fake for {tool}' >&2\nexit 97\n")
+        (refused / tool).chmod(0o755)
 
     def start(
         *command: str | Path,
@@ -55,7 +63,7 @@ def run(scratch: Path) -> Run:
             [str(part) for part in command],
             cwd=cwd,
             env={
-                "PATH": f"{scratch / 'bin'}:{os.environ['PATH']}",
+                "PATH": f"{scratch / 'bin'}:{refused}:{os.environ['PATH']}",
                 "HOME": str(scratch),
                 "TMPDIR": str(scratch),
                 "GIT_CONFIG_GLOBAL": "/dev/null",
