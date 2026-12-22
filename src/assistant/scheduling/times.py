@@ -15,9 +15,9 @@ from functools import cache
 from zoneinfo import ZoneInfo, available_timezones
 
 from assistant.config import MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, SchedulingConfig
+from assistant.domain.calendar_names import WEEKDAY_NAMES
 from assistant.domain.characters import CONTROL_AND_FORMAT
 from assistant.domain.models import MeetingDetails, ProposedTime, TimeSlot
-from assistant.domain.weekdays import WEEKDAY_NAMES
 
 # The same bounds as for the configured default length.
 MIN_DURATION_MINUTES = MIN_MEETING_MINUTES

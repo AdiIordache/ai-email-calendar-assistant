@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from assistant.domain.calendar_names import MONTH_NAMES, WEEKDAY_NAMES
 from assistant.domain.characters import FORMAT
 from assistant.domain.guardrails import (
     DMARC_FAIL,
@@ -39,7 +40,6 @@ from assistant.domain.models import (
 )
 from assistant.domain.policy import label_names
 from assistant.domain.templates import defang_links, single_line
-from assistant.domain.weekdays import WEEKDAY_NAMES
 from assistant.ports import PermanentError
 
 # The status a clear verdict gives the request. UNCLEAR is missing: it decides nothing.
@@ -55,21 +55,6 @@ URGENT_SUBJECT_START = "[Assistant] URGENT:"
 _INSTRUCTION = "Reply APPROVE to proceed or REJECT to cancel."
 _FIELD_MAX_CHARS = 300
 
-# Written out here so the text never depends on the host's locale.
-_MONTHS = (
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-)
 _PURPOSE_WORDS = {
     DraftPurpose.MEETING_CONFIRM: ", confirming the meeting",
     DraftPurpose.MEETING_COUNTER: ", proposing other times",
@@ -364,7 +349,9 @@ def _span(start: datetime, end: datetime, zone: ZoneInfo) -> str:
 
 
 def _day(local: datetime) -> str:
-    return f"{WEEKDAY_NAMES[local.weekday()]}, {local.day} {_MONTHS[local.month - 1]} {local.year}"
+    return (
+        f"{WEEKDAY_NAMES[local.weekday()]}, {local.day} {MONTH_NAMES[local.month - 1]} {local.year}"
+    )
 
 
 def _clock(local: datetime) -> str:
