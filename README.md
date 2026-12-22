@@ -15,6 +15,8 @@ The assignment this answers is in [docs/TASK.md](docs/TASK.md).
 You need Docker with Compose v2, GNU make and [uv](https://docs.astral.sh/uv/).
 
 ```bash
+git clone https://github.com/AdiIordache/ai-email-calendar-assistant.git
+cd ai-email-calendar-assistant
 cp .env.example .env      # fill in the Google client, the model provider and its key
 make auth                 # one-time Google sign-in; put the printed line into .env
 make up                   # builds, checks the configuration, starts everything, waits for health
@@ -202,8 +204,13 @@ configured in `.env`.
 ```bash
 make install
 make test-db-up     # a throwaway PostgreSQL for the store tests
-make check          # lint, types and more than 5,000 tests
+make check          # lint, types and more than 5,000 tests; about 6 minutes
+make test-db-down   # remove the throwaway PostgreSQL again
 ```
+
+A few tests are reported as skipped (they need a running Temporal server, named by
+`TEST_TEMPORAL_ADDRESS`) and a few as expected failures (each marks a known limit listed
+below). `make test-db-up` replaces any container named `assistant-test-db`.
 
 The suite covers the decision rules, the parser against hostile input, both model adapters
 against faked provider responses, the workflows on Temporal's test server (including crash, duplicate

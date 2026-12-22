@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from assistant.config import Settings
 from assistant.ports import LLMClient, PermanentError, TransientError
@@ -91,7 +92,6 @@ def test_the_real_factory_builds_both_clients() -> None:
 @pytest.mark.parametrize(
     ("values", "variable"),
     [
-        ({"llm_fallback_provider": "nope"}, "LLM_FALLBACK_PROVIDER"),
         ({"llm_fallback_provider": "bridge"}, "LLM_FALLBACK_PROVIDER"),
         ({"llm_fallback_model": " "}, "LLM_FALLBACK_MODEL"),
         ({"llm_fallback_api_key": ""}, "LLM_FALLBACK_API_KEY"),
@@ -103,6 +103,11 @@ def test_a_misconfigured_fallback_fails_at_construction_naming_the_variable(
 ) -> None:
     with pytest.raises(PermanentError, match=variable):
         build_resilient_llm(_settings(**(FALLBACK | values)), MemoryBreakerStore())
+
+
+def test_an_unknown_fallback_provider_is_refused_when_the_settings_are_read() -> None:
+    with pytest.raises(ValidationError, match="LLM_FALLBACK_PROVIDER must be one of"):
+        _settings(**(FALLBACK | {"llm_fallback_provider": "nope"}))
 
 
 def test_a_misconfigured_primary_fails_at_construction() -> None:
