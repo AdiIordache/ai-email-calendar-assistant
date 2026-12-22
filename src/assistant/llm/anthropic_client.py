@@ -17,8 +17,8 @@ from anthropic import AsyncAnthropic
 from anthropic.types import Message, TextBlock
 
 from assistant.domain.models import LLMRequest, LLMResponse, ModelUsage
-from assistant.llm.errors import QUOTA, status_error
-from assistant.llm.schema import output_token_ceiling, parse_json_object, provider_text
+from assistant.llm.adapter_rules import output_token_ceiling, parse_json_object
+from assistant.llm.errors import QUOTA, provider_text, status_error
 from assistant.ports import ContentRefusedError, PermanentError, TransientError
 
 PROVIDER = "anthropic"

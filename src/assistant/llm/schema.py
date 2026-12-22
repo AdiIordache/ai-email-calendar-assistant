@@ -1,23 +1,19 @@
-"""Structured-output rules shared by every provider adapter.
+"""The JSON-schema subset that Anthropic and Azure OpenAI both accept in strict mode.
 
-The main part is the JSON-schema subset Anthropic and Azure OpenAI both accept in strict mode.
 Both providers compile the schema into a grammar, so the schema must be closed and simple:
 every object lists all its properties as required and forbids extra ones, optional values are
 ``anyOf`` with null, references are inlined, and value constraints (lengths, ranges, patterns,
 formats) are left out. Pydantic validation of the answer re-checks any constraint dropped here.
-
-The rest are the small rules the adapters must apply identically so that swapping providers
-changes nothing: the output token ceiling, which HTTP statuses are worth retrying, and how the
-answer text becomes a JSON object.
 """
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from pydantic import BaseModel
 
+from assistant.llm.adapter_rules import output_token_ceiling as output_token_ceiling  # for evals
+from assistant.llm.adapter_rules import parse_json_object as parse_json_object
 from assistant.ports import PermanentError
 
 _DROPPED = frozenset(
@@ -147,74 +143,3 @@ class _Converter:
             "required": list(properties),
             "additionalProperties": False,
         }
-
-
-def normalize_enum_case(data: Any, schema: dict[str, Any]) -> Any:
-    """A copy of ``data`` where enum strings that differ only in letter case take the schema's case.
-
-    Anthropic documents that structured output does not guarantee the capitalisation of
-    enum values; everything else is left exactly as it was for validation to judge.
-    """
-    if "anyOf" in schema:
-        branch = next((b for b in schema["anyOf"] if _matches_type(data, b.get("type"))), None)
-        return data if branch is None else normalize_enum_case(data, branch)
-    if isinstance(data, str) and "enum" in schema and data not in schema["enum"]:
-        matches = [v for v in schema["enum"] if isinstance(v, str) and v.lower() == data.lower()]
-        return matches[0] if len(matches) == 1 else data
-    if isinstance(data, dict) and "properties" in schema:
-        props: dict[str, Any] = schema["properties"]
-        return {k: normalize_enum_case(v, props[k]) if k in props else v for k, v in data.items()}
-    if isinstance(data, list) and "items" in schema:
-        return [normalize_enum_case(item, schema["items"]) for item in data]
-    return data
-
-
-_JSON_TYPES: dict[str, type] = {"object": dict, "array": list, "string": str, "null": type(None)}
-
-
-def _matches_type(value: Any, kind: Any) -> bool:
-    expected = _JSON_TYPES.get(kind) if isinstance(kind, str) else None
-    return expected is not None and isinstance(value, expected)
-
-
-# --------------------------------------------------------------------------- adapter rules
-
-# On reasoning models the output limit also covers the reasoning, so a structured answer of
-# ``max_output_tokens`` needs headroom. The cap stays below the Anthropic SDK's limit for
-# non-streaming calls.
-_REASONING_HEADROOM = 4  # times the answer's own limit
-MIN_OUTPUT_CEILING = 4096
-MAX_OUTPUT_CEILING = 16384
-
-
-def output_token_ceiling(max_output_tokens: int) -> int:
-    """The output limit sent to the provider for an answer of ``max_output_tokens``."""
-    return min(max(_REASONING_HEADROOM * max_output_tokens, MIN_OUTPUT_CEILING), MAX_OUTPUT_CEILING)
-
-
-MAX_PROVIDER_TEXT = 300
-
-
-def provider_text(text: object) -> str:
-    """Provider error text fit for an exception message: one line, at most 300 characters.
-
-    The text ends up in logs and the audit entry, and a proxy can answer with a whole page.
-    """
-    flat = " ".join(str(text).split())
-    return flat if len(flat) <= MAX_PROVIDER_TEXT else flat[: MAX_PROVIDER_TEXT - 1] + "…"
-
-
-def is_transient_status(status: int) -> bool:
-    """HTTP statuses worth retrying: the set both SDKs retry by themselves (408, 409, 429, 5xx)."""
-    return status in (408, 409, 429) or status >= 500
-
-
-def parse_json_object(text: str, *, provider: str) -> dict[str, Any]:
-    """The answer text as a JSON object; PermanentError when it is not one."""
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise PermanentError(f"{provider}: the answer is not valid JSON ({exc.msg})") from exc
-    if not isinstance(data, dict):
-        raise PermanentError(f"{provider}: the answer is JSON but not an object")
-    return data

@@ -1,23 +1,15 @@
-"""Prompts for the two model calls (classify, draft) and validation of their answers.
+"""Prompts for the two model calls (classify, draft).
 
 The builders are pure and deterministic: the same inputs give byte-identical requests, so a
 retried activity sends the same prompt and the provider can cache the stable system prompts.
-Everything taken from the email is untrusted. It is cleaned (invisible and control characters
-removed, link targets reduced to their host, single-line fields kept on one line), every
-angle bracket is replaced so it can never open or close a block, and it is shown only inside
-the delimited email block or as a value in the facts block.
+Everything taken from the email is untrusted. It is cleaned (``llm.untrusted``) and shown only
+inside the delimited email block or as a value in the facts block.
 """
 
 from __future__ import annotations
 
-import re
-import unicodedata
 from datetime import datetime, time
-from typing import Any
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-from pydantic import BaseModel, ValidationError
 
 from assistant.domain.models import (
     Classification,
@@ -27,40 +19,33 @@ from assistant.domain.models import (
     Language,
     Link,
     LLMRequest,
-    LLMResponse,
     ReplyDraft,
     Signals,
     SlotProposal,
     TimeSlot,
 )
 from assistant.domain.weekdays import WEEKDAY_NAMES
-from assistant.llm.schema import normalize_enum_case, strict_json_schema
+from assistant.llm.answers import parse_classification as parse_classification  # for the pipeline
+from assistant.llm.answers import parse_draft as parse_draft
+from assistant.llm.quotes import split_quoted
+from assistant.llm.schema import strict_json_schema
+from assistant.llm.untrusted import (
+    clean_text,
+    host_of,
+    in_quotes,
+    one_line,
+    replace_urls,
+    untrusted_block,
+)
 from assistant.ports import PermanentError
 
 # Recorded with every model call and every eval run. Raise it with any change to what is sent to
 # the model: the prompts and reminders, the wording built around the email, the output schema.
 PROMPT_VERSION = "v4"
 
-# Angle brackets in untrusted text become single guillemets, and so do the characters that
-# read as one (fullwidth and small forms, CJK, technical and mathematical angle brackets,
-# ornaments, modifier arrowheads), so no look-alike can forge one of our tags.
-LEFT_MARK = "\u2039"
-RIGHT_MARK = "\u203a"
-_LEFT_LOOK_ALIKES = "<\uff1c\ufe64\u2329\u3008\u27e8\u29fc\u2770\u276e\u02c2"
-_RIGHT_LOOK_ALIKES = ">\uff1e\ufe65\u232a\u3009\u27e9\u29fd\u2771\u276f\u02c3"
-_BRACKETS = str.maketrans(
-    {c: LEFT_MARK for c in _LEFT_LOOK_ALIKES} | {c: RIGHT_MARK for c in _RIGHT_LOOK_ALIKES}
-)
-# Inside a quoted value (link text, attachment name) every double-quote look-alike becomes '.
-_QUOTES = str.maketrans(dict.fromkeys('"\u201c\u201d\u201e\u201f\u2033\u2036\uff02', "'"))
-_LINE_BREAKS = re.compile("\r\n|[\r\u0085\u2028\u2029]")
-_VARIATION_SELECTORS = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
-NON_LATIN_HOST_NOTE = "(the host name uses non-Latin or look-alike letters)"
-
 # How much of an email the model is shown; what is left out is said in the prompt.
 MAX_LINKS = 20
 MAX_LIST_ITEMS = 10
-MAX_LINE_CHARS = 300
 _MAX_LINK_TEXT_CHARS = 100
 DRAFT_BODY_CHAR_BUDGET = 6000
 
@@ -341,20 +326,6 @@ _LINK_REASONS = {
 }
 _HOSTLESS_REASONS = frozenset({"dangerous_scheme"})  # javascript:, data:, file: have no host
 
-_URL = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>\"']+")
-# What mail programs put above a quoted message, in English and German: "On ... wrote:", a
-# separator line, or Outlook's block of headers (From, then Sent, Date or To).
-_QUOTE_HEADERS = (
-    re.compile(r"(?i)^\s*on\b.{0,300}\bwrote:\s*$"),
-    re.compile(r"(?i)^\s*am\b.{0,300}\bschrieb\b.{0,300}:\s*$"),
-    re.compile(
-        r"(?i)^\s*-{2,}\s*(original message|ursprüngliche nachricht|forwarded message|"
-        r"weitergeleitete nachricht)\s*-{2,}\s*$"
-    ),
-)
-_OUTLOOK_FROM = re.compile(r"(?i)^\s*(from|von):\s")
-_OUTLOOK_NEXT = re.compile(r"(?i)^\s*(sent|gesendet|date|datum|to|an):\s")
-
 
 # --------------------------------------------------------------------------- classify
 
@@ -412,10 +383,10 @@ def _classify_facts(
     start, end = working_hours
     lines = [
         *_sent_lines(email.date, zone),
-        f"Manager: {_line(manager_name)}",
+        f"Manager: {one_line(manager_name)}",
         f"Manager's time zone: {zone.key}",
         f"Manager's working hours: {start:%H:%M} to {end:%H:%M}",
-        f"Sender domain: {_line(signals.sender_domain)}",
+        f"Sender domain: {one_line(signals.sender_domain)}",
         f"Sender is internal: {_yes_no(signals.sender_is_internal)}",
         f"Sent from this mailbox itself: {_yes_no(signals.is_from_self)}",
         f"No-reply or notification sender address: {_yes_no(signals.sender_is_noreply)}",
@@ -445,8 +416,8 @@ def _sent_lines(sent: datetime, zone: ZoneInfo) -> list[str]:
 
 def _suspicious_link(finding: str) -> str:
     reason, _, url = finding.partition(":")
-    wording = _LINK_REASONS.get(reason, _line(reason))
-    return wording if reason in _HOSTLESS_REASONS else f"{wording}: {_host(url)}"
+    wording = _LINK_REASONS.get(reason, one_line(reason))
+    return wording if reason in _HOSTLESS_REASONS else f"{wording}: {host_of(url)}"
 
 
 # --------------------------------------------------------------------------- draft
@@ -470,7 +441,7 @@ def build_draft_request(
         f"What to write: {instruction}",
         *(f"- {_format_slot(slot, zone, german=german)}" for slot in slots),
         f"Reply language: {'German' if german else 'English'}",
-        f"Manager (sign with this name): {_line(manager_name)}",
+        f"Manager (sign with this name): {one_line(manager_name)}",
         f"Manager's time zone: {zone.key}",
         *_sent_lines(email.date, zone),
     ]
@@ -534,58 +505,19 @@ def _format_day(moment: datetime, *, german: bool) -> str:
     return f"{weekday}, {moment.day} {month} {moment.year}"
 
 
-# --------------------------------------------------------------------------- answers
-
-RESPONSE_MODELS: dict[str, type[BaseModel]] = {
-    "Classification": Classification,
-    "ReplyDraft": ReplyDraft,
-}
-
-
-def parse_classification(response: LLMResponse) -> Classification:
-    """The classification answer as a validated model; PermanentError if it does not fit."""
-    return _validate(Classification, response.data)
-
-
-def parse_draft(response: LLMResponse) -> ReplyDraft:
-    """The reply-draft answer as a validated model; PermanentError if it does not fit."""
-    return _validate(ReplyDraft, response.data)
-
-
-def validate_response(schema_name: str, data: dict[str, Any]) -> BaseModel:
-    """Validate an answer against the model named by ``schema_name`` (used by the bridge)."""
-    model = RESPONSE_MODELS.get(schema_name)
-    if model is None:
-        raise PermanentError(f"Unknown response schema {schema_name!r}")
-    return _validate(model, data)
-
-
-def _validate[M: BaseModel](model: type[M], data: dict[str, Any]) -> M:
-    normalized = normalize_enum_case(data, strict_json_schema(model))
-    try:
-        return model.model_validate(normalized)
-    except ValidationError as exc:
-        # Locations and messages only: the input may hold email content.
-        problems = "; ".join(
-            f"{'.'.join(str(part) for part in error['loc']) or '(root)'}: {error['msg']}"
-            for error in exc.errors(include_input=False, include_url=False)
-        )
-        raise PermanentError(f"answer does not match {model.__name__}: {problems}") from exc
-
-
 # --------------------------------------------------------------------------- email block
 
 
 def _email_block(email: Email, body_char_budget: int) -> str:
-    sender = _line(email.from_address)
-    name = _line(email.from_name or "")
+    sender = one_line(email.from_address)
+    name = one_line(email.from_name or "")
     lines = [f"From: {name} ({sender})" if name else f"From: {sender}"]
     if email.reply_to:
-        lines.append(f"Reply-To: {_line(email.reply_to)}")
+        lines.append(f"Reply-To: {one_line(email.reply_to)}")
     lines.append(f"To: {_list_line(email.to) or '(none)'}")
     if email.cc:
         lines.append(f"Cc: {_list_line(email.cc)}")
-    lines.append(f"Subject: {_line(email.subject)}")
+    lines.append(f"Subject: {one_line(email.subject)}")
     lines.extend(_links_lines(email.links))
     lines.extend(_attachment_lines(email.attachment_names))
     lines.append("Body:")
@@ -598,9 +530,9 @@ def _links_lines(links: list[Link]) -> list[str]:
         return []
     lines = ["Links (visible text, then the host the link points to):"]
     for link in links[:MAX_LINKS]:
-        text = _line(_replace_urls(link.text), limit=_MAX_LINK_TEXT_CHARS)
-        shown = _quoted(text) if text else "(no visible text)"
-        lines.append(f"- {shown} links to {_host(link.url)}")
+        text = one_line(replace_urls(link.text), limit=_MAX_LINK_TEXT_CHARS)
+        shown = in_quotes(text) if text else "(no visible text)"
+        lines.append(f"- {shown} links to {host_of(link.url)}")
     if len(links) > MAX_LINKS:
         lines.append(f"- {len(links) - MAX_LINKS} more links not shown")
     return lines
@@ -611,7 +543,7 @@ def _attachment_lines(names: list[str]) -> list[str]:
     if not names:
         return ["Attachments: none"]
     lines = ["Attachments (file names only; the files are not opened):"]
-    lines.extend(f"- {_quoted(_line(name))}" for name in names[:MAX_LIST_ITEMS])
+    lines.extend(f"- {in_quotes(one_line(name))}" for name in names[:MAX_LIST_ITEMS])
     if len(names) > MAX_LIST_ITEMS:
         lines.append(f"- {len(names) - MAX_LIST_ITEMS} more attachments not shown")
     return lines
@@ -619,8 +551,8 @@ def _attachment_lines(names: list[str]) -> list[str]:
 
 def _body(body_text: str, budget: int) -> str:
     """New text first, then quoted earlier messages; the quoted part is cut first."""
-    new, quoted = _split_quoted(_strip_invisible(_unify_newlines(body_text)))
-    new_text, quoted_text = _untrusted_block(new), _untrusted_block(quoted)
+    new, quoted = split_quoted(clean_text(body_text))
+    new_text, quoted_text = untrusted_block(new), untrusted_block(quoted)
     if not new_text and not quoted_text:
         return "(empty body)"
     shown = new_text[:budget]
@@ -638,27 +570,14 @@ def _body(body_text: str, budget: int) -> str:
     return "\n".join(lines)
 
 
-def _split_quoted(text: str) -> tuple[str, str]:
-    """(new text, quoted earlier messages): everything from the first quote header on, plus
-    any line starting with ">" before it, counts as quoted."""
-    lines = text.split("\n")
-    cut = next((i for i in range(len(lines)) if _is_quote_header(lines, i)), len(lines))
-    head = lines[:cut]
-    new = [line for line in head if not line.lstrip().startswith(">")]
-    quoted = [line for line in head if line.lstrip().startswith(">")] + lines[cut:]
-    return "\n".join(new).strip(), "\n".join(quoted).strip()
+def _list_line(items: list[str]) -> str:
+    shown = ", ".join(one_line(item) for item in items[:MAX_LIST_ITEMS])
+    if len(items) > MAX_LIST_ITEMS:
+        shown += f" and {len(items) - MAX_LIST_ITEMS} more"
+    return shown
 
 
-def _is_quote_header(lines: list[str], i: int) -> bool:
-    line = lines[i]
-    following = lines[i + 1] if i + 1 < len(lines) else ""
-    candidates = (line, f"{line} {following}")  # a quote header can wrap onto a second line
-    if any(p.match(c) for p in _QUOTE_HEADERS for c in candidates):
-        return True
-    return bool(_OUTLOOK_FROM.match(line) and _OUTLOOK_NEXT.match(following))
-
-
-# --------------------------------------------------------------------------- cleaning
+# --------------------------------------------------------------------------- small parts
 
 
 def _zone(name: str) -> ZoneInfo:
@@ -666,84 +585,6 @@ def _zone(name: str) -> ZoneInfo:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise PermanentError(f"unknown manager time zone {name!r}") from exc
-
-
-def _unify_newlines(text: str) -> str:
-    """CR LF, CR and the Unicode line breaks (NEL, line and paragraph separators) become LF."""
-    return _LINE_BREAKS.sub("\n", text)
-
-
-def _strip_invisible(text: str) -> str:
-    """Remove control and format characters (zero-width, bidi overrides, BOM), variation
-    selectors (which can carry hidden data) and lone surrogates (which UTF-8 cannot encode,
-    so no request holding one could be sent); keep \\n and \\t."""
-    return "".join(
-        c
-        for c in _VARIATION_SELECTORS.sub("", text)
-        if c in "\n\t" or unicodedata.category(c) not in {"Cc", "Cf", "Cs"}
-    )
-
-
-def _neutralise(text: str) -> str:
-    """No tag from the email can open or close one of our blocks, not even a look-alike."""
-    return text.translate(_BRACKETS)
-
-
-def _replace_urls(text: str) -> str:
-    return _URL.sub(lambda m: f"[link: {_host(m.group(0))}]", text)
-
-
-def _untrusted_block(text: str) -> str:
-    return _neutralise(_replace_urls(text))
-
-
-def _line(text: str, *, limit: int = MAX_LINE_CHARS) -> str:
-    """One line of untrusted text: no line breaks, no invisible characters, bounded length."""
-    flat = " ".join(_strip_invisible(text).split())
-    clipped = flat if len(flat) <= limit else flat[: limit - 1] + "…"
-    return _neutralise(clipped)
-
-
-def _quoted(text: str) -> str:
-    """``text`` in double quotes; quote marks inside it become ' so it cannot close them."""
-    return f'"{text.translate(_QUOTES)}"'
-
-
-def _list_line(items: list[str]) -> str:
-    shown = ", ".join(_line(item) for item in items[:MAX_LIST_ITEMS])
-    if len(items) > MAX_LIST_ITEMS:
-        shown += f" and {len(items) - MAX_LIST_ITEMS} more"
-    return shown
-
-
-def _host(url: str) -> str:
-    """The host a browser would open for ``url``, the only part of a link the model sees."""
-    # Browsers read a backslash in a web URL as a slash: "https://evil.example\@paypal.com"
-    # opens evil.example, while urlsplit would report paypal.com.
-    candidate = url.strip().replace("\\", "/")
-    if "://" not in candidate:
-        candidate = f"http://{candidate}"
-    try:
-        host = urlsplit(candidate).hostname
-    except ValueError:
-        host = None
-    if not host:
-        return "(unreadable link)"
-    shown = host if host.isascii() else _punycode(host)
-    if not host.isascii() or any(label.startswith("xn--") for label in shown.split(".")):
-        return f"{_line(shown)} {NON_LATIN_HOST_NOTE}"
-    return _line(shown)
-
-
-def _punycode(host: str) -> str:
-    """The ASCII form a browser resolves (IDNA, which also folds fullwidth letters)."""
-    try:
-        return host.encode("idna").decode("ascii")
-    except UnicodeError:
-        return ".".join(
-            label if label.isascii() else "xn--" + label.encode("punycode").decode("ascii")
-            for label in host.split(".")
-        )
 
 
 def _yes_no(flag: bool) -> str:

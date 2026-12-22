@@ -13,7 +13,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from assistant.http_errors import retry_after_seconds
-from assistant.llm.schema import is_transient_status, provider_text
 from assistant.ports import (
     ContentRefusedError,
     EndpointUnavailableError,
@@ -28,6 +27,8 @@ NOT_FOUND = "model or deployment not found"
 QUOTA = "quota or spend limit exhausted"
 
 _NEEDS_A_PERSON = {401: KEY_REJECTED, 402: BILLING, 403: PERMISSION, 404: NOT_FOUND}
+
+_MAX_PROVIDER_TEXT = 300
 
 
 def status_error(
@@ -50,6 +51,20 @@ def status_error(
             f"{provider}: HTTP {status}: {problem}", retry_after_seconds=wait
         )
     text = f"{provider}: HTTP {status}: {provider_text(message)}"
-    if is_transient_status(status):
+    if _is_transient_status(status):
         return TransientError(text, retry_after_seconds=wait)
     return PermanentError(text)
+
+
+def provider_text(text: object) -> str:
+    """Provider error text fit for an exception message: one line, at most 300 characters.
+
+    The text ends up in logs and the audit entry, and a proxy can answer with a whole page.
+    """
+    flat = " ".join(str(text).split())
+    return flat if len(flat) <= _MAX_PROVIDER_TEXT else flat[: _MAX_PROVIDER_TEXT - 1] + "…"
+
+
+def _is_transient_status(status: int) -> bool:
+    """HTTP statuses worth retrying: the set both SDKs retry by themselves (408, 409, 429, 5xx)."""
+    return status in (408, 409, 429) or status >= 500
