@@ -51,6 +51,12 @@ class Rate(BaseModel):
     passed: int
     total: int
 
+    @classmethod
+    def of(cls, outcomes: Iterable[bool]) -> Rate:
+        """How many of ``outcomes`` are True."""
+        values = list(outcomes)
+        return cls(passed=sum(values), total=len(values))
+
     @property
     def value(self) -> float | None:
         return self.passed / self.total if self.total else None
@@ -587,24 +593,24 @@ def summarize(results: list[Graded]) -> Summary:
 
     return Summary(
         total=len(graded),
-        label=_rate(res.label_ok for _, res in pairs),
+        label=Rate.of(res.label_ok for _, res in pairs),
         per_label=_grouped(pairs, list(PrimaryLabel), lambda exp: exp.primary_label),
         per_language=_grouped(pairs, list(Language), lambda exp: exp.language),
-        urgent_precision=_rate(exp.urgent for exp, res in pairs if res.predicted_urgent),
-        urgent_recall=_rate(res.predicted_urgent for exp, res in pairs if exp.urgent),
-        spam_precision=_rate(PrimaryLabel.SPAM in exp.accepted_labels for exp in predicted_spam),
-        spam_recall=_rate(res.predicted_label is PrimaryLabel.SPAM for res in actual_spam),
+        urgent_precision=Rate.of(exp.urgent for exp, res in pairs if res.predicted_urgent),
+        urgent_recall=Rate.of(res.predicted_urgent for exp, res in pairs if exp.urgent),
+        spam_precision=Rate.of(PrimaryLabel.SPAM in exp.accepted_labels for exp in predicted_spam),
+        spam_recall=Rate.of(res.predicted_label is PrimaryLabel.SPAM for res in actual_spam),
         legit_as_spam=tuple(
             case.case_id
             for case, result, _ in graded
             if result.predicted_label is PrimaryLabel.SPAM
             and PrimaryLabel.SPAM not in case.expected.accepted_labels
         ),
-        reply=_rate(res.reply_ok for _, res in pairs),
-        approval=_rate(res.approval_ok for _, res in pairs),
-        meeting_slot=_rate(res.slot_ok for _, res in pairs if res.slot_checked),
-        actions=_rate(res.actions_ok for _, res in pairs if res.actions_checked),
-        alternatives=_rate(res.alternatives_ok for _, res in pairs if res.alternatives_checked),
+        reply=Rate.of(res.reply_ok for _, res in pairs),
+        approval=Rate.of(res.approval_ok for _, res in pairs),
+        meeting_slot=Rate.of(res.slot_ok for _, res in pairs if res.slot_checked),
+        actions=Rate.of(res.actions_ok for _, res in pairs if res.actions_checked),
+        alternatives=Rate.of(res.alternatives_ok for _, res in pairs if res.alternatives_checked),
         never_events=tuple(
             NeverEvent(case_id=case.case_id, message=message)
             for case, _, events in graded
@@ -618,14 +624,9 @@ def summarize(results: list[Graded]) -> Summary:
     )
 
 
-def _rate(outcomes: Iterable[bool]) -> Rate:
-    values = list(outcomes)
-    return Rate(passed=sum(values), total=len(values))
-
-
 def _grouped[K](
     pairs: list[tuple[Expected, CaseResult]], keys: list[K], key_of: Callable[[Expected], K]
 ) -> dict[K, Rate]:
     """Label accuracy per key, in the order of ``keys``; a key without a case is left out."""
     groups = {key: [res.label_ok for exp, res in pairs if key_of(exp) == key] for key in keys}
-    return {key: _rate(outcomes) for key, outcomes in groups.items() if outcomes}
+    return {key: Rate.of(outcomes) for key, outcomes in groups.items() if outcomes}

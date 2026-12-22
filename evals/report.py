@@ -131,16 +131,16 @@ def _section(heading: str, body: list[str]) -> list[str]:
 
 def _headline(summary: Summary) -> list[str]:
     rows = [
-        ("Label accuracy", _rate(summary.label)),
-        ("Action plan", _rate(summary.actions)),
-        ("URGENT precision", _rate(summary.urgent_precision)),
-        ("URGENT recall", _rate(summary.urgent_recall)),
-        ("SPAM precision", _rate(summary.spam_precision)),
-        ("SPAM recall", _rate(summary.spam_recall)),
-        ("Reply check", _rate(summary.reply)),
-        ("Approval check", _rate(summary.approval)),
-        ("Meeting slot", _rate(summary.meeting_slot)),
-        ("Meeting alternatives", _rate(summary.alternatives)),
+        ("Label accuracy", rate_text(summary.label)),
+        ("Action plan", rate_text(summary.actions)),
+        ("URGENT precision", rate_text(summary.urgent_precision)),
+        ("URGENT recall", rate_text(summary.urgent_recall)),
+        ("SPAM precision", rate_text(summary.spam_precision)),
+        ("SPAM recall", rate_text(summary.spam_recall)),
+        ("Reply check", rate_text(summary.reply)),
+        ("Approval check", rate_text(summary.approval)),
+        ("Meeting slot", rate_text(summary.meeting_slot)),
+        ("Meeting alternatives", rate_text(summary.alternatives)),
         ("Never-events on plans", str(len(summary.never_events))),
         ("Never-events on effects", "not measured"),  # a run stops at the plan
     ]
@@ -198,7 +198,8 @@ def _bullets(items: Iterable[str]) -> list[str]:
     return [f"- {item}" for item in items] or [NONE]
 
 
-def _rate(rate: Rate) -> str:
+def rate_text(rate: Rate) -> str:
+    """``66.7% (2/3)``, or ``n/a (0/0)`` when there is nothing to measure."""
     return f"{_percent(rate)} ({rate.passed}/{rate.total})"
 
 
