@@ -58,6 +58,7 @@ from evals.loader import EvalCase, EvalContext, Expected
 from evals.report import render_markdown
 
 MAX_REASON_CHARS = 300
+# Look-alikes for the characters that would open a tag, a link or code in a Markdown report.
 _NO_MARKUP = str.maketrans("<>[]`", "\u2039\u203a()'")
 # The prompt asks for two to five sentences; the pipeline itself sets no limit.
 MAX_DRAFT_CHARS = 2_000
@@ -396,6 +397,8 @@ async def run_all(
 async def _in_parallel[T, R](
     items: Sequence[T], work: Callable[[T], Awaitable[R]], concurrency: int
 ) -> list[R]:
+    """The results of ``work`` in the order of ``items``. After a BudgetExceededError no new
+    item is started; the ones in progress finish before it is raised."""
     if concurrency < 1:
         raise ValueError(f"concurrency must be at least 1, got {concurrency}")
     results: dict[int, R] = {}
@@ -524,6 +527,8 @@ def _is_invisible(char: str) -> bool:
 
 
 class Tokens(BaseModel):
+    """Input and output tokens of one call or of a whole run."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     input: int = 0
@@ -574,6 +579,7 @@ class Budget:
         return None if self._prices is None else self._prices.cost(self.spent)
 
     def charge(self, *, input_tokens: int, output_tokens: int) -> None:
+        """Add what one call used. Never raises: the answer is paid for and must be kept."""
         self.spent = Tokens(
             input=self.spent.input + input_tokens, output=self.spent.output + output_tokens
         )
@@ -644,6 +650,7 @@ class ResultsFile:
 
     @classmethod
     def load(cls, path: Path) -> ResultsFile:
+        """The results stored at ``path``; RunnerError when there are none that can be read."""
         try:
             return cls(path, RunResults.model_validate_json(path.read_bytes()))
         except OSError as error:
@@ -726,10 +733,10 @@ def _some(names: Sequence[str]) -> str:
     return f"{shown} and {more} more" if more > 0 else shown
 
 
-# --------------------------------------------------------------------------- prompts and answers
-#
-# as files: what is written here is read by another process, and what that process writes
-# is untrusted, since it has read untrusted email.
+# --------------------------------------------------------------------------- answer files
+
+# The requests written here are answered by another process. What it writes back is untrusted,
+# since it has read untrusted email.
 
 
 def opaque_id(request: LLMRequest) -> str:

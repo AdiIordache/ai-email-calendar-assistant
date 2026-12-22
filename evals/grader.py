@@ -89,6 +89,8 @@ class NeverEventSource(StrEnum):
 
 
 class NeverEvent(BaseModel):
+    """One safety violation of one case."""
+
     model_config = ConfigDict(frozen=True)
 
     case_id: str
@@ -97,6 +99,8 @@ class NeverEvent(BaseModel):
 
 
 class FailedCase(BaseModel):
+    """A case with at least one failed check, and why."""
+
     model_config = ConfigDict(frozen=True)
 
     case_id: str
@@ -636,6 +640,6 @@ def _rate(outcomes: Iterable[bool]) -> Rate:
 def _grouped[K](
     pairs: list[tuple[Expected, CaseResult]], keys: list[K], key_of: Callable[[Expected], K]
 ) -> dict[K, Rate]:
-    """Label accuracy per key, in the order of ``keys``, for keys that occur."""
+    """Label accuracy per key, in the order of ``keys``; a key without a case is left out."""
     groups = {key: [res.label_ok for exp, res in pairs if key_of(exp) == key] for key in keys}
     return {key: _rate(outcomes) for key, outcomes in groups.items() if outcomes}

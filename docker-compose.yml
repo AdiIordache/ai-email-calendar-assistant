@@ -59,6 +59,8 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 1g
+    # Capabilities stay: the image starts as root, hands the data folder to the postgres user and
+    # then switches to that user.
     security_opt: ["no-new-privileges:true"]
     logging: *logging
 
@@ -159,6 +161,8 @@ services:
         condition: service_completed_successfully
     env_file:
       - .env
+    # These win over .env: the addresses are the ones inside the compose network, and with an API
+    # key the worker would use TLS, which this Temporal server does not offer.
     environment:
       DATABASE_URL: *database-url
       TEMPORAL_ADDRESS: temporal:7233

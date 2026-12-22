@@ -105,7 +105,7 @@ def main(
                 return app.combine(args.names, args.name, args.report)
             case "report":
                 return app.report(app.load(args.name).results, args.report)
-            case _:
+            case _:  # run
                 settings = _live_settings(settings_factory)
                 return asyncio.run(app.run(args, settings, client_factory(settings)))
     except (RunnerError, PermanentError) as error:
@@ -192,6 +192,7 @@ class _App:
     # ----------------------------------------------------------------- files
 
     async def export(self, out: Path) -> int:
+        """Write the classification requests of all cases for another process to answer."""
         requests = {case.case_id: (await self._prepare(case)).request for case in self._cases}
         write_requests(out, requests)
         print(f"{len(requests)} requests (prompt version {PROMPT_VERSION}) written to {out}")
@@ -201,6 +202,8 @@ class _App:
     async def import_answers(
         self, name: str, answers: Path, model: str, report: Path | None
     ) -> int:
+        """Grade the answers to an export. An earlier import of this name is replaced, its
+        drafts included; a live run, which cost money, is not."""
         path = self._path(name)
         if path.exists() and ResultsFile.load(path).results.provider != FILES_PROVIDER:
             raise RunnerError(f"run {name} is a live run: import under another name")
@@ -220,6 +223,7 @@ class _App:
         return self.report(file.results, report)
 
     async def export_drafts(self, name: str, out: Path) -> int:
+        """Write the reply-draft requests that follow from the classifications of a run."""
         results = self.load(name).results
         requests = await self._draft_requests(results, results.provider, results.model)
         write_requests(out, requests)
@@ -227,6 +231,7 @@ class _App:
         return OK
 
     async def import_drafts(self, name: str, answers: Path, model: str, report: Path | None) -> int:
+        """Check the drafted replies and add them to the run they were exported from."""
         file = self.load(name)
         requests = await self._draft_requests(file.results, FILES_PROVIDER, model)
         self._check_answers(answers, requests)

@@ -266,7 +266,10 @@ async def run(
 
 
 def _connect_live() -> tuple[GmailPort, ReadMessage]:
-    """The real adapter and a metadata reader, from the credentials in the environment."""
+    """The real adapter and a metadata reader, from the credentials in the environment.
+
+    The imports are here so that a refusal without ``--yes`` loads no Google library.
+    """
     from assistant.config import get_settings
     from assistant.google.auth import build_gmail_service
     from assistant.google.gmail import GmailAdapter
@@ -314,6 +317,7 @@ async def _main(
     out("")
     for check in checks:
         out(str(check))
+    # Fewer checks than CHECKS: the run stopped early.
     return 0 if len(checks) == len(CHECKS) and all(check.passed for check in checks) else 1
 
 
@@ -325,6 +329,11 @@ def main(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> int:
+    """The command line; the keyword arguments replace Gmail, the output and time in tests.
+
+    Returns 0 when every check passed, 1 when one failed or Gmail could not be reached, and 2
+    without ``--yes``.
+    """
     parser = argparse.ArgumentParser(
         description="Send two mails from the Gmail inbox to itself and check what the "
         "assistant relies on. Deletes nothing.",

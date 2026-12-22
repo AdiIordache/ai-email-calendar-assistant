@@ -1,6 +1,7 @@
 #!/bin/sh
 # Creates and migrates Temporal's two databases. Safe to run again: every step is idempotent.
-# Adapted from temporalio/samples-server (MIT licence).
+# Adapted from temporalio/samples-server (MIT licence). temporal-sql-tool reads the password from
+# SQL_PASSWORD.
 set -eu
 
 : "${POSTGRES_SEEDS:?POSTGRES_SEEDS is required}"

@@ -76,6 +76,8 @@ stack-env:
 	@test -f .env || { echo "There is no .env file. Run: cp .env.example .env, then fill in the lines marked REQUIRED (docs/running.md)."; exit 1; }
 	@docker info >/dev/null 2>&1 || { echo "Docker does not answer. Is it installed and running?"; exit 1; }
 
+# Only the configuration line of --check decides here: before the first start there is no database
+# and no Temporal, so the other checks fail.
 up: stack-env ## Build and start everything, and wait until it is healthy: make up [SCALE=3]
 	$(COMPOSE) build worker
 	@echo "Checking the configuration"

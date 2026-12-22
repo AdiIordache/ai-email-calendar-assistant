@@ -39,7 +39,8 @@ resource "google_compute_subnetwork" "main" {
   private_ip_google_access = true
 }
 
-# The only way in. Everything else is refused by the network's implied rule.
+# The only way in: the fixed address range that Google's IAP connects from. Everything else is
+# refused by the network's implied rule.
 resource "google_compute_firewall" "iap_ssh" {
   name          = "${local.name}-iap-ssh"
   network       = google_compute_network.main.id
