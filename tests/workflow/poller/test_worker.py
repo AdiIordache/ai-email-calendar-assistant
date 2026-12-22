@@ -45,8 +45,9 @@ from assistant.domain.models import (
     Outcome,
 )
 from assistant.ports import PermanentError, TransientError
-from assistant.resilience import GMAIL, CircuitState, TransitionReason, build_breakers
+from assistant.resilience import GMAIL, CircuitState, TransitionReason
 from assistant.store.breakers import MemoryBreakerStore
+from assistant.wiring import build_breakers
 from assistant.workflows.contracts import POLL_SCHEDULE_ID, POLL_WORKFLOW
 from assistant.workflows.poller import PollOutcome, PollSummary
 from tests.unit.dashboard.builders import approval, audit_entry

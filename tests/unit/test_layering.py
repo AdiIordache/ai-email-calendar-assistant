@@ -2,7 +2,7 @@
 
 Rules are at the bottom and I/O is at the edge. The logic knows the outside world only through
 the interfaces in ``ports``; the adapters implement them; only the composition roots
-(``workflows.deps``, ``worker``, ``dashboard.app``) choose an adapter and connect it.
+(``wiring``, ``workflows.deps``, ``worker``, ``dashboard.app``) choose an adapter and connect it.
 
 The imports are read from the source with ``ast``, nothing is imported, and an import inside a
 function or under ``TYPE_CHECKING`` counts like any other. Names are relative to ``assistant``;
@@ -85,17 +85,15 @@ MAY_IMPORT: dict[str, set[str]] = {
         "ports",
         "store",
     },
+    "wiring": {"breakers", "config", "llm.factory", "ports", "resilience"},
     "workflows.deps": ANYTHING,
     "worker": ANYTHING,
 }
 
 # Imports that break a rule above and are kept, each with its reason.
 EXCEPTIONS: dict[tuple[str, str], str] = {
-    ("resilience", "llm.factory"): (
-        "build_resilient_llm is wiring: it builds the primary and the fallback model. Its place "
-        "is workflows.deps"
-    ),
     ("resilience", "store.breakers"): "the old address of the breaker stores, for workflows.deps",
+    ("resilience", "wiring"): "the old address of the functions there, for workflows.deps",
     ("workflows.activities", "llm.bridge"): (
         "one constant, the wait of the development bridge, from which the time limit of a model "
         "step is computed"

@@ -14,8 +14,8 @@ from assistant.config import Settings
 from assistant.domain.models import LLMRequest, LLMResponse
 from assistant.google.fake_gmail import FakeGmail
 from assistant.ports import LLMClient, PermanentError, TransientError
-from assistant.resilience import build_breakers
 from assistant.store.breakers import MemoryBreakerStore
+from assistant.wiring import build_breakers
 from tests.unit.pipeline.support import make_settings
 from tests.workflow.support import World
 from tests.workflow.test_deps import COMPLETE

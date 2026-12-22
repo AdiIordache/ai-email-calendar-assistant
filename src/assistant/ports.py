@@ -39,7 +39,7 @@ KEY_HEADER = "X-Assistant-Key"
 
 # Seconds one call to Gmail or Google Calendar may take (googleapiclient's own default). The
 # transport enforces it; the time limits of the activities and polls (``workflows``) and the
-# trial lease of the Google circuits (``resilience``) are computed from it, so that none of them
+# trial lease of the Google circuits (``wiring``) are computed from it, so that none of them
 # gives up on a call that is still running.
 GOOGLE_CALL_TIMEOUT_SECONDS = 60
 

@@ -35,15 +35,10 @@ from assistant.google.fake_calendar import FakeCalendar
 from assistant.llm.bridge import list_pending, store_answer
 from assistant.llm.factory import build_llm_client
 from assistant.ports import TransientError
-from assistant.resilience import (
-    CircuitState,
-    GuardedCalendar,
-    GuardedGmail,
-    GuardedLLM,
-    build_breakers,
-)
+from assistant.resilience import CircuitState, GuardedCalendar, GuardedGmail, GuardedLLM
 from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import Pool, PostgresStore
+from assistant.wiring import build_breakers
 from assistant.workflows import activities as activity_module
 from assistant.workflows import deps as workflow_deps
 from assistant.workflows.contracts import email_workflow_id
