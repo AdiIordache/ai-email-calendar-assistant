@@ -2,6 +2,8 @@
 
 Everything except the approval token is derived deterministically from its inputs, so a
 retried step produces the same id and the receiving system can recognise the duplicate.
+The ids live on in Temporal, PostgreSQL, Gmail and Google Calendar: with another format, the
+effects already carried out would no longer be recognised and could be repeated.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import secrets
 
 # A dot-atom domain: nothing that could end the Message-ID or start a new header.
 _DOMAIN = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*")
+_TOKEN_BYTES = 24  # 192 random bits, 32 characters once encoded
 
 
 def workflow_id(message_id: str) -> str:
@@ -32,8 +35,9 @@ def auto_reply_key(thread_id: str) -> str:
 
 
 def outgoing_message_id(source_message_id: str, action: str, domain: str) -> str:
-    """A deterministic RFC 5322 Message-ID for the mail an action sends about a message.
+    """A deterministic id, in RFC 5322 Message-ID form, for the mail an action sends.
 
+    It is the idempotency key of the send (see ``OutgoingEmail.message_id``).
     The digest is taken over a JSON list, so ("a:b", "c") and ("a", "b:c") never collide.
     """
     if not _DOMAIN.fullmatch(domain):
@@ -44,10 +48,11 @@ def outgoing_message_id(source_message_id: str, action: str, domain: str) -> str
 
 def calendar_event_id(key: str) -> str:
     """A deterministic Google Calendar event id: base32hex (a-v, 0-9) of a SHA-256, 52 chars."""
+    # surrogatepass: a lone surrogate in the key must give an id, not an encoding error.
     digest = hashlib.sha256(key.encode("utf-8", errors="surrogatepass")).digest()
     return base64.b32hexencode(digest).decode("ascii").rstrip("=").lower()
 
 
 def new_approval_token() -> str:
-    """A fresh random token for one approval request (the one non-deterministic helper)."""
-    return secrets.token_urlsafe(24)
+    """A fresh random token for one approval request; whoever answers has to know it."""
+    return secrets.token_urlsafe(_TOKEN_BYTES)

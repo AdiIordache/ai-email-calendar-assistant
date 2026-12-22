@@ -139,7 +139,7 @@ def _parse_message(raw: bytes) -> EmailMessage:
     try:
         return email.message_from_bytes(raw, policy=_POLICY)
     except RecursionError:
-        # MIME nesting deeper than the stdlib parser can follow: keep the headers only.
+        # MIME nesting deeper than the stdlib parser can follow: read the headers only.
         return BytesParser(policy=_POLICY).parsebytes(raw, headersonly=True)
 
 
@@ -152,6 +152,13 @@ def _safely[T](read: Callable[[], T], fallback: T) -> T:
 
 
 # --------------------------------------------------------------------------- headers
+
+# Structured headers the signals trust by their exact tokens. They are kept as written:
+# decoding RFC 2047 words, dropping NUL or turning line separators into spaces would let
+# text that is no token to the receiving server become one here.
+_VERBATIM_HEADERS = frozenset({"authentication-results"})
+# How the parser spells an address it rejects.
+_UNREADABLE = "<>"
 
 
 def _raw_values(msg: Message, name: str) -> list[str]:
@@ -170,6 +177,7 @@ def _first(msg: Message, name: str) -> str:
 
 
 def _header_map(msg: Message) -> dict[str, str]:
+    """Every header by lower-cased name; repeated ones joined by "\\n", in order."""
     grouped: dict[str, list[str]] = {}
     for index, (name, value) in enumerate(msg.raw_items()):
         key = name.lower()
@@ -182,12 +190,6 @@ def _header_map(msg: Message) -> dict[str, str]:
             text = _one_line(_decode_words(unfolded))
         grouped.setdefault(key, []).append(text)
     return {name: "\n".join(values) for name, values in grouped.items()}
-
-
-# Structured headers the signals trust by their exact tokens. They are kept as written:
-# decoding RFC 2047 words, dropping NUL or turning line separators into spaces would let
-# text that is no token to the receiving server become one here.
-_VERBATIM_HEADERS = frozenset({"authentication-results"})
 
 
 def _verbatim(raw: str) -> str:
@@ -230,9 +232,6 @@ def _addresses(msg: Message, name: str) -> list[tuple[str, str]]:
     return [pair for pair in _all_addresses(msg, name) if pair[1] != _UNREADABLE]
 
 
-_UNREADABLE = "<>"
-
-
 def _all_addresses(msg: Message, name: str) -> list[tuple[str, str]]:
     """As _addresses, with "<>" for each address the parser rejects."""
     pairs: list[tuple[str, str]] = []
@@ -251,9 +250,8 @@ def _reply_to(msg: Message, sender: str) -> str | None:
     """The first Reply-To address outside the sender's organisation, because a reply goes to
     all of them, else the first one. "<>" when nothing is outside but something cannot be
     read, so that it does not pass for a harmless or missing Reply-To."""
-    if sum(len(str(value)) for key, value in msg.raw_items() if key.lower() == "reply-to") > (
-        _MAX_HEADER
-    ):
+    size = sum(len(str(value)) for key, value in msg.raw_items() if key.lower() == "reply-to")
+    if size > _MAX_HEADER:
         return _UNREADABLE  # the part that would be cut may hold the address that matters
     addresses = [address for _, address in _all_addresses(msg, "Reply-To")]
     if not addresses:
@@ -288,6 +286,7 @@ def _header_addresses(name: str, raw: str) -> list[tuple[str, str]]:
 
 
 def _references(msg: Message) -> list[str]:
+    """The message ids this mail answers, oldest first; In-Reply-To when there is no References."""
     for name in ("References", "In-Reply-To"):
         value = _one_line(_first(msg, name))
         ids = _MESSAGE_ID.findall(value) or value.split()
@@ -309,6 +308,13 @@ def _header_date(msg: Message) -> datetime | None:
 
 # --------------------------------------------------------------------------- body
 
+# Text codecs Python accepts as a charset that no mail client decodes. Decoding them
+# would show the model other text than the reader sees, and punycode is quadratic.
+_NOT_MAIL_CHARSETS = frozenset({"punycode", "idna", "unicode-escape", "raw-unicode-escape"})
+_WORD = re.compile(r"\w+")
+# The share of one part's words the other may lack: a signature or footer is often in one only.
+_MAX_MISSING_SHARE = 0.3
+
 
 @dataclass(frozen=True)
 class _Body:
@@ -318,10 +324,13 @@ class _Body:
 
 
 def _read_body(msg: EmailMessage) -> _Body:
-    """Text, links and attachment names. The text is the text/plain body, or the readable
-    text of the HTML body when there is no plain text or it says something else: people see
-    the HTML part. Links are the HTML targets plus the
-    bare URLs in that text. Attachments contribute their filenames only."""
+    """Text, links and attachment names of the message.
+
+    The text is the text/plain body, or the readable text of the HTML body when there is no
+    plain text or it says something else: people see the HTML part. Links are the HTML
+    targets plus the bare URLs of both parts, whichever one is read. Attachments contribute
+    their filenames only.
+    """
     leaves = _leaf_parts(msg)
     plain = _text_part(leaves, "text/plain")
     html = _text_part(leaves, "text/html")
@@ -352,10 +361,6 @@ def _read_body(msg: EmailMessage) -> _Body:
     return _Body(text=text, links=links, attachment_names=names)
 
 
-_WORD = re.compile(r"\w+")
-_MAX_MISSING_WORDS = 0.3
-
-
 def _disagree(plain: str, html: str) -> bool:
     """Whether the text/plain part tells the model something else than the HTML part tells
     the reader: too many words are in one part only, or the numbers (times, dates, amounts)
@@ -370,7 +375,7 @@ def _disagree(plain: str, html: str) -> bool:
         return True
     in_plain, in_html = set(plain_words), set(html_words)
     return any(
-        len(words - other) > _MAX_MISSING_WORDS * len(words)
+        len(words - other) > _MAX_MISSING_SHARE * len(words)
         for words, other in ((in_plain, in_html), (in_html, in_plain))
     )
 
@@ -431,12 +436,8 @@ def _decode_bytes(data: bytes, charset: str | None) -> str:
         return data.decode("utf-8", "replace")
 
 
-# Text codecs Python accepts as a charset that no mail client decodes. Decoding them
-# would show the model other text than the reader sees, and punycode is quadratic.
-_NOT_MAIL_CHARSETS = frozenset({"punycode", "idna", "unicode-escape", "raw-unicode-escape"})
-
-
 def _normalise_plain(text: str) -> str:
+    """The text with "\\n" line ends, without NUL and outer white space."""
     return text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "").strip()
 
 
@@ -457,6 +458,7 @@ _OPENERS = {")": "(", "]": "["}
 
 
 def _bare_urls(text: str) -> list[str]:
+    """The http(s) URLs written out in the text, as a mail client would link them."""
     urls = []
     for match in _BARE_URL.finditer(text):
         url = _trim_url(match.group())
@@ -636,6 +638,7 @@ _OTHER_TARGETS = {
 
 
 def _other_target(tag: Tag) -> list[Link]:
+    """The link of a clickable element other than <a>, or nothing."""
     attribute, label = _OTHER_TARGETS.get(tag.name, (None, None))
     target = tag.get(attribute) if attribute else None
     text = tag.get(label) if label else None

@@ -33,6 +33,7 @@ _CEILING = datetime(9999, 12, 31, 12, tzinfo=UTC)
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # No slot longer than this fits in one local working day, even a 25-hour one.
 _LONGEST_SLOT = timedelta(days=2)
+_SLOT_TIMES = "slot and event times"  # what the error about a naive datetime names
 
 
 def is_free(slot: TimeSlot, busy: list[BusyEvent], config: SchedulingConfig) -> bool:
@@ -109,7 +110,7 @@ def search_window(
         days = [min(max(_today(now_utc, zone), _FIRST_DAY), _LAST_DAY)]
     pad = timedelta(minutes=config.buffer_minutes)
     start = _day_start(min(days), zone) - pad
-    end = _day_start(max(days) + timedelta(days=1), zone) + pad
+    end = _day_start(max(days) + _DAY, zone) + pad
     return start.astimezone(zone), end.astimezone(zone)
 
 
@@ -117,6 +118,7 @@ def search_window(
 
 
 def _in_working_time(slot: TimeSlot, config: SchedulingConfig, zone: ZoneInfo) -> bool:
+    """Whether the slot lies within the working hours of one local working day."""
     if _utc(slot.end) <= _utc(slot.start):
         return False
     local_start = slot.start.astimezone(zone)
@@ -132,6 +134,7 @@ def _in_working_time(slot: TimeSlot, config: SchedulingConfig, zone: ZoneInfo) -
 def _blocked_intervals(
     busy: list[BusyEvent], config: SchedulingConfig, zone: ZoneInfo
 ) -> list[_Interval]:
+    """The time each event takes, buffer included; events marked free take none."""
     pad = timedelta(minutes=config.buffer_minutes)
     blocked: list[_Interval] = []
     for event in busy:
@@ -151,8 +154,8 @@ def _own_days(event: BusyEvent, zone: ZoneInfo) -> _Interval:
     The dates are read from the event's wall clock in the zone it carries (the calendar's
     zone for Google events), never from its instants, so a date is the same date here.
     """
-    require_aware(event.start, "slot and event times")
-    require_aware(event.end, "slot and event times")
+    require_aware(event.start, _SLOT_TIMES)
+    require_aware(event.end, _SLOT_TIMES)
     first, last = event.start.date(), event.end.date()
     if event.end.time() == time(0) and last > first:
         last -= _DAY  # the end date is exclusive
@@ -173,6 +176,7 @@ def _rejection(
     config: SchedulingConfig,
     zone: ZoneInfo,
 ) -> str | None:
+    """Why the slot cannot be offered, worded for the manager's note; None when it can."""
     if not _in_range(slot, zone):
         return "is out of range"
     if _utc(slot.start) <= now_utc:
@@ -244,7 +248,7 @@ def _alternatives_on(
 
 def _grid(day: date, zone: ZoneInfo) -> Iterator[datetime]:
     """UTC instants on ``day`` that fall on :00 or :30 local time, in order."""
-    instant, end = _day_start(day, zone), _day_start(day + timedelta(days=1), zone)
+    instant, end = _day_start(day, zone), _day_start(day + _DAY, zone)
     while instant < end:
         if instant.astimezone(zone).minute in _GRID_MINUTES:
             yield instant
@@ -252,6 +256,7 @@ def _grid(day: date, zone: ZoneInfo) -> Iterator[datetime]:
 
 
 def _midday(config: SchedulingConfig) -> time:
+    """The middle of the working hours, which is not always noon."""
     start = config.working_hours_start.hour * 60 + config.working_hours_start.minute
     end = config.working_hours_end.hour * 60 + config.working_hours_end.minute
     middle = (start + end) // 2
@@ -268,6 +273,7 @@ def _nothing_found(duration: timedelta, days: list[date]) -> str:
 
 
 def _describe(slot: TimeSlot, zone: ZoneInfo) -> str:
+    """The slot in the zone, for example "Tue 2027-01-12 14:00-14:30 CET"."""
     if not _in_range(slot, zone):  # described as written: converting it could overflow
         weekday = WEEKDAY_NAMES[slot.start.weekday()][:3]
         return f"{weekday} {slot.start:%Y-%m-%d %H:%M} {slot.start.tzname()}"
@@ -279,11 +285,11 @@ def _describe(slot: TimeSlot, zone: ZoneInfo) -> str:
 
 def _utc(value: datetime) -> datetime:
     """Every instant passes through here, so naive input is refused rather than guessed."""
-    require_aware(value, "slot and event times")
+    require_aware(value, _SLOT_TIMES)
     return value.astimezone(UTC)
 
 
-def _clamped(value: datetime, name: str = "slot and event times") -> datetime:
+def _clamped(value: datetime, name: str = _SLOT_TIMES) -> datetime:
     """``value`` in UTC, moved into the range the slot finder handles."""
     require_aware(value, name)
     try:
@@ -304,8 +310,8 @@ def _in_range(slot: TimeSlot, zone: ZoneInfo) -> bool:
 
 def _length(slot: TimeSlot) -> timedelta:
     """End minus start as elapsed time, for any aware pair (no conversion that can overflow)."""
-    require_aware(slot.start, "slot and event times")
-    require_aware(slot.end, "slot and event times")
+    require_aware(slot.start, _SLOT_TIMES)
+    require_aware(slot.end, _SLOT_TIMES)
     return (slot.end - _EPOCH) - (slot.start - _EPOCH)
 
 

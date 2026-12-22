@@ -69,10 +69,12 @@ _KEYWORD_END = re.compile(r"[\s;(]")
 
 
 def domain_of(address: str) -> str:
+    """The part after the last "@", or "" for text without one."""
     return address.rpartition("@")[2] if "@" in address else ""
 
 
 def _is_internal(domain: str, internal_domains: list[str]) -> bool:
+    """Whether the domain is an internal one or a subdomain of one."""
     domain = domain.lower().rstrip(".")
     for internal in internal_domains:
         parent = internal.strip().lower().strip(".")
@@ -89,6 +91,7 @@ def _is_bulk(headers: dict[str, str]) -> bool:
 
 
 def _is_auto_submitted(headers: dict[str, str]) -> bool:
+    """Whether a program sent the mail. "Auto-Submitted: no" means a person did (RFC 3834)."""
     if any(name in headers for name in _AUTO_REPLY_HEADERS):
         return True
     if "auto-submitted" not in headers:
@@ -147,6 +150,7 @@ class _Target:
 
 
 def _suspicious_links(links: list[Link]) -> list[str]:
+    """Findings as "<reason>:<url>", without repeats; one link can have several."""
     findings: list[str] = []
     for link in links:
         scheme = _SCHEME.match(_as_browser_reads(link.url))
@@ -291,6 +295,7 @@ def registrable_domain(host: str) -> str:
 
 _FOLDING_SPACE = re.compile(r"[ \t]+")
 _METHOD_RESULT = re.compile(r"([a-z0-9_-]+)(?:/[0-9]+)?\s*=\s*([a-z0-9_-]+)", re.IGNORECASE)
+_HEADER_FROM = re.compile(r"\bheader\.from\s*=\s*([^\s;]+)", re.IGNORECASE)
 _FAILURES = frozenset({"fail", "softfail", "permerror"})
 
 
@@ -370,10 +375,12 @@ def _spf_or_dkim(result: str) -> AuthResult:
     return AuthResult.FAIL if result in _FAILURES else AuthResult.NONE
 
 
-_HEADER_FROM = re.compile(r"\bheader\.from\s*=\s*([^\s;]+)", re.IGNORECASE)
-
-
 def _dmarc(result: str, resinfo: str, sender_domain: str) -> AuthResult:
+    """One DMARC result, a pass only when it was given for the sender's domain.
+
+    Unlike for SPF and DKIM, permerror is no failure: it means the domain's DMARC record is
+    broken, and a DMARC failure together with a suspicious link turns the mail into spam.
+    """
     verdict = {"pass": AuthResult.PASS, "fail": AuthResult.FAIL}.get(result, AuthResult.NONE)
     if verdict is not AuthResult.PASS:
         return verdict
