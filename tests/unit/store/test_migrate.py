@@ -29,6 +29,7 @@ APPLICATION_TABLES = {
     "audit",
     "auto_replies",
     "auto_reply_log",
+    "notice_log",
     "slot_holds",
 }
 

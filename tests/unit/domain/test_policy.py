@@ -368,3 +368,12 @@ def test_blocked_urgent_internal_message_still_notifies_but_drafts_nothing() -> 
 
     assert types(plan) == [A.APPLY_LABELS, A.STAR, A.NOTIFY_MANAGER]
     assert labels(plan) == ["TASK", "URGENT", "NeedsReview"]
+
+
+@pytest.mark.parametrize("fact", ["is_bulk", "is_auto_submitted", "sender_is_noreply"])
+def test_automatic_mail_is_starred_but_causes_no_notification(fact: str) -> None:
+    urgent = decision(primary_label="TASK", urgent=True)
+    plan = build_plan(urgent, signals(**{fact: True}), PolicyConfig())
+
+    assert types(plan) == [A.APPLY_LABELS, A.STAR]
+    assert labels(plan) == ["TASK", "URGENT"]

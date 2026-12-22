@@ -75,6 +75,7 @@ REQUEST_PREFIXES = (
 )
 NOTIFICATION_PREFIXES = (
     "An urgent email arrived. The assistant has starred it in your inbox.",
+    "If there is a drafted reply, it comes as a separate approval request: answer that one. ",
     "From:",
     "Sender name: ",
     "Subject:",
@@ -481,6 +482,15 @@ def test_notification_subject_does_not_say_urgent_twice(subject: str, shown: str
     title, _ = render_manager_notification(email(subject=subject), decision(urgent=True))
 
     assert title == f"[Assistant] URGENT: {shown}"
+
+
+def test_notification_says_where_a_drafted_reply_is_answered() -> None:
+    _, body = render_manager_notification(email(), decision(urgent=True))
+
+    assert (
+        "If there is a drafted reply, it comes as a separate approval request: answer that one. "
+        "Answers to this message are not read."
+    ) in body.splitlines()
 
 
 def test_notification_names_the_sender_summary_and_the_star() -> None:
