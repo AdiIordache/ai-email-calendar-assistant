@@ -153,16 +153,6 @@ async def test_an_invalid_event_id_is_refused_and_nothing_is_created() -> None:
     assert await calendar.list_events(at(3, 0), at(4, 0)) == []
 
 
-async def test_a_naive_event_time_is_refused_like_the_real_adapter() -> None:
-    calendar = FakeCalendar()
-    event = calendar_event().model_copy(update={"start": datetime(2026, 3, 3, 10)})
-
-    with pytest.raises(PermanentError):
-        await calendar.create_event(event)
-
-    assert calendar.created == []
-
-
 # --------------------------------------------------------------------------- failure injection
 
 

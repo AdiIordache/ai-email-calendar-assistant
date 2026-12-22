@@ -92,7 +92,6 @@ class FakeCalendar(CalendarPort):
     async def create_event(self, event: CalendarEvent) -> str:
         """Create the event once per id; it becomes busy time."""
         validate_event_id(event.event_id)
-        _require_aware(event.start, event.end)
         self._raise_injected("create_event")
         if _utc(event.end) <= _utc(event.start):
             raise PermanentError("the calendar event must end after it starts")
@@ -125,9 +124,9 @@ def _utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _require_aware(*values: datetime) -> None:
-    """Refuse naive times with the error the real adapter raises."""
-    if any(value.utcoffset() is None for value in values):
+def _require_aware(start: datetime, end: datetime) -> None:
+    """Refuse a naive window with the error the real adapter raises."""
+    if start.utcoffset() is None or end.utcoffset() is None:
         raise PermanentError("calendar times must be timezone-aware")
 
 

@@ -54,7 +54,7 @@ from assistant.ports import (
     PermanentError,
     TransientError,
 )
-from assistant.workflows.activities import storable_time
+from assistant.store.rules import storable_time
 from assistant.workflows.contracts import (
     APPROVAL_SIGNAL,
     EMAIL_WORKFLOW,

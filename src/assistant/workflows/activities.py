@@ -53,7 +53,7 @@ from assistant.ports import (
     PermanentError,
 )
 from assistant.resilience.retries import activity_retry_budget, activity_retry_policy
-from assistant.store.rules import as_utc, require_aware
+from assistant.store.rules import storable_time
 from assistant.workflows.side_effects import OutdatedError, SideEffects
 from assistant.workflows.steps import ERROR_CHARS, MessageDeletedError, Steps
 
@@ -551,18 +551,6 @@ def _auto_reply_kind(email: Email) -> str:
     """The kind of the ledger row for a thread's automatic reply: it names the email whose
     reply took the place, so a repeated step recognises its own."""
     return f"auto_reply:{email.message_id}"
-
-
-def storable_time(moment: datetime, fallback: datetime) -> datetime:
-    """``moment``, or ``fallback`` when the database cannot hold it: without a time from
-    Gmail it is the sender's Date header, and a nonsense date there must not cost the message its
-    audit entry."""
-    try:
-        require_aware(received_at=moment)
-        as_utc(moment)
-    except (PermanentError, OverflowError):
-        return fallback
-    return moment
 
 
 def _run_options(settings: Settings) -> RunOptions:

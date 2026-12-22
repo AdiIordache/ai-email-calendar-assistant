@@ -5,9 +5,7 @@ Free of Temporal imports, so a process that is not a worker can import it cheapl
 
 from __future__ import annotations
 
-from datetime import datetime
-
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel
 
 from assistant.domain.models import ApprovalVerdict, Outcome
 
@@ -33,7 +31,7 @@ class ApprovalDecision(BaseModel):
     request_id: str
     verdict: ApprovalVerdict  # APPROVE or REJECT; UNCLEAR replies are answered by the router
     reply_message_id: str  # Gmail id of the manager's reply, for the history and the log
-    received_at: datetime
+    received_at: AwareDatetime
 
 
 class EmailWorkflowStatus(BaseModel):

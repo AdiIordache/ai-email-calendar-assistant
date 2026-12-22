@@ -113,7 +113,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "pipeline.reasons",
         "pipeline.trim",
         "ports",
-        "workflows.activities",
+        "store.rules",
         "workflows.contracts",
         "workflows.routing",
         "workflows.side_effects",
