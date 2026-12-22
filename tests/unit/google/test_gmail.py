@@ -423,6 +423,7 @@ async def test_a_full_sync_stops_at_2000_messages_and_keeps_the_newest(
 ) -> None:
     ids = [f"m{n}" for n in range(2000, 0, -1)]  # newest first, as Gmail lists them
     pages = [_page(*ids[n : n + 500], token=f"p{n}") for n in range(0, 2000, 500)]
+    pages.append(_page("m0", token="more"))
     service.respond("getProfile", PROFILE)
     service.respond("messages.list", *pages)
 
@@ -431,20 +432,20 @@ async def test_a_full_sync_stops_at_2000_messages_and_keeps_the_newest(
     assert FULL_SYNC_MAX == 2000
     assert result.message_ids == ids[::-1]
     assert result.truncated
-    assert [k["maxResults"] for k in service.kwargs_of("messages.list")] == [500] * 4
+    assert [k["maxResults"] for k in service.kwargs_of("messages.list")] == [500] * 4 + [1]
 
 
-async def test_a_full_sync_asks_only_for_what_fits_under_the_cap(
+async def test_a_full_sync_asks_for_one_more_than_the_cap_to_know_what_it_cuts_off(
     service: FakeGmailService, parser: RecordingParser
 ) -> None:
     adapter = GmailAdapter(service, parser=parser, full_sync_max=3)
     service.respond("getProfile", PROFILE)
-    service.respond("messages.list", _page("m5", "m4", token="p2"), _page("m3", token="p3"))
+    service.respond("messages.list", _page("m5", "m4", token="p2"), _page("m3", "m2", token="p3"))
 
     result = await adapter.list_messages_since(SINCE)
 
     assert (result.message_ids, result.truncated) == (["m3", "m4", "m5"], True)
-    assert [kwargs["maxResults"] for kwargs in service.kwargs_of("messages.list")] == [3, 1]
+    assert [kwargs["maxResults"] for kwargs in service.kwargs_of("messages.list")] == [4, 2]
 
 
 async def test_a_full_sync_that_ends_exactly_at_the_cap_is_complete(
