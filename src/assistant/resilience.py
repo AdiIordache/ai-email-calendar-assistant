@@ -20,6 +20,7 @@ from temporalio.common import RetryPolicy
 
 from assistant.breakers import (
     CALENDAR,
+    ENDPOINT_UNAVAILABLE,
     GMAIL,
     LLM,
     LLM_FALLBACK,
@@ -233,16 +234,8 @@ class CircuitBreaker:
         return self._policy
 
     async def call[T](self, fn: Callable[[], Awaitable[T]]) -> T:
-        now = self._now()
-        admission: Admission | None = None
-        admitting = self._start(self._store.admit(self._name, now=now, policy=self._policy))
-        try:
-            admission = await asyncio.shield(admitting)
-        except asyncio.CancelledError:
-            self._start(self._decline(admitting))
-            raise
-        except (TransientError, PermanentError) as exc:
-            self._store_failed(now, exc)
+        """The result or the error of ``fn``, or ``CircuitOpenError`` without calling it."""
+        admission = await self._ask_admission()
         if admission is None:  # fail open: the breaker must not be the cause of an outage
             return await fn()
         self._report(admission.transition)
@@ -253,22 +246,31 @@ class CircuitBreaker:
         lease = admission.trial_started_at
         try:
             result = await fn()
-        except asyncio.CancelledError:
-            if lease is not None:
-                await asyncio.shield(self._start(self._release(lease)))
-            raise
         except _DEPENDENCY_FAILURES as exc:
-            await asyncio.shield(self._start(self._record_failure(exc, lease)))
+            await self._finish(self._record_failure(exc, lease))
             raise
         except PermanentError:  # the dependency answered: the request was the problem
-            await asyncio.shield(self._start(self._record_success(lease)))
+            await self._finish(self._record_success(lease))
             raise
-        except Exception:  # a bug, not evidence about the dependency
+        except (asyncio.CancelledError, Exception):  # says nothing about the service
             if lease is not None:
-                await asyncio.shield(self._start(self._release(lease)))
+                await self._finish(self._release(lease))
             raise
-        await asyncio.shield(self._start(self._record_success(lease)))
+        await self._finish(self._record_success(lease))
         return result
+
+    async def _ask_admission(self) -> Admission | None:
+        """The store's answer to this call, or None when the store failed."""
+        now = self._now()
+        admitting = self._start(self._store.admit(self._name, now=now, policy=self._policy))
+        try:
+            return await asyncio.shield(admitting)
+        except asyncio.CancelledError:
+            self._start(self._decline(admitting))
+            raise
+        except (TransientError, PermanentError) as exc:
+            self._store_failed(now, exc)
+            return None
 
     def _now(self) -> datetime:
         now = self._clock()
@@ -308,12 +310,16 @@ class CircuitBreaker:
         self._report(transition)
 
     def _start[R](self, work: Coroutine[Any, Any, R]) -> asyncio.Task[R]:
-        """Run a store operation as a task of its own. Awaited through ``asyncio.shield`` it
-        finishes even if the caller is cancelled meanwhile, so no trial's lease is left behind."""
+        """Run a store operation as a task of its own, so that it can outlive the caller."""
         task = asyncio.create_task(work)
-        self._bookkeeping.add(task)  # keep a reference until it is done
+        self._bookkeeping.add(task)  # the event loop keeps only a weak reference
         task.add_done_callback(self._bookkeeping.discard)
         return task
+
+    async def _finish(self, work: Coroutine[Any, Any, None]) -> None:
+        """Await a store operation that completes even if the caller is cancelled meanwhile:
+        otherwise a trial's lease would be left behind."""
+        await asyncio.shield(self._start(work))
 
     async def _decline(self, admitting: asyncio.Task[Admission]) -> None:
         """The caller was cancelled while asking: give back the lease it may have been given."""
@@ -382,7 +388,7 @@ def endpoint_problem(error: EndpointUnavailableError) -> str:
     """Why an endpoint is unavailable, in a few words of our own."""
     text = str(error).lower()
     problem = next((meaning for words, meaning in _ENDPOINT_PROBLEMS if words in text), None)
-    return "endpoint unavailable" if problem is None else f"endpoint unavailable: {problem}"
+    return ENDPOINT_UNAVAILABLE if problem is None else f"{ENDPOINT_UNAVAILABLE}: {problem}"
 
 
 # ---------------------------------------------------------------------------- guarded ports
@@ -454,6 +460,8 @@ _FAILOVER_ERRORS: tuple[type[Exception], ...] = (ContentRefusedError, *_DEPENDEN
 
 
 class FailoverReason(StrEnum):
+    """Why the primary model could not serve a request."""
+
     TRANSIENT = "transient"
     CIRCUIT_OPEN = "circuit_open"
     ENDPOINT_ERROR = "endpoint_error"

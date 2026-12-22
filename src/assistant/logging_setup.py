@@ -29,6 +29,7 @@ from assistant.ports import PermanentError
 
 _HIDDEN = "[redacted]"
 _REMOVED = "[removed]"
+# The settings that hold a secret, by the end of their name.
 _SECRET_FIELD = re.compile(r"(?:_key|_secret|_token)$")
 # Names under which an event would carry a secret itself, whatever it looks like.
 _SECRET_NAME = re.compile(r"(?i)(?:api_?key|secret|password|_token)$")
@@ -43,6 +44,7 @@ _PRIVATE_NAMES = frozenset(
 )
 # Loggers whose plain text is fixed words and ids; psycopg.pool says why it cannot connect.
 _TRUSTED_TEXT = ("assistant", "temporalio", "psycopg.pool")
+_MAX_CAUSES = 10  # of one exception: a chain can be very long
 _WORD_START = r"(?<![A-Za-z0-9])"
 _TOKENS = [
     (re.compile(pattern), replacement)
@@ -59,6 +61,7 @@ _TOKENS = [
         (r"(\bRef: )[\w-]{16,}", rf"\1{_HIDDEN}"),
     )
 ]  # fmt: skip
+# Characters that end an address that is not in quotes.
 _BREAKS = r"\s<>\"'(),:;@\[\]"
 # Starts only where a word starts, so a long text without an "@" is read once.
 _ADDRESS = re.compile(rf"(?:\"[^\"@]{{1,200}}\"|(?<![^{_BREAKS}])[^{_BREAKS}]+)(?:@|%40)(?=[\w.-])")
@@ -191,6 +194,7 @@ class JsonFormatter(logging.Formatter):
         return self._clean(value)
 
     def redact(self, text: str) -> str:
+        """``text`` without known secrets, anything shaped like one, and the names in addresses."""
         text = self._secrets.sub(_HIDDEN, text)
         for pattern, replacement in _TOKENS:
             text = pattern.sub(replacement, text)
@@ -201,7 +205,7 @@ def _exception(error: BaseException) -> dict[str, Any]:
     """The types of the error and its causes, and where the first one was raised."""
     types: list[str] = []
     cause: BaseException | None = error
-    while cause is not None and len(types) < 10:
+    while cause is not None and len(types) < _MAX_CAUSES:
         types.append(type(cause).__name__)
         cause = cause.__cause__ or (None if cause.__suppress_context__ else cause.__context__)
     frames = traceback.extract_tb(error.__traceback__)

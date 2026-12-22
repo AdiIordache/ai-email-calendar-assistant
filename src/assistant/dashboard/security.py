@@ -1,6 +1,6 @@
-"""Security headers on every response, as a plain ASGI middleware.
+"""The two ASGI middlewares that protect pages without a login: headers and allowed hosts.
 
-The policy allows the dashboard's own stylesheet and nothing else: no scripts, no
+The content policy allows the dashboard's own stylesheet and nothing else: no scripts, no
 frames, no forms, no external assets. Pages are never cached, since they show mail;
 static files may be.
 """

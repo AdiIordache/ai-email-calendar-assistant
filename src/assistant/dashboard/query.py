@@ -36,6 +36,8 @@ class InvalidQuery(ValueError):
 
 @dataclass(frozen=True)
 class ListQuery:
+    """One page of the email list; both filters apply together."""
+
     page: int = 1
     outcome: Outcome | None = None
     label: str | None = None  # one of LABEL_FILTERS

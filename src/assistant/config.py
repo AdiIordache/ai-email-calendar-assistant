@@ -18,6 +18,8 @@ _MAX_ATTEMPTS = 1_000_000
 
 
 class SendMode(StrEnum):
+    """Whether a kind of reply goes out by itself, after the manager's approval, or never."""
+
     AUTO = "auto"
     APPROVAL = "approval"
     OFF = "off"
@@ -27,7 +29,7 @@ class LLMProvider(StrEnum):
     ANTHROPIC = "anthropic"
     OPENAI = "openai"
     AZURE_OPENAI = "azure_openai"
-    BRIDGE = "bridge"
+    BRIDGE = "bridge"  # development only: a person types the answers
 
 
 class PolicyConfig(BaseModel):
@@ -40,14 +42,16 @@ class PolicyConfig(BaseModel):
 
 
 class SchedulingConfig(BaseModel):
+    """The part of the configuration the slot search needs, checked when it is built."""
+
     timezone: str = "Europe/Berlin"
     working_hours_start: time = time(9, 0)
     working_hours_end: time = time(17, 0)
     working_days: list[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4])  # Monday = 0
     default_meeting_minutes: int = 30
-    buffer_minutes: int = 0
-    alternatives: int = 3
-    search_days: int = 10
+    buffer_minutes: int = 0  # kept free before and after every event
+    alternatives: int = 3  # how many other times to offer when no proposed one is free
+    search_days: int = 10  # how many days are searched for them
 
     @model_validator(mode="after")
     def _check(self) -> SchedulingConfig:
@@ -74,6 +78,12 @@ class SchedulingConfig(BaseModel):
 
 
 class Settings(BaseSettings):
+    """Every environment variable the code reads, under its own name in lower case.
+
+    What only a running worker needs is checked where the worker starts
+    (``assistant.worker.load_settings``), so other commands run with a partial ``.env``.
+    """
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
 
     # Google account
@@ -107,7 +117,7 @@ class Settings(BaseSettings):
     azure_openai_api_version: str = ""  # empty = v1 endpoint
     # Development only: allows LLM_PROVIDER=bridge (answers supplied by hand through a table).
     llm_allow_dev_bridge: bool = False
-    llm_max_spend_usd: float = 5.0
+    llm_max_spend_usd: float = 5.0  # read by the eval runner only
     llm_timeout_seconds: int = 60
 
     # Model failover (optional): a second provider or endpoint used when the first is down
@@ -150,7 +160,7 @@ class Settings(BaseSettings):
     temporal_api_key: str = ""
     temporal_task_queue: str = "assistant"
     temporal_ui_url: str = "http://localhost:8080"
-    dashboard_port: int = 8000
+    dashboard_port: int = 8000  # used by docker-compose.yml only: the port on the host
     # Host names the dashboard answers to (it has no login): local access, and the compose
     # service name for a metrics scraper. "*" allows any host.
     dashboard_allowed_hosts: str = "localhost,127.0.0.1,[::1],dashboard"
@@ -226,6 +236,7 @@ class Settings(BaseSettings):
 
     @property
     def manager_is_inbox(self) -> bool:
+        """The manager answers from the monitored inbox, so replies are mail it sent itself."""
         return self.manager_address == self.gmail_address
 
     @property
@@ -236,6 +247,7 @@ class Settings(BaseSettings):
         """Settings for the failover model client, or None when no failover is configured.
 
         The copy differs only in the model fields, so the same client factory builds both.
+        ``ValueError`` for the development bridge.
         """
         name = self.llm_fallback_provider.strip().lower()
         if not name:

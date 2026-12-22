@@ -467,5 +467,4 @@ async def _unexpected_error(request: Request, exc: Exception) -> Response:
     return _error_page(request, 500, headers=security_headers(request.url.path))
 
 
-# What uvicorn runs (``uvicorn assistant.dashboard.app:app``). Nothing connects until startup.
 app = _build_app(lifespan=_connect)

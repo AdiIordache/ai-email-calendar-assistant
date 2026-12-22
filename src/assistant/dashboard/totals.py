@@ -44,6 +44,8 @@ class UsageRow:
 
 @dataclass(frozen=True)
 class Totals:
+    """The counts of one window. The dicts hold every key, with 0 where nothing was counted."""
+
     emails: int
     by_label: dict[LabelBucket, int]  # every primary label and NO_LABEL, in enum order
     by_outcome: dict[Outcome, int]  # every outcome, in enum order
