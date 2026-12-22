@@ -6,9 +6,9 @@ import socket
 from pathlib import Path
 from typing import Any
 
-import assistant.mcp_server.__main__ as command
 import pytest
 
+import assistant.mcp_server.__main__ as command
 from assistant.config import Settings
 from assistant.mcp_server.triage import NEEDS_A_MODEL
 from assistant.ports import PermanentError, TransientError
