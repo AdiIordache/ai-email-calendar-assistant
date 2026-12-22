@@ -79,9 +79,30 @@ install_packages() {
 
 # The VM's own identity may read the whole .env. No container needs it, least of all the
 # dashboard, so none may ask the metadata server for it. Port 53 is the VM's name server.
+# PREROUTING sees what comes from containers, not what the VM itself sends; the raw table exists
+# without Docker. After a reboot Docker starts the containers before this script runs, so a unit
+# sets the rule first, and Docker does not start without it. Never stop or restart that unit:
+# Docker would stop with it.
 shield_metadata() {
-  local rule=(-d 169.254.169.254/32 -p tcp '!' --dport 53 -j REJECT)
-  iptables -w -C DOCKER-USER "${rule[@]}" 2>/dev/null || iptables -w -I DOCKER-USER "${rule[@]}"
+  local unit=assistant-shield-metadata.service
+  local match='PREROUTING -d 169.254.169.254/32 -p tcp ! --dport 53 -j DROP'
+  local rule="iptables -w -t raw -C $match 2>/dev/null || iptables -w -t raw -I $match"
+  cat >"${SYSTEMD_UNITS:-/etc/systemd/system}/$unit" <<UNIT &&
+[Unit]
+Description=Keep containers from the metadata server and the identity of the VM
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c '$rule'
+
+[Install]
+RequiredBy=docker.service
+UNIT
+    systemctl daemon-reload &&
+    systemctl enable --now "$unit" &&
+    sh -c "$rule" # the unit does nothing when it ran already
 }
 
 fetch_env() {

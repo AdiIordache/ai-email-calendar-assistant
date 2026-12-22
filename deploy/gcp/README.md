@@ -85,9 +85,14 @@ model provider bills separately.
   do the same without an address, but costs more and adds two resources.
 - **Secrets** go from your `.env` to Secret Manager, and from there to `/opt/assistant/.env` on the VM,
   readable by root only. They are never in the Terraform state, the VM's metadata or the release. Each
-  deployment disables the older versions.
+  deployment destroys the older versions.
 - **Least privilege.** The VM may write logs and metrics, read that one secret and that one bucket.
-  Containers cannot use this identity: a firewall rule on the VM keeps them from the metadata server.
+  Containers cannot use this identity: a firewall rule on the VM keeps them from the metadata server. A
+  systemd unit sets it before Docker starts, at every boot.
+- **Google's own `default` network.** A new project usually gets one, with rules that admit SSH from
+  anywhere; the VM is not in it, and if nothing else uses it you can delete it:
+  `gcloud compute firewall-rules delete default-allow-icmp default-allow-internal default-allow-rdp default-allow-ssh --project=<id>`,
+  then `gcloud compute networks delete default --project=<id>`.
 
 The Terraform state is a file in this folder, ignored by git. It holds no secret, but `make deploy`,
 `tunnel` and `destroy` need it: keep the folder.
@@ -114,6 +119,7 @@ refuses the sign-in.
 | `FAILED ...` lines before anything starts | correct what they name; `make deploy-check` tests it again |
 | `assistant-startup: failed: make-up` | the output of the VM names the variable or the service; correct `.env`, `make deploy` |
 | `assistant-startup: failed: stack-check` | the stack runs, but a test of it failed; the output shows which. Often the Google sign-in: `make auth`, put the new line into `.env`, `make deploy` |
+| `unable to connect or authenticate with Google Cloud Logging` | the VM's logging role is not active yet: wait two minutes, `make deploy` again |
 | `failed: fetch-configuration` or `fetch-release` | the uploads did not arrive in time: `make deploy` again |
 | the VM does not finish in time | `make cloud-status`; the whole output is in `gcloud compute instances get-serial-port-output email-assistant --project=<id> --zone=<zone>` |
 | Terraform stops half-way | repair the cause and run `make deploy` again: it continues |
