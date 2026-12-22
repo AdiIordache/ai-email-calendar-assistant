@@ -100,3 +100,12 @@ def test_validate_response_picks_the_model_by_schema_name() -> None:
     assert isinstance(validate_response("ReplyDraft", {"subject": "s", "body": "b"}), ReplyDraft)
     with pytest.raises(PermanentError, match="Unknown"):
         validate_response("Unknown", {})
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="known limit: half of an emoji (an unpaired surrogate) passes validation, but the "
+    "result of the step cannot be written as JSON, so each retry pays for the model call again",
+)
+def test_an_accepted_answer_can_be_written_as_json() -> None:
+    parse_classification(_response(_classification(summary="party \ud83c"))).model_dump_json()

@@ -122,6 +122,14 @@ def test_a_copied_key_header_does_not_hide_outside_mail() -> None:
 # --------------------------------------------------------------------------- ignored
 
 
+def test_a_verdict_sent_to_an_urgent_notice_is_ignored() -> None:
+    """The notice asks for no answer. As a new email its subject would cause the next notice."""
+    email = reply(
+        thread_id="another", subject="Re: [Assistant] URGENT: outage", body_text="APPROVE"
+    )
+    assert routed(email) == Ignore(IgnoreReason.ANSWER_TO_NOTICE)
+
+
 @pytest.mark.parametrize("labels", [["SENT"], ["INBOX", "SENT", "UNREAD"]])
 @pytest.mark.parametrize("manager", [OWN, MANAGER])
 def test_mail_the_assistant_sent_is_ignored(labels: list[str], manager: str) -> None:
@@ -193,6 +201,12 @@ def test_the_new_line_wins_over_the_quoted_request() -> None:
 @pytest.mark.parametrize("body", ["", "Sounds good, go ahead", "Yes, APPROVE", "> APPROVE"])
 def test_an_answer_without_a_clear_verdict_is_unclear(body: str) -> None:
     assert routed(reply(body_text=body), request()) == ApprovalReplyUnclear(REQUEST)
+
+
+def test_a_verdict_typed_below_the_quote_is_unclear() -> None:
+    """Below the first quoted line nothing is read, so the manager is asked again."""
+    quote_first = "\n".join(f"> {line}" for line in ASKED.splitlines()) + "\n\nAPPROVE"
+    assert routed(reply(body_text=quote_first), request()) == ApprovalReplyUnclear(REQUEST)
 
 
 def test_a_verdict_in_the_subject_only_is_unclear() -> None:

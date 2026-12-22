@@ -64,6 +64,14 @@ def test_hostile_header_values_do_not_raise(value: str) -> None:
     parse(raw.encode()).model_dump_json()
 
 
+@pytest.mark.parametrize("name", ["Subject", "From", "To", "X-Anything"])
+def test_a_long_header_with_an_unreadable_charset_name_does_not_raise(name: str) -> None:
+    """A header too long for the full parser is decoded by the older one, which has an error
+    type of its own for a charset name that is not ASCII."""
+    header = name.encode() + b": =?iso-8859-1\xff?q?hello?= " + b"x" * 3000
+    assert parse(header + b"\n\nbody").body_text == "body"
+
+
 def test_addresses_survive_a_header_the_stdlib_parser_rejects() -> None:
     email = parse(b"From: a@\nTo: B <B@example.com>, a@\n\nx")
     assert email.from_address == ""
