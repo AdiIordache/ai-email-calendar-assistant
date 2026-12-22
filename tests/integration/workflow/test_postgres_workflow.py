@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import replace
 
@@ -120,7 +121,8 @@ async def test_the_production_dependencies_are_guarded_and_close_their_pool(dsn:
 async def test_circuit_changes_and_failovers_reach_the_callbacks_at_any_log_level(
     pool: Pool, dsn: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The primary rejects the key; LOG_LEVEL=ERROR hides both log lines."""
+    """The primary rejects the key. LOG_LEVEL=ERROR hides the failover line and shows the circuit
+    only a person can close; the callbacks are reached whatever is logged."""
 
     def model(settings: Settings, **_: object) -> RoleLLM:
         if settings.llm_model == "primary":
@@ -154,4 +156,6 @@ async def test_circuit_changes_and_failovers_reach_the_callbacks_at_any_log_leve
 
     assert changes == [("llm", "closed", "open", "endpoint_error")]
     assert len(failovers) == 1
-    assert caplog.records == []
+    [shown] = caplog.records
+    assert shown.levelno == logging.ERROR
+    assert json.loads(shown.getMessage())["event"] == "circuit_changed"
