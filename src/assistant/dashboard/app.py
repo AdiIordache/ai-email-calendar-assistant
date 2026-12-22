@@ -66,6 +66,9 @@ TEMPLATES = _HERE / "templates"
 STATIC = _HERE / "static"
 
 NEWEST_ON_OVERVIEW = 20
+# The approvals page reads this many of the newest requests, and every pending one: those are few,
+# since each ends by itself, and one that waits for an answer must not drop off the page.
+APPROVALS_READ = 200
 # Entries read per store call while filtering the email list (the store cannot filter).
 _SCAN_CHUNK = 500
 # How long a request waits for a database connection before the page says unavailable.
@@ -328,11 +331,7 @@ async def _email(request: Request, message_id: str) -> HTMLResponse:
     entry = await dashboard.store.get_audit(message_id) if _storable_id(message_id) else None
     if entry is None:
         raise HTTPException(404, detail="No email with this id has been processed.")
-    approvals = [
-        approval
-        for approval in await dashboard.store.list_approvals()
-        if approval.message_id == entry.message_id
-    ]
+    approvals = await dashboard.store.list_message_approvals(entry.message_id)
     settings = dashboard.settings
     return _render(
         request,
@@ -352,7 +351,9 @@ async def _email(request: Request, message_id: str) -> HTMLResponse:
 
 async def _approvals(request: Request) -> HTMLResponse:
     dashboard = _dashboard(request)
-    requests = await dashboard.store.list_approvals()
+    pending = await dashboard.store.list_approvals(ApprovalStatus.PENDING)
+    newest = await dashboard.store.list_approvals(limit=APPROVALS_READ + 1)
+    decided = [r for r in newest[:APPROVALS_READ] if r.status is not ApprovalStatus.PENDING]
     subjects = {e.message_id: e.subject for e in await dashboard.store.list_audit(limit=WINDOW)}
     return _render(
         request,
@@ -361,8 +362,9 @@ async def _approvals(request: Request) -> HTMLResponse:
             "title": "Approvals",
             "nav": "approvals",
             "zone": dashboard.zone,
-            "pending": [r for r in requests if r.status is ApprovalStatus.PENDING],
-            "decided": [r for r in requests if r.status is not ApprovalStatus.PENDING],
+            "pending": pending,
+            "decided": decided,
+            "cut_at": APPROVALS_READ if len(newest) > APPROVALS_READ else None,
             "subjects": subjects,
         },
     )

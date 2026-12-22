@@ -96,7 +96,8 @@ def a_call(rng: random.Random) -> tuple[str, tuple[Any, ...]]:
             "set_cursor", "get_cursor", "mark_processed", "ledger_begin", "ledger_begin",
             "ledger_complete", "ledger_complete", "ledger_get", "save_approval",
             "save_approval", "get_approval", "get_approval_by_thread",
-            "set_approval_thread", "set_approval_status", "list_approvals", "upsert_audit",
+            "set_approval_thread", "set_approval_status", "list_approvals",
+            "list_message_approvals", "upsert_audit",
             "get_audit", "list_audit", "count_auto_replies", "reserve_auto_reply",
             "reserve_auto_reply",
         ]
@@ -106,7 +107,7 @@ def a_call(rng: random.Random) -> tuple[str, tuple[Any, ...]]:
             return name, (rng.choice(CURSORS),)
         case "get_cursor":
             return name, ()
-        case "mark_processed" | "get_audit":
+        case "mark_processed" | "get_audit" | "list_message_approvals":
             return name, (rng.choice(MESSAGES),)
         case "ledger_begin":
             return name, (rng.choice(KEYS), rng.choice(["send", "create_event", "nul\x00"]))
@@ -118,6 +119,7 @@ def a_call(rng: random.Random) -> tuple[str, tuple[Any, ...]]:
             request = approval(
                 rng.choice(IDS),
                 token=rng.choice(TOKENS),
+                message_id=rng.choice(MESSAGES[:3]),
                 approval_thread_id=rng.choice([None, None, *THREADS]),
                 status=rng.choice([ApprovalStatus.PENDING, *ApprovalStatus]),
                 created_at=a_moment(rng),

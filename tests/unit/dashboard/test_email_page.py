@@ -11,6 +11,7 @@ from assistant.domain.models import (
     ActionStatus,
     ActionType,
     ApprovalMode,
+    ApprovalRequest,
     ApprovalStatus,
     Outcome,
 )
@@ -168,6 +169,22 @@ def test_the_approval_requests_of_this_email_are_listed_without_their_token() ->
         ["expired", "2026-03-01 09:00 CET", "2026-03-04 09:00 CET", "2026-03-04 09:01 CET"],
     ]
     assert "secret" not in response.text
+
+
+def test_the_page_reads_the_requests_of_its_own_email_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every request ever made would be a longer read each day."""
+    store = MemoryStore()
+    seed(store, [audit_entry("msg-1")], [approval("req-1", message_id="msg-1")])
+
+    async def everything(*_: object, **__: object) -> list[ApprovalRequest]:
+        raise AssertionError("the page must not list all requests")
+
+    monkeypatch.setattr(store, "list_approvals", everything)
+
+    page = html(make_client(store).get("/emails/msg-1"))
+    assert len(body_rows(find(page, "#approval-requests"))) == 1
 
 
 def test_an_email_without_approvals_errors_actions_or_model_calls_says_so() -> None:

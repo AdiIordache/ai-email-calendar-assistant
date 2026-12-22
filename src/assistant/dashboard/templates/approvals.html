@@ -37,8 +37,11 @@
 <h2>Decided ({{ decided|length }})</h2>
 {% if decided %}
 {{ approval_table(decided, "decided") }}
-{% else %}
+{% elif not cut_at %}
 <p class="empty">No approval requests have been decided yet.</p>
+{% endif %}
+{% if cut_at %}
+<p class="note cut">Only decided requests among the newest {{ cut_at }} requests are listed. The page of an email shows all of its requests.</p>
 {% endif %}
 </section>
 {% endblock %}

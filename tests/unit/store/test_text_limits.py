@@ -30,6 +30,7 @@ CALLS: dict[str, Call] = {
     "save_approval-thread": lambda s, t: s.save_approval(approval("req-2", approval_thread_id=t)),
     "get_approval": lambda s, t: s.get_approval(t),
     "get_approval_by_thread": lambda s, t: s.get_approval_by_thread(t),
+    "list_message_approvals": lambda s, t: s.list_message_approvals(t),
     "set_approval_thread-request_id": lambda s, t: s.set_approval_thread(t, "thread-1"),
     "set_approval_thread-thread_id": lambda s, t: s.set_approval_thread("req-1", t),
     "set_approval_status": lambda s, t: s.set_approval_status(t, ApprovalStatus.APPROVED, NOW),

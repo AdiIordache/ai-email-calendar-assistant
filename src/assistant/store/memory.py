@@ -190,6 +190,11 @@ class MemoryStore(Store):
         matching = [r for r in self._all_approvals() if status is None or r.status is status]
         return sorted(matching, key=_newest_order, reverse=True)[:limit]
 
+    async def list_message_approvals(self, message_id: str) -> list[ApprovalRequest]:
+        require_key(message_id=message_id)
+        matching = [r for r in self._all_approvals() if r.message_id == message_id]
+        return sorted(matching, key=_newest_order, reverse=True)
+
     def _approval(self, request_id: str) -> ApprovalRequest | None:
         require_key(request_id=request_id)
         text = self._approvals.get(request_id)

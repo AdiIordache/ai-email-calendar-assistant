@@ -457,6 +457,15 @@ class PostgresStore(Store):
         )
         return [_approval_from_row(row) for row in rows]
 
+    async def list_message_approvals(self, message_id: str) -> list[ApprovalRequest]:
+        require_key(message_id=message_id)
+        rows = await self._fetch_all(
+            "list_message_approvals",
+            _SELECT_APPROVALS + " WHERE message_id = %(message_id)s" + _NEWEST_APPROVALS_FIRST,
+            {"message_id": message_id},
+        )
+        return [_approval_from_row(row) for row in rows]
+
     async def _approval(self, operation: str, where: str, value: str) -> ApprovalRequest | None:
         row = await self._fetch_one(operation, _SELECT_APPROVALS + where, {"value": value})
         return None if row is None else _approval_from_row(row)

@@ -224,6 +224,10 @@ class ApprovalReader(Protocol):
         """Newest first; at most ``limit`` of them (None: all)."""
         ...
 
+    async def list_message_approvals(self, message_id: str) -> list[ApprovalRequest]:
+        """The requests made for one message, newest first."""
+        ...
+
 
 class Approvals(ApprovalReader, Protocol):
     """The requests for the manager's approval, each decided once."""

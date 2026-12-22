@@ -152,12 +152,22 @@ async def test_a_connection_the_server_dropped_is_replaced(migrated_dsn: str) ->
 
 
 @pytest.mark.usefixtures("postgres_store")  # for its truncated tables
-async def test_listing_pending_requests_reads_only_the_pending_index(migrated_dsn: str) -> None:
+@pytest.mark.parametrize(
+    ("where", "value", "index"),
+    [
+        pytest.param("status = %s", "pending", "approvals_pending_newest_idx", id="pending"),
+        pytest.param("message_id = %s", "msg-7", "approvals_message_idx", id="of-one-message"),
+    ],
+)
+async def test_listing_a_few_requests_reads_only_their_index(
+    postgres_store: PostgresStore, migrated_dsn: str, where: str, value: str, index: str
+) -> None:
+    del postgres_store  # it empties the tables
     await execute(
         migrated_dsn,
         "INSERT INTO approvals (request_id, token, message_id, workflow_id, status, payload,"
         " created_at, expires_at)"
-        " SELECT 'req-' || n, 'tok-' || n, 'msg', 'wf',"
+        " SELECT 'req-' || n, 'tok-' || n, 'msg-' || n / 2, 'wf',"
         " CASE WHEN n % 100 = 0 THEN 'pending' ELSE 'approved' END, '{}',"
         " now() - n * interval '1 minute', now() FROM generate_series(1, 5000) n;"
         " ANALYZE approvals",
@@ -165,11 +175,10 @@ async def test_listing_pending_requests_reads_only_the_pending_index(migrated_ds
 
     plan = await fetch(
         migrated_dsn,
-        "EXPLAIN SELECT * FROM approvals WHERE status = %s"
-        " ORDER BY created_at DESC, request_id DESC LIMIT %s",
-        ("pending", None),
+        f"EXPLAIN SELECT * FROM approvals WHERE {where} ORDER BY created_at DESC, request_id DESC",
+        (value,),
     )
 
     lines = [line for (line,) in plan]
-    assert any("approvals_pending_newest_idx" in line for line in lines), lines
+    assert any(index in line for line in lines), lines
     assert not any("Seq Scan" in line for line in lines), lines

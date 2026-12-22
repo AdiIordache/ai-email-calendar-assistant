@@ -26,6 +26,7 @@ async def test_a_saved_request_reads_back_equal(store: Store) -> None:
 async def test_unknown_requests_are_none(store: Store) -> None:
     assert await store.get_approval("req-1") is None
     assert await store.get_approval_by_thread("thread-9") is None
+    assert await store.list_message_approvals("msg-1") == []
 
 
 async def test_a_request_is_found_by_its_thread_once_the_thread_is_set(store: Store) -> None:
@@ -195,6 +196,23 @@ async def test_listing_is_newest_first_with_an_optional_status_filter(store: Sto
     assert [r.request_id for r in everything] == ["req-d", "req-c", "req-b", "req-a"]
     assert [r.request_id for r in approved] == ["req-d", "req-b"]
     assert expired == []
+
+
+async def test_the_requests_of_one_message_are_listed_newest_first(store: Store) -> None:
+    for hours, (request_id, message_id) in enumerate(
+        [("req-a", "msg-1"), ("req-b", "msg-2"), ("req-d", "msg-1"), ("req-c", "msg-1")]
+    ):
+        # The last two were made at the same time.
+        created_at = NOW + timedelta(hours=min(hours, 2))
+        await store.save_approval(
+            approval(request_id, message_id=message_id, created_at=created_at)
+        )
+    await store.set_approval_status("req-a", ApprovalStatus.EXPIRED, DECIDED_AT)
+
+    found = await store.list_message_approvals("msg-1")
+
+    assert [r.request_id for r in found] == ["req-d", "req-c", "req-a"]
+    assert await store.list_message_approvals("MSG-1") == []
 
 
 async def test_reads_return_copies_not_shared_objects(store: Store) -> None:
