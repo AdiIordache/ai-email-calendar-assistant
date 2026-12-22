@@ -290,6 +290,7 @@ async def test_the_process_polls_on_its_schedule_until_it_is_stopped(
         | {
             "database_url": dsn,
             "temporal_address": address,
+            "temporal_namespace": "default",  # that of the client below
             "temporal_task_queue": schedule_id,
             "poll_interval_seconds": 1,
             "metrics_port": 0,

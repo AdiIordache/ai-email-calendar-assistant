@@ -361,6 +361,7 @@ class EmailWorkflow:
         return outcome if written else Outcome.FAILED
 
     async def _audit(self, outcome: Outcome, *, marked: bool = False) -> None:
+        """Write the audit entry. ``marked``: the message got the NeedsReview label."""
         entry = AuditInput(
             message_id=self._message_id,
             email=self._fetched.email if self._fetched else None,
