@@ -9,7 +9,6 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
-from assistant.domain.ids import workflow_id
 from assistant.domain.models import ApprovalVerdict, Outcome
 
 EMAIL_WORKFLOW = "EmailWorkflow"
@@ -49,8 +48,3 @@ class EmailWorkflowResult(BaseModel):
 
     message_id: str
     outcome: Outcome
-
-
-def email_workflow_id(message_id: str) -> str:
-    """The id of the one run a Gmail message gets."""
-    return workflow_id(message_id)

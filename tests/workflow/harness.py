@@ -19,6 +19,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+from assistant.domain.ids import workflow_id
 from assistant.domain.models import (
     ActionStatus,
     ActionType,
@@ -35,7 +36,6 @@ from assistant.workflows.contracts import (
     ApprovalDecision,
     EmailWorkflowInput,
     EmailWorkflowResult,
-    email_workflow_id,
 )
 from assistant.workflows.email_workflow import EmailWorkflow
 from evals.grader import never_events, never_events_from_effects
@@ -89,7 +89,7 @@ class Run:
         self._handle = await self.temporal.client.start_workflow(
             EMAIL_WORKFLOW,
             EmailWorkflowInput(message_id=self.message_id),
-            id=email_workflow_id(self.message_id),
+            id=workflow_id(self.message_id),
             task_queue=self.task_queue,
             id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
             result_type=EmailWorkflowResult,

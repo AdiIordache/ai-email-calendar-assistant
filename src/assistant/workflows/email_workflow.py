@@ -72,7 +72,7 @@ class _StepFailed(Exception):
 
 @workflow.defn(name=EMAIL_WORKFLOW)
 class EmailWorkflow:
-    """One run per Gmail message; its id is ``contracts.email_workflow_id``."""
+    """One run per Gmail message; its id is ``ids.workflow_id``."""
 
     def __init__(self) -> None:
         self._message_id = ""

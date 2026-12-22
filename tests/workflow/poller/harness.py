@@ -19,6 +19,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from assistant.config import Settings
+from assistant.domain.ids import workflow_id
 from assistant.domain.models import (
     ApprovalRequest,
     AuditEntry,
@@ -28,7 +29,7 @@ from assistant.domain.models import (
     Outcome,
 )
 from assistant.workflows.activities import Activities
-from assistant.workflows.contracts import POLL_WORKFLOW, email_workflow_id
+from assistant.workflows.contracts import POLL_WORKFLOW
 from assistant.workflows.email_workflow import EmailWorkflow
 from assistant.workflows.poller import PollerActivities, PollInboxWorkflow, PollSummary
 from tests.unit.pipeline.support import (
@@ -97,7 +98,7 @@ async def end_open_runs() -> None:
     while INBOXES:
         inbox = INBOXES.pop()
         for message_id in inbox.gmail.messages:
-            handle = inbox.temporal.client.get_workflow_handle(email_workflow_id(message_id))
+            handle = inbox.temporal.client.get_workflow_handle(workflow_id(message_id))
             with suppress(RPCError):  # it has ended, or there never was one
                 await handle.terminate()
 
@@ -225,7 +226,7 @@ class Inbox:
 
     async def finished(self, message_id: str) -> AuditEntry:
         """Wait, in real time, for the email workflow's end; its last audit entry."""
-        await self.temporal.client.get_workflow_handle(email_workflow_id(message_id)).result()
+        await self.temporal.client.get_workflow_handle(workflow_id(message_id)).result()
         entry = await self.store.get_audit(message_id)
         assert entry is not None
         return entry

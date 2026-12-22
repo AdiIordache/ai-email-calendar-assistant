@@ -75,7 +75,6 @@ with workflow.unsafe.imports_passed_through():
         POLL_WORKFLOW,
         ApprovalDecision,
         EmailWorkflowInput,
-        email_workflow_id,
     )
     from assistant.workflows.routing import (
         APPROVAL_TAG,
@@ -438,7 +437,7 @@ class PollerActivities:
             await activity.client().start_workflow(
                 EMAIL_WORKFLOW,
                 EmailWorkflowInput(message_id=message_id),
-                id=email_workflow_id(message_id),
+                id=ids.workflow_id(message_id),
                 task_queue=activity.info().task_queue,
                 id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                 id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,

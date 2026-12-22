@@ -21,7 +21,3 @@ def test_approval_decision_round_trips() -> None:
         received_at=datetime(2027, 1, 4, 9, 0, tzinfo=UTC),
     )
     assert contracts.ApprovalDecision.model_validate_json(decision.model_dump_json()) == decision
-
-
-def test_workflow_id_is_derived_from_the_message_id() -> None:
-    assert contracts.email_workflow_id("abc") == "email-abc"

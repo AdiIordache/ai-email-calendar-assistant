@@ -21,6 +21,7 @@ from temporalio.testing import WorkflowEnvironment
 from assistant import worker
 from assistant.breakers import CALENDAR, GMAIL, LLM, PostgresBreakerStore
 from assistant.config import Settings
+from assistant.domain.ids import workflow_id
 from assistant.domain.models import (
     ActionStatus,
     ActionType,
@@ -45,7 +46,6 @@ from assistant.resilience import (
 from assistant.store.postgres import Pool, PostgresStore
 from assistant.workflows import activities as activity_module
 from assistant.workflows import deps as workflow_deps
-from assistant.workflows.contracts import email_workflow_id
 from tests.unit.pipeline.support import (
     make_classification,
     make_draft,
@@ -260,7 +260,7 @@ async def test_a_bridge_answer_may_take_longer_than_the_model_timeout(
     async with stack.worker():
         assert (await inbox.poll()).started == 1
         await asyncio.wait_for(long_enough.wait(), 30)
-        run = temporal.client.get_workflow_handle(email_workflow_id(message_id))
+        run = temporal.client.get_workflow_handle(workflow_id(message_id))
         [pending] = (await run.describe()).raw_description.pending_activities
         assert pending.attempt == 1  # it did not time out
         assert pending.HasField("last_heartbeat_time")
