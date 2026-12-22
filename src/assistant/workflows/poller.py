@@ -182,7 +182,7 @@ class PollerActivities:
         self._on_poll = on_poll
 
     def all(self) -> list[Callable[..., Any]]:
-        """Every activity of the poll except ``Activities.load_options``, which it also calls."""
+        """For the worker. ``PollInboxWorkflow`` also uses ``Activities.load_options``."""
         return [
             self.list_new,
             self.route_message,
