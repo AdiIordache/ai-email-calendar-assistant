@@ -97,7 +97,11 @@ def test_the_override_only_changes_where_the_logs_go() -> None:
 
 def test_compose_accepts_the_override(run: Run, scratch: Path) -> None:
     """Merged by compose itself: gcplogs refuses the json-file options of the base file."""
-    if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:  # noqa: S607
+    docker = shutil.which("docker")
+    if (
+        docker is None
+        or subprocess.run([docker, "compose", "version"], capture_output=True).returncode  # noqa: S603
+    ):
         pytest.skip("docker compose is not installed")
     project = scratch / "project"
     project.mkdir()
