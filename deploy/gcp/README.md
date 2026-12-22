@@ -87,7 +87,8 @@ model provider bills separately.
   do the same without an address, but costs more and adds two resources.
 - **Secrets** go from your `.env` to Secret Manager, and from there to `/opt/assistant/.env` on the VM,
   readable by root only. They are never in the Terraform state, the VM's metadata or the release. Each
-  deployment destroys the older versions.
+  deployment destroys the older versions. The daily snapshots copy the whole disk, so they hold this file
+  and the database too: a key you replaced stays in them until they expire.
 - **Least privilege.** The VM may write logs and metrics, read that one secret and that one bucket.
   Containers cannot use this identity: a firewall rule on the VM keeps them from the metadata server. A
   systemd unit sets it before Docker starts, at every boot.
@@ -134,8 +135,14 @@ reboot the stack starts by itself.
 
 ## Restore
 
+**Read this first: what you lose.** The database no longer knows what happened after the snapshot. The
+assistant reads the mail since then again: it **may answer it a second time**, and may ask you again for
+approvals you already gave. A meeting that was booked since then is not booked twice.
+
 **These commands have not been run on a real VM yet.** They put a snapshot back as the VM's disk, and first
 save the present disk as `before-restore`. Set the first two lines, and `SNAPSHOT` to a name from the list.
+Run them **one at a time**, and go on only when a command succeeded: the fourth one after the empty line
+deletes the disk.
 
 ```
 PROJECT=<id>
@@ -155,15 +162,12 @@ gcloud compute instances set-disk-auto-delete email-assistant --project=$PROJECT
   --disk=email-assistant --auto-delete
 ```
 
-Go on only when a command succeeded: the fourth one deletes the disk. The new disk must have the old
+The new disk must have the old
 name, because Terraform knows it by that. Then run `make deploy`: it starts the VM, puts the
 schedule on the new disk and tests the stack. If it says that it would replace the VM, stop, and do not use
 `--allow-replace`.
 
-**What you lose.** The database no longer knows what happened after the snapshot. The assistant reads the
-mail since then again: it **may answer it a second time**, and may ask you again for approvals you already
-gave. A meeting that was booked since then is not booked twice. Delete `before-restore` when all is well:
-`gcloud compute snapshots delete before-restore --project=<id>`.
+Delete `before-restore` when all is well: `gcloud compute snapshots delete before-restore --project=<id>`.
 
 ## Limits, and how to grow
 

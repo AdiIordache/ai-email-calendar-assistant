@@ -224,6 +224,7 @@ def test_the_restore_guide_warns_before_the_first_command() -> None:
     before = " ".join(restore.split("```")[0].split())
     assert "may answer it a second time" in before
     assert "have not been run" in before
+    assert "one at a time" in before  # pasted together, a failed copy would not stop the deletion
 
 
 def test_the_guide_says_that_snapshots_hold_the_secrets_too() -> None:
