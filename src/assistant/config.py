@@ -178,6 +178,45 @@ class Settings(BaseSettings):
             raise ValueError(f"{str(info.field_name).upper()} must be at most {limit}")
         return value
 
+    @field_validator("internal_domains")
+    @classmethod
+    def _domains(cls, value: str) -> str:
+        """``example.com`` and ``@example.com`` mean the same; an address is a mistake."""
+        domains = [d.strip().lower().removeprefix("@") for d in value.split(",")]
+        domains = [d for d in domains if d]
+        if any("@" in d or any(ch.isspace() for ch in d) for d in domains):
+            raise ValueError(
+                "INTERNAL_DOMAINS takes domains such as example.com, separated by commas"
+            )
+        return ",".join(domains)
+
+    @field_validator("llm_timeout_seconds")
+    @classmethod
+    def _positive_timeout(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("LLM_TIMEOUT_SECONDS must be greater than 0")
+        return value
+
+    @field_validator("working_hours_start", "working_hours_end", mode="before")
+    @classmethod
+    def _clock_time(cls, value: object, info: ValidationInfo) -> object:
+        if not isinstance(value, str):
+            return value
+        try:
+            return time.fromisoformat(value.strip())
+        except ValueError:
+            name = str(info.field_name).upper()
+            raise ValueError(f"{name} must be a time such as 09:00") from None
+
+    @field_validator("llm_fallback_provider")
+    @classmethod
+    def _known_fallback(cls, value: str) -> str:
+        name = value.strip().lower()
+        choices = [p.value for p in LLMProvider if p is not LLMProvider.BRIDGE]
+        if name and name not in [*choices, LLMProvider.BRIDGE.value]:
+            raise ValueError(f"LLM_FALLBACK_PROVIDER must be one of {', '.join(choices)}")
+        return name
+
     @property
     def manager_address(self) -> str:
         return self.manager_email or self.gmail_address

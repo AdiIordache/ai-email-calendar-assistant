@@ -23,6 +23,9 @@ step. The stack uses about 0.7 GB of memory when idle, and its limits add up to 
    Everything else has a default. `MANAGER_TIMEZONE` and the working hours are worth a look.
 3. `make auth` opens the browser once. Sign in with the account of `GMAIL_ADDRESS`, and copy the
    `GOOGLE_REFRESH_TOKEN` line it prints into `.env`.
+   Google shows "Google hasn't verified this app" for a client of your own project: choose
+   **Advanced**, then **Go to ... (unsafe)**, and tick both access boxes (Gmail and Calendar).
+   "Back to safety" or an unticked box ends the sign-in with `access_denied`.
 
 **One inbox, one stack.** Two copies that watch the same inbox (say, one on your laptop and one in the
 cloud) know nothing of each other: both answer every email. Stop one before you start the other.
@@ -95,6 +98,8 @@ itself. A container that you stopped yourself does not, and Docker counts `docke
 | `There is no .env file` | `cp .env.example .env`, and fill it in |
 | `FAILED configuration: ...` | correct the variable it names, then `make up` again |
 | `port is already allocated` | another program uses the port: change its variable in `.env` |
+| the dashboard address shows another program's page | a program outside Docker already listens on that port, and Docker did not complain: change `DASHBOARD_PORT` (or `TEMPORAL_UI_PORT`) in `.env`, then `make up` |
+| `warning secrets: DATABASE_URL ...` in `make stack-check` | expected with the template's development passwords, and fine on your own machine; set `POSTGRES_PASSWORD` and `APP_DB_PASSWORD` to long random values anywhere else |
 | `FAILED gmail` or `FAILED calendar` in `make stack-check` | the sign-in is missing, expired or of another account: `make auth`, put the new line into `.env`, `make up` |
 | `circuit breaker '...' refused the call (endpoint unavailable: authentication)`, although you repaired the sign-in or the key | the assistant waits up to 15 minutes before it tries again. To try at once, run the command below, then `make stack-check` |
 | `warning calendar: ... its time zone is ...` | works, but the calendar and `MANAGER_TIMEZONE` disagree; set the one that is wrong |

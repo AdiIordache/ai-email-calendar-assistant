@@ -2,7 +2,9 @@
 SHELL := /bin/bash
 
 TEST_DB_PORT ?= 54329
-TEST_DATABASE_URL ?= postgresql://assistant:assistant@localhost:$(TEST_DB_PORT)/assistant_test
+# 127.0.0.1, not localhost: a name with two addresses (IPv6 and IPv4) doubles every connection
+# timeout, which the tests that freeze the database measure.
+TEST_DATABASE_URL ?= postgresql://assistant:assistant@127.0.0.1:$(TEST_DB_PORT)/assistant_test
 # Named so the tests that freeze the database (docker pause) can find it; empty skips them.
 TEST_DB_CONTAINER ?= assistant-test-db
 

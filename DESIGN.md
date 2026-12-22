@@ -50,7 +50,7 @@ Triggers:
 - **Poller**: a Temporal Schedule every `POLL_INTERVAL_SECONDS` starts a short poll workflow that lists new messages and routes each one.
 - **Manager reply**: an email in an approval thread; routed as a signal to the waiting run.
 
-Operator surface (read-only): dashboard `GET /`, `GET /emails/{message_id}`, `GET /healthz`, `GET /metrics`; Temporal UI for traces. `make auth`, `make up`, `make seed`, `make eval`, `make deploy`, `make destroy`.
+Operator surface (read-only): dashboard `GET /`, `GET /emails/{message_id}`, `GET /healthz`, `GET /metrics`; Temporal UI for traces. `make auth`, `make up`, `make eval`, `make deploy`, `make destroy`.
 
 Identity never comes from message text: the manager is identified by the checks in section 5.2, internal senders by `INTERNAL_DOMAINS`.
 
