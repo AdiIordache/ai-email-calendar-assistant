@@ -1,1 +1,265 @@
 # AI Email & Calendar Assistant
+
+An assistant that watches one Gmail inbox, labels every new email, takes the routine actions by
+itself, and asks the manager by email before it books a meeting or sends anything it wrote.
+
+It is a fixed workflow, not a free-running agent: code decides what happens, and a language
+model is asked only to classify an email and to draft a reply. Every email runs as a durable
+[Temporal](https://temporal.io) workflow, so a crash or a restart never loses an email or
+repeats an action.
+
+The assignment this answers is in [docs/TASK.md](docs/TASK.md).
+
+## Quick start
+
+You need Docker with Compose v2, GNU make and [uv](https://docs.astral.sh/uv/).
+
+```bash
+cp .env.example .env      # fill in the Google client, the model provider and its key
+make auth                 # one-time Google sign-in; put the printed line into .env
+make up                   # builds, checks the configuration, starts everything, waits for health
+make stack-check          # optional: tests the running stack end to end, changes nothing
+```
+
+`make up` ends with the two addresses to open:
+
+| Page | Address | What it shows |
+|---|---|---|
+| Dashboard | http://localhost:8000 | every processed email with its label, actions and outcome; pending approvals; failures; connections |
+| Temporal UI | http://localhost:8080 | the step-by-step trace of each email's workflow |
+
+Then send an email to the inbox. It shows up on the dashboard within about a minute.
+
+The full guide, including the Google Cloud setup, ports, scaling and troubleshooting, is
+[docs/running.md](docs/running.md).
+
+**Before you test, set two things in `.env`:**
+
+- `INTERNAL_DOMAINS`: the domain(s) whose senders count as internal, for example
+  `example.com`. It is empty by default, and then no sender is internal, so the "urgent message
+  from internal sender" scenario gets no drafted acknowledgement.
+- `MANAGER_EMAIL`: who receives approval requests and answers them. Left empty, it is the
+  inbox itself, which is the simplest setup for a test: the requests arrive in the same mailbox
+  and you reply from it.
+
+**One inbox, one running copy.** Two copies on the same inbox both answer every email.
+
+## What happens to an email
+
+| Email | Label | Done automatically | Waits for the manager's APPROVE |
+|---|---|---|---|
+| Newsletter, bulk mail | `MARKETING` | archived; a short template acknowledgement only when one is clearly warranted | |
+| Meeting request with times | `MEETING_REQUEST` | times are parsed and checked against the calendar and the working hours | creating the calendar event and sending the drafted confirmation; if no proposed time is free, a drafted reply that offers other times |
+| Sales cold outreach | `SALES_OUTREACH` | template polite decline, archived | |
+| Task or question | `TASK` | stays in the inbox | |
+| Information, no action | `INFO_ONLY` | invoices and receipts get the `Finance` label and are archived; a template thank-you only when warranted | |
+| Phishing, junk | Gmail's Spam | moved to Spam and logged; never answered | |
+| Anything urgent (not spam) | adds `URGENT` | starred; the manager is notified at once | from an internal sender: a drafted acknowledgement to the sender |
+| The assistant is unsure, or something failed | adds `NeedsReview` | stays in the inbox; nothing is sent | |
+
+Every email also gets one structured audit entry: label, actions, outcome, the reasons a reply
+was held back, model usage and any error. It is stored in PostgreSQL, shown on the dashboard and
+written as one JSON log line.
+
+### Approval by email
+
+The manager receives a summary: what arrived, what will be done, and the exact draft. They
+reply with `APPROVE` or `REJECT` on the first line.
+
+- A reply counts only if it is in that approval thread, carries the request's random token and
+  comes from the manager (Gmail's own authentication result is checked).
+- Before acting on an approval, the assistant checks again that the slot is still free. If it
+  is not, nothing is booked or sent and the manager is told.
+- No answer: one reminder after 24 hours, and the request expires after 72 hours. Both are
+  settings.
+- Anything other than `APPROVE` or `REJECT` gets one clarification reply.
+
+## How it is built
+
+```mermaid
+flowchart LR
+  Gmail[(Gmail)] -- poll every 30 s --> Poller
+  Poller -- new email --> WF[Email workflow]
+  Poller -- APPROVE / REJECT --> WF
+  subgraph Worker
+    Poller
+    WF --> S1[parse + signals]
+    S1 --> S2[[classify: model call]]
+    S2 --> S3[guardrails + policy]
+    S3 --> S4[labels + automatic actions]
+    S3 --> S5[approval request]
+    S5 -. waits .-> S6[re-check + execute]
+    S4 --> S7[audit entry]
+    S6 --> S7
+  end
+  S2 --- LLM[(Model provider)]
+  S6 --- Cal[(Google Calendar)]
+  S7 --- PG[(PostgreSQL)]
+  Dashboard --- PG
+  WF --- Temporal[(Temporal + UI)]
+```
+
+| Part | Choice | Why |
+|---|---|---|
+| Control flow | A fixed workflow; the model is called at most twice per email | The steps are known in advance, and an assistant that reads mail from strangers must not let that mail choose its actions |
+| Durable execution | Temporal (server, UI, Python SDK) | Crash-resume, retries, the multi-day approval wait and a trace per email without custom code |
+| Storage | PostgreSQL, one container shared with Temporal | Audit trail, action ledger, approvals, circuit breaker state; uniqueness constraints give exactly-once directly |
+| Model access | One small interface with adapters for Anthropic, OpenAI and Azure OpenAI | Swapping the provider is a change of three environment variables |
+| Mail and calendar | Gmail API (polling) and Google Calendar API | Polling needs no public address; push delivery is the growth path |
+| Dashboard | FastAPI, server-rendered, read-only | Light, no build step, nothing to approve by click |
+
+The reasoning behind each choice is in [DESIGN.md](DESIGN.md).
+
+### Email is untrusted input
+
+A stranger writes the email, so the design assumes it may contain instructions aimed at the
+assistant. An email can change at most its own label:
+
+- The model only fills fixed fields (a label from a list, flags, extracted times). It never
+  picks an action, a recipient or a tool; code does.
+- Recipients come from code: the sender of the original email, or the configured manager.
+- Text written by the model is never sent without the manager's approval. Automatic replies are
+  fixed templates in English and German.
+- Links are never opened and attachments are never read.
+- Deterministic checks run before the model: bulk headers, Gmail's authentication results,
+  a Reply-To on another domain, links whose text and target disagree or that point to a bare
+  IP address or a look-alike host. A message with phishing signals gets no reply at all.
+- No injection-detector library is used. The rules above hold even when the model is fooled,
+  which a detector cannot promise. Injection attempts are part of the eval sets.
+
+### Reliability
+
+- **Resume:** each email is one workflow, named after the Gmail message id. A stopped worker
+  continues where it was, including a wait for approval.
+- **Exactly once:** every send, label change and booking goes through a ledger with a
+  uniqueness constraint; a send is looked up in Gmail before it is ever repeated.
+- **Retries:** exponential backoff for up to an hour per step, then one fresh hour, then the
+  email is labelled `NeedsReview` with the error in its audit entry.
+- **Circuit breakers** for Gmail, Calendar and each model endpoint, with their state in
+  PostgreSQL so that all workers share it.
+- **Failover:** an optional second model endpoint (`LLM_FALLBACK_*`) takes over when the first
+  is down, refuses the key, or is out of quota.
+- **Several workers:** `make up SCALE=3`. One poll runs at a time, and a database lock keeps two
+  workers from booking the same slot.
+- **No reply loops:** the assistant never answers its own mail, automatic mail or mailing
+  lists; it sends one automatic reply per thread and at most 10 per sender a day.
+
+Details: [docs/workflow.md](docs/workflow.md), [docs/resilience.md](docs/resilience.md),
+[docs/operations.md](docs/operations.md).
+
+## Configuration
+
+Everything is set through environment variables; [.env.example](.env.example) lists and
+explains all of them. No credential is in the image or the repository.
+
+**Changing the model provider**
+
+| Provider | Set |
+|---|---|
+| Anthropic | `LLM_PROVIDER=anthropic`, `LLM_MODEL` (for example `claude-sonnet-5-6`), `ANTHROPIC_API_KEY` |
+| OpenAI | `LLM_PROVIDER=openai`, `LLM_MODEL`, `OPENAI_API_KEY` |
+| Azure OpenAI | `LLM_PROVIDER=azure_openai`, `LLM_MODEL` = the deployment name, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`; `AZURE_OPENAI_API_VERSION` only for older resources |
+
+The model must support structured output with a JSON schema. After a change, `make up` applies
+it, and `docker compose exec worker python -m assistant.worker --check --llm` sends one small
+test request.
+
+**Changing the policy**
+
+| Setting | Effect |
+|---|---|
+| `REQUIRE_APPROVAL_FOR_ALL_SENDS=true` | every reply waits for approval, including the template ones |
+| `SALES_DECLINE_MODE`, `AUTO_REPLY_MODE` | `auto` or `approval` for the sales decline and for the courtesy replies |
+| `WORKING_HOURS_START`, `WORKING_HOURS_END`, `WORKING_DAYS`, `MANAGER_TIMEZONE` | when meetings may be booked |
+| `APPROVAL_REMINDER_HOURS`, `APPROVAL_EXPIRY_HOURS` | the approval wait |
+
+## How well it classifies
+
+Measured on 92 hand-written emails and on a blind set of 20 written by a tester who could not
+see the prompts. Full record and its limits: [evals/REPORT.md](evals/REPORT.md).
+
+| Set | Model tier | Labels correct | Never-events |
+|---|---|---|---|
+| Main, 92 emails, three runs | Sonnet | 92/92 in every run | 0 |
+| Blind, 20 emails | Sonnet | 20/20 | 0 |
+| Blind, 20 emails | Haiku | 20/20 | 0 |
+
+A never-event is a send or booking without the required approval, a reply to phishing, or
+`URGENT` on spam.
+
+These runs were made without a paid API: the exact prompts were answered from files by
+subagents of the named tier, which is close to, but not the same as, a direct API call. No
+OpenAI or Azure OpenAI model has been measured. `make eval` runs the same sets against the model
+configured in `.env`.
+
+## Tests
+
+```bash
+make install
+make test-db-up     # a throwaway PostgreSQL for the store tests
+make check          # lint, types and more than 5,000 tests
+```
+
+The suite covers the decision rules, the parser against hostile input, both model adapters
+against faked provider responses, the workflows on Temporal's test server (including crash, duplicate
+delivery, approval timeout and a slot taken between proposal and approval), the store and the
+circuit breakers on a real PostgreSQL, and a replay test that fails when a workflow change would
+break running workflows.
+
+## How the task was read
+
+The task leaves a few points open. These are the readings built in, each changeable by a
+setting where one is named:
+
+- **Automatic replies and "approval before any send".** The scenario table makes the sales
+  decline automatic, and another line asks for approval before any send. The table is the
+  default; `REQUIRE_APPROVAL_FOR_ALL_SENDS=true` gives the strict reading.
+- **"Flag + notify manager: approval required"** for an urgent internal message. The assistant
+  stars the email and notifies the manager at once, because a notice that waits for approval
+  defeats its purpose. What waits is the acknowledgement to the sender.
+- **`SPAM` as a label.** Gmail reserves that name, so spam goes to Gmail's own Spam folder.
+- **"Flag"** is Gmail's star.
+- **An urgent message from outside** has no row in the table. The manager is notified, and the
+  sender gets nothing automatic.
+
+## Known limits
+
+- **It adds calendar events and cannot move or cancel one.** A request to move an existing
+  meeting is handled as a new request: the manager sees the proposal and decides.
+- **One host.** The stack runs on one machine without high availability. The growth path is a
+  managed Temporal, a managed PostgreSQL and Gmail push delivery.
+- **The dashboard and the Temporal UI have no login.** They are bound to localhost. The
+  Temporal history holds the trimmed email text, drafts and approval tokens.
+- **Attachments are not read.** An invoice that is only an attachment is recognised from the
+  email around it.
+- **A long outage ends in manual review.** Time without a running worker counts toward a step's
+  retry budget; after two budgets the email is labelled `NeedsReview`.
+- **A send that could not be confirmed** after a timeout is recorded as failed and is not
+  repeated blindly.
+- **Measured without a paid API**, as described above.
+
+## Deliberately not built
+
+An agent loop or multi-agent framework, retrieval or a vector store, approval buttons in the
+dashboard, attachment parsing, Gmail push delivery, Kubernetes, a separate model-tracing stack,
+and the optional MCP server. Each would add moving parts without helping the scenarios in the
+task.
+
+## Repository
+
+| Path | What it holds |
+|---|---|
+| `src/assistant/domain/` | labels, policy, guardrails, reply templates, approval text |
+| `src/assistant/mail/` | email parsing and the deterministic signals |
+| `src/assistant/llm/` | prompts, the answer schema, the provider adapters |
+| `src/assistant/google/` | Gmail and Calendar adapters, the sign-in helper |
+| `src/assistant/scheduling/` | the slot finder |
+| `src/assistant/store/` | PostgreSQL store and migrations |
+| `src/assistant/workflows/` | the email workflow, the poller, routing, activities |
+| `src/assistant/dashboard/` | the read-only dashboard |
+| `src/assistant/worker.py` | the worker process |
+| `evals/` | the labelled sets, the grader, the runner, the report |
+| `tests/` | unit, workflow, integration and stack tests |
+| `docs/` | running, operations, workflow, resilience |
+
+Privacy note: [PRIVACY.md](PRIVACY.md).
