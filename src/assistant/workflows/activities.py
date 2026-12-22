@@ -47,6 +47,7 @@ from assistant.ports import (
     PermanentError,
 )
 from assistant.resilience.retries import activity_retry_budget, activity_retry_policy
+from assistant.shown_text import cleaner, shown_address
 from assistant.store.rules import storable_time
 from assistant.workflows.side_effects import SideEffects
 from assistant.workflows.steps import ERROR_CHARS, MessageDeletedError, Steps
@@ -99,6 +100,10 @@ class Fetched(BaseModel):
 
     email: Email
     signals: Signals
+    # For the run's card in the Temporal UI, cleaned here because a workflow knows no settings and
+    # so none of the secrets to hide. Empty in a history from before there were cards.
+    shown_sender: str = ""
+    shown_subject: str = ""
 
 
 # --------------------------------------------------------------------------- activities
@@ -113,6 +118,7 @@ class Activities:
         self._calendar_lock = ids.calendar_lock(deps.settings.google_calendar_id)
         self._steps = Steps(deps.settings, deps.jitter)
         self._effects = SideEffects(deps.store, deps.gmail)
+        self._clean = cleaner(deps.settings)
 
     def all(self) -> list[Callable[..., Any]]:
         """Every activity, for the worker."""
@@ -157,6 +163,8 @@ class Activities:
             return Fetched(
                 email=trim_email(email),
                 signals=signals.model_copy(update={"suspicious_links": findings}),
+                shown_sender=shown_address(email.from_address, self._clean),
+                shown_subject=self._clean(email.subject),
             )
 
     @activity.defn
@@ -168,9 +176,11 @@ class Activities:
                 email = await self._deps.gmail.get_message(message_id)
             except NotFoundError:
                 return None
-            return await decisions.classify(
+            classified = await decisions.classify(
                 email, signals, llm=self._deps.llm, settings=self._settings
             )
+            shown = self._clean(classified.classification.summary)
+            return classified.model_copy(update={"shown_summary": shown})
 
     @activity.defn
     async def decide(

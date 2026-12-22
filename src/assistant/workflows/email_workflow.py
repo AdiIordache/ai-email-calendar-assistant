@@ -12,6 +12,7 @@ import json
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from datetime import datetime, timedelta
+from enum import StrEnum
 from typing import Any
 
 from temporalio import workflow
@@ -42,6 +43,7 @@ with workflow.unsafe.imports_passed_through():
         OFFERED_TIME_TAKEN,
         REQUEST_WITHDRAWN,
     )
+    from assistant.pipeline.run_card import RunState, run_card
     from assistant.workflows.activities import (
         Activities,
         Fetched,
@@ -58,6 +60,7 @@ with workflow.unsafe.imports_passed_through():
         EmailWorkflowStatus,
     )
     from assistant.workflows.steps import MESSAGE_DELETED, application_error, failure_reason
+    from assistant.workflows.tags import RunTags
 
 _NOT_REACHED = "not reached: an earlier step failed"
 # The step kept failing until its time or its attempts were used up; it was not refused.
@@ -87,12 +90,18 @@ class EmailWorkflow:
         self._held_back: list[str] = []  # reasons found while carrying out the plan
         self._retried_steps: list[str] = []  # steps that needed a second retry budget
         self._decisions: list[ApprovalDecision] = []  # every signal, in arrival order
+        self._summary = ""  # the model's, cleaned to be shown
+        self._error: str | None = None  # why the run could not go on
+        self._note: str | None = None
+        self._tagged = False
+        self._tags = RunTags()  # what the run's search attributes say
 
     # ----------------------------------------------------------------- outside interface
 
     @workflow.run
     async def run(self, start: EmailWorkflowInput) -> EmailWorkflowResult:
         self._message_id = start.message_id
+        self._tagged = start.tagged
         try:
             outcome = await self._handle()
         except (ActivityError, _StepFailed) as error:
@@ -103,6 +112,7 @@ class EmailWorkflow:
             else:
                 outcome = await self._end_failed(_reason(error))
         self._stage = "done"
+        self._show(outcome)
         return EmailWorkflowResult(message_id=self._message_id, outcome=outcome)
 
     @workflow.signal(name=APPROVAL_SIGNAL)
@@ -126,11 +136,13 @@ class EmailWorkflow:
         self._fetched = await self._io(Activities.fetch_and_analyse, self._message_id)
         if self._fetched is None:
             return await self._end_deleted()
+        self._show()
         email, signals = self._fetched.email, self._fetched.signals
         classified = await self._model(Activities.classify, self._message_id, signals)
         if classified is None:
             return await self._end_deleted()
         self._usage.append(classified.usage)
+        self._summary = classified.shown_summary
         decided = await self._io(Activities.decide, email, signals, classified.classification)
         self._decided = decided
         self._records = [
@@ -139,6 +151,7 @@ class EmailWorkflow:
         ]
 
         self._stage = "acting"
+        self._show()
         for index, action in self._actions(ApprovalMode.AUTO):
             await self._perform(index, self._automatic(action, self._fetched, decided))
         if decided.plan.gated():
@@ -163,7 +176,9 @@ class EmailWorkflow:
                 | ActionType.MOVE_TO_SPAM
                 | ActionType.STAR
             ):
-                await self._io(Activities.change_labels, self._message_id, action)
+                await self._io(
+                    Activities.change_labels, self._message_id, action, title=action.type
+                )
             case _:  # the policy never plans it; refused here so it can never run ungated
                 raise _StepFailed(f"{action.type.value} cannot run without approval")
         return None
@@ -185,6 +200,7 @@ class EmailWorkflow:
         await self._io(ApprovalActivities.send_approval_request, request, fetched.email, decided)
         self._stage = "awaiting_approval"
         self._mark_gated(ActionStatus.PENDING_APPROVAL)
+        self._show(Outcome.AWAITING_APPROVAL)
         # The request is out: an audit entry that cannot be written must not lose the answer.
         await self._best_effort(self._audit(Outcome.AWAITING_APPROVAL))
         expires_at = prepared_at + (request.expires_at - request.created_at)
@@ -204,9 +220,14 @@ class EmailWorkflow:
         self._status = wanted
         # The store's answer is the one that counts: a decision is recorded once.
         self._status = await self._io(
-            ApprovalActivities.record_decision, request.request_id, wanted, decided_at
+            ApprovalActivities.record_decision,
+            request.request_id,
+            wanted,
+            decided_at,
+            title=wanted,
         )
         self._mark_gated(ActionStatus(self._status.value))
+        self._show()
         if self._status is ApprovalStatus.APPROVED:
             self._stage = "executing_approved"
             await self._execute(request, fetched, decided)
@@ -287,7 +308,12 @@ class EmailWorkflow:
         assert self._fetched is not None
         gated = [r for r in self._records if r.mode is ApprovalMode.APPROVAL]
         await self._io(
-            ApprovalActivities.send_notice, request.request_id, self._fetched.email, kind, gated
+            ApprovalActivities.send_notice,
+            request.request_id,
+            self._fetched.email,
+            kind,
+            gated,
+            title=kind,
         )
 
     # ----------------------------------------------------------------- endings
@@ -297,11 +323,13 @@ class EmailWorkflow:
         return Outcome.NEEDS_REVIEW if plan_needs_review(decided.plan) else Outcome.COMPLETED
 
     async def _end_deleted(self) -> Outcome:
-        return await self._end(Outcome.COMPLETED, note=_DELETED_NOTE)
+        self._note = _DELETED_NOTE
+        return await self._end(Outcome.COMPLETED)
 
     async def _end_failed(self, reason: str) -> Outcome:
         """Hand the message to the manager. Each step here is best effort: a second failure
         must not hide the first, nor keep the run alive."""
+        self._error = reason
         for index, record in enumerate(self._records):
             if record.status in (ActionStatus.PENDING_APPROVAL, ActionStatus.APPROVED):
                 self._mark(index, ActionStatus.SKIPPED, _NOT_REACHED)
@@ -316,22 +344,24 @@ class EmailWorkflow:
                 request.request_id,
                 ApprovalStatus.EXPIRED,
                 workflow.now(),
+                title=ApprovalStatus.EXPIRED,
             )
             if await self._best_effort(closed):
                 self._held_back.append(REQUEST_WITHDRAWN)
                 await self._best_effort(self._notice(request, NoticeKind.WITHDRAWN))
+            self._status = ApprovalStatus.EXPIRED
         marked = await self._best_effort(self._io(Activities.mark_needs_review, self._message_id))
         outcome = Outcome.NEEDS_REVIEW if marked else Outcome.FAILED
-        return await self._end(outcome, error=reason, marked=marked)
+        return await self._end(outcome, marked=marked)
 
-    async def _end(self, outcome: Outcome, **details: Any) -> Outcome:
+    async def _end(self, outcome: Outcome, *, marked: bool = False) -> Outcome:
         """The final audit entry. Without it nobody would see the result, so the run then
         counts as failed; the reason is in the history."""
-        written = await self._best_effort(self._audit(outcome, **details))
+        written = await self._best_effort(self._audit(outcome, marked=marked))
         return outcome if written else Outcome.FAILED
 
-    async def _audit(self, outcome: Outcome, **details: Any) -> None:
-        """Write the audit entry; ``details`` are further fields of ``AuditInput``."""
+    async def _audit(self, outcome: Outcome, *, marked: bool = False) -> None:
+        """Write the audit entry. ``marked``: the message got the NeedsReview label."""
         entry = AuditInput(
             message_id=self._message_id,
             email=self._fetched.email if self._fetched else None,
@@ -341,9 +371,51 @@ class EmailWorkflow:
             outcome=outcome,
             held_back=self._held_back,
             retried_steps=self._retried_steps,
-            **details,
+            error=self._error,
+            note=self._note,
+            marked=marked,
         )
-        await self._io(Activities.write_audit, entry)
+        await self._io(Activities.write_audit, entry, title=outcome)
+
+    # ----------------------------------------------------------------- what Temporal shows
+
+    def _show(self, outcome: Outcome | None = None) -> None:
+        """Bring the run's details card and its search attributes up to date; no outcome means in
+        progress. The card is no part of the history: the UI asks a worker for it."""
+        try:
+            workflow.set_current_details(run_card(self._state(outcome)))
+        except Exception as error:  # a bug in the card must not stop the run
+            self._log("run_card_failed", error=type(error).__name__)
+        if self._tagged:  # else the namespace lacks the attributes
+            decision = self._decided.decision if self._decided else None
+            tags = RunTags(
+                category=decision.primary_label if decision else None,
+                outcome=outcome,
+                approval=self._status if self._request else None,
+                urgent=decision.urgent if decision else False,
+            )
+            workflow.upsert_search_attributes(tags.changes_since(self._tags))
+            self._tags = tags
+
+    def _state(self, outcome: Outcome | None) -> RunState:
+        """What the card shows."""
+        fetched, decided, request = self._fetched, self._decided, self._request
+        return RunState(
+            sender=fetched.shown_sender if fetched else "",
+            subject=fetched.shown_subject if fetched else "",
+            label=decided.decision.primary_label.value if decided else None,
+            urgent=decided.decision.urgent if decided else False,
+            summary=self._summary,
+            actions=self._records,
+            approval=self._status if request else None,
+            asked_at=request.created_at if request else None,
+            expires_at=request.expires_at if request else None,
+            outcome=outcome,
+            error=self._error,
+            reasons=[*(decided.held_back if decided else []), *self._held_back],
+            note=self._note or "",
+            usage=self._usage,
+        )
 
     # ----------------------------------------------------------------- bookkeeping
 
@@ -378,6 +450,7 @@ class EmailWorkflow:
         else:
             self._held_back.append(held_back)
             self._mark(index, ActionStatus.SKIPPED, held_back)
+        self._show()
 
     async def _best_effort(self, step: Awaitable[Any]) -> bool:
         """Whether the step succeeded; its failure is logged and stays in the history."""
@@ -396,9 +469,12 @@ class EmailWorkflow:
 
     # ----------------------------------------------------------------- calling activities
 
-    async def _io[T](self, method: Callable[..., Awaitable[T]], *args: Any) -> T:
-        """A step against Gmail, the calendar or the store."""
-        return await self._activity(method, args, self._options.io_timeout)
+    async def _io[T](
+        self, method: Callable[..., Awaitable[T]], *args: Any, title: StrEnum | None = None
+    ) -> T:
+        """A step against Gmail, the calendar or the store. ``title`` tells the uses of one step
+        apart in the timeline of the UI: a member of an enum, so never text from an email."""
+        return await self._activity(method, args, self._options.io_timeout, title=title)
 
     async def _model[T](self, method: Callable[..., Awaitable[T]], *args: Any) -> T:
         """A step with a model call: longer, with heartbeats for the development bridge."""
@@ -411,6 +487,8 @@ class EmailWorkflow:
         args: Sequence[Any],
         attempt_limit: timedelta,
         heartbeat: timedelta | None = None,
+        *,
+        title: StrEnum | None = None,
     ) -> T:
         """Run one step within its retry budget. A step that used it up gets one more, once: an
         outage or a stop of the workers can outlast the first without the email being at fault."""
@@ -423,6 +501,7 @@ class EmailWorkflow:
                 schedule_to_close_timeout=self._options.budget,
                 heartbeat_timeout=heartbeat,
                 retry_policy=self._options.retry,
+                summary=title.value.replace("_", " ") if title else None,
             )
 
         try:

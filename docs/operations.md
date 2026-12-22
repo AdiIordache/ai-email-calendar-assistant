@@ -75,7 +75,7 @@ calendar. Like every call, its calls to Google and the model count in the circui
 | `configuration` | every required variable is set and valid |
 | `secrets` | only shown, as a `warning`, when a password or key is too weak to be hidden in log text; names the variable |
 | `database` | PostgreSQL answers and every migration is applied |
-| `temporal` | the server answers and the namespace exists |
+| `temporal` | the server answers and the namespace exists; `warning` when the namespace lacks a search attribute (see "Finding runs in Temporal"), with the command that creates it |
 | `gmail` | the signed-in account is `GMAIL_ADDRESS` |
 | `calendar` | the calendar can be read; `warning` when its time zone is not `MANAGER_TIMEZONE` |
 | `model`, `fallback model` | only with `--check --llm`: each endpoint answered one tiny request |
@@ -94,6 +94,7 @@ from WARNING on whatever it says, because at DEBUG they write whole prompts.
 | `worker_started`, `worker_stopping`, `worker_stopped` | the life of the process |
 | `circuit_due_after_restart` | at the start: `dependency` was refused for a key or sign-in and is tried again at once |
 | `weak_secrets` (WARNING) | at the start: these variables hold a secret shorter than 8 characters or the one from `.env.example`. Log lines hide it in URLs and behind names such as `password=`, not as a word in a text |
+| `runs_not_tagged` (WARNING) | at the start: the Temporal namespace lacks a search attribute, or does not say which it has, so runs are started without them; `problem` says what to do. See "Finding runs in Temporal" |
 | `worker_failed` (CRITICAL) | the worker could not start or broke; `error` says why |
 | `poll_completed` | one finished poll, see below |
 | `list_new`, `route_message`, `save_cursor`, `give_up_on`, `record_failure` | one attempt of a step of the poll |
@@ -103,6 +104,7 @@ from WARNING on whatever it says, because at DEBUG they write whole prompts.
 | `auto_reply_lookup_refused` (WARNING) | the store refused the sender's address as too long, so the sender gets no automatic reply |
 | `step_retry_budget_renewed` (WARNING) | a step ran out of its retry time or attempts and got its second budget |
 | `step_given_up` (WARNING) | a step the run can do without (a notice, the `NeedsReview` label, the audit entry) failed for good |
+| `run_card_failed` (WARNING) | a bug: the details card of a run could not be written. The run itself goes on |
 | `already_handled` | the message had a workflow before, so none was started |
 | `failure_not_recorded` (ERROR) | a message could not be routed and the store refused its id: look for it in Gmail |
 | `circuit_changed` | a circuit breaker opened, half-opened or closed: `dependency`, `old`, `new`, `reason`. ERROR when the reason is `endpoint_error`, because only a person can repair that |
@@ -153,8 +155,8 @@ obeyed nor answered.
 process is alive; the container's health check asks it. It has no login and no published port, and
 answers only when the request names `worker`, this machine or its own address.
 
-There is no metrics endpoint, since nothing here would read one (`DESIGN.md`, 5.4). What a counter would show is in the
-log lines above: polls in `poll_completed`, failed steps in the step lines whose `outcome` is not
+There is no metrics endpoint, since nothing here would read one (`DESIGN.md`, 5.4). What a counter
+would show is in the log lines above: polls in `poll_completed`, failed steps in the step lines whose `outcome` is not
 `ok`, changes to the fallback model in `model_failover`, circuits in `circuit_changed`.
 
 ## Service levels
@@ -188,11 +190,73 @@ the next try: "A circuit is open", below.
 Text from emails is cleaned before it is printed, and tokens are hidden. The report shows senders and
 subjects, so treat its output like the mail itself.
 
+## Finding runs in Temporal
+
+Every email has one run, `EmailWorkflow`, with the id `email-<Gmail message id>`. Four search attributes
+say what became of it. Other agents on the same Temporal server can use the same names.
+
+| Attribute | Type | Values |
+|---|---|---|
+| `AgentCategory` | Keyword | the label: `MEETING_REQUEST`, `TASK`, `INFO_ONLY`, `SALES_OUTREACH`, `MARKETING`, `SPAM`; `none` before there is one, or when the run ended without |
+| `AgentOutcome` | Keyword | `in_progress`, `awaiting_approval`, then `completed`, `needs_review` or `failed` |
+| `AgentApproval` | Keyword | `none` (the manager was not asked), `pending`, `approved`, `rejected`, `expired` (no answer in time, or the request was withdrawn) |
+| `AgentUrgent` | Bool | whether the email is urgent |
+
+Paste a filter into the list of workflows in the UI (the `</>` button of the filter bar), and save it as
+a view if you need it often:
+
+- what needs a person: `AgentOutcome="needs_review" OR AgentOutcome="failed"`
+- what waits for the manager: `AgentApproval="pending" AND ExecutionStatus="Running"`
+- urgent meeting requests of a week: `AgentUrgent=true AND AgentCategory="MEETING_REQUEST" AND StartTime > "2026-12-15T00:00:00Z"`
+
+A run that somebody terminates or cancels keeps its last values; that is what `ExecutionStatus` is for.
+Two kinds of mail have no run and so are not here: mail that Gmail itself filed as spam, and messages
+that could not be routed. The audit trail has them.
+
+Counting on the command line:
+
+```sh
+docker compose run --rm --no-deps --entrypoint sh temporal-namespace -c '
+  temporal workflow count --address "$(getent hosts temporal | cut -d" " -f1):7233" \
+    --namespace "$DEFAULT_NAMESPACE" --query "AgentOutcome=\"needs_review\""'
+```
+
+(The IP address, because on some Docker setups the command does not get along with the name.)
+
+Temporal counts and filters. It computes no rates or percentiles, and it groups a count by
+`ExecutionStatus` only: count once per value. For error rates and latencies use `make report`.
+
+**The card of a run.** Open a run, then the tab "User Metadata". The summary names the sender and the
+subject. "Current Details" shows sender, subject, label, the model's summary, each action (automatic, or
+only with approval) and its status, the approval, the outcome with the error or why something was held
+back, and the model calls with tokens and time. A worker must be running: the UI asks it for the card,
+also for a finished run. Text from the email is cleaned: secrets and approval tokens are hidden, web
+addresses are replaced by `[link]`, invisible characters are removed, long text is cut, and markdown or
+HTML in it does nothing. The email's body and the draft are not on the card, but they are in the event
+history. In the timeline, repeated steps carry a title, such as `change_labels • archive`.
+
+**A namespace without the attributes** (Temporal Cloud, a server of your own). `make up` creates them.
+Elsewhere create them once, then restart the workers:
+
+```sh
+temporal operator search-attribute create --namespace <name> --name AgentCategory --type Keyword
+temporal operator search-attribute create --namespace <name> --name AgentOutcome --type Keyword
+temporal operator search-attribute create --namespace <name> --name AgentApproval --type Keyword
+temporal operator search-attribute create --namespace <name> --name AgentUrgent --type Bool
+```
+
+(Temporal Cloud has its own page and tool for this.) A worker looks once, when it starts. When one is
+missing or of another type, or the server does not answer the question, it logs `runs_not_tagged` and
+works as usual: its runs have the card but no attributes. Runs started before the change stay as they
+are. Do not remove an attribute while workers run: their open runs would be stuck until it is back. With
+PostgreSQL a namespace holds at most 10 Keyword and 3 Bool attributes, shared by all agents in it.
+
 ## What to do when
 
 **An email is labelled `NeedsReview`.** Open its run in the Temporal UI
-("Finding runs in Temporal"): it says why. `make report` lists which actions were done. Do what is missing by hand, then remove the label. The assistant does not take
-the email up again.
+("Finding runs in Temporal"): its card says why, and which actions were done. Do what is
+missing by hand, then remove the label. The assistant does not take the email up again. An email
+without a run has only its line in `make report`.
 
 **An approval seems stuck.** `make report` shows `approval: pending` at the email, and how
 long the oldest request has waited.
@@ -282,8 +346,9 @@ Text pasted from an old email in another character set than UTF-8 can reach the 
 
 ## Private data
 
-The Temporal history holds the trimmed email, the draft and the approval token of every run, for
-`TEMPORAL_RETENTION_DAYS` (30) after the run finished; then Temporal deletes it. Whoever can open the Temporal UI can read them. The UI
+The Temporal history holds the trimmed email (sender, subject, text), the model's summary, the draft
+and the approval token of every run, for `TEMPORAL_RETENTION_DAYS` (30) after the run finished; then
+Temporal deletes it. Whoever can open the Temporal UI can read them. The UI
 has no login: compose binds it to localhost, and in the cloud it is reached through a tunnel. The
 optional MCP server has no login either; it
 shows senders, subjects and summaries to every program on the machine that asks.

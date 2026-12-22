@@ -28,8 +28,10 @@ Then send an email to the inbox. It is handled within about a minute.
 
 **See what happened:**
 
-- **The Temporal UI**, http://localhost:8080 (`make up` prints the address): one run per email, step by
-  step. "Finding runs in Temporal" in [docs/operations.md](docs/operations.md) tells how to find one.
+- **The Temporal UI**, http://localhost:8080 (`make up` prints the address): one run per email,
+  with a readable card of what was decided and done, and the trace of every step. Filter the list by
+  label, outcome, approval and urgency: [docs/operations.md](docs/operations.md), "Finding runs in
+  Temporal".
 - **`make report`** prints in the terminal what Temporal cannot compute: the recent emails with label,
   actions and outcome; the service levels (error rate, handling time, approval wait, model latency);
   and the state of the connections. `make report ARGS="--json"` prints the same for a program.

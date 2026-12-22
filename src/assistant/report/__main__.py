@@ -20,12 +20,12 @@ from pydantic import ValidationError
 from assistant.config import Settings, setting_problems
 from assistant.domain.models import ApprovalStatus
 from assistant.monitoring.service_levels import WINDOW_HOURS, Records
-from assistant.monitoring.text import cleaner
 from assistant.monitoring.totals import WINDOW
 from assistant.ports import PermanentError, Store, TransientError
 from assistant.report.content import Section, build_report, to_json
 from assistant.report.text import render
 from assistant.resilience.rules import BreakerStatus
+from assistant.shown_text import cleaner
 from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import PostgresStore, create_pool
 

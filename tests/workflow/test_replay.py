@@ -7,6 +7,7 @@ recorded, and every run waiting for an approval would get stuck. See docs/workfl
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -19,19 +20,31 @@ from assistant.workflows.contracts import EMAIL_WORKFLOW, EmailWorkflowInput
 from assistant.workflows.email_workflow import EmailWorkflow
 from assistant.workflows.poll_workflow import PollInboxWorkflow
 
-from .record_history import HISTORY, POLL_HISTORY
+from .record_history import HISTORY, POLL_HISTORY, TAGGED_HISTORY
 
 pytestmark = pytest.mark.workflow
 
 
-def _history() -> WorkflowHistory:
-    return WorkflowHistory.from_json("email-recorded", HISTORY.read_text(encoding="utf-8"))
+def _history(path: Path = HISTORY) -> WorkflowHistory:
+    return WorkflowHistory.from_json("email-recorded", path.read_text(encoding="utf-8"))
 
 
-async def test_the_recorded_run_replays() -> None:
+@pytest.mark.parametrize("path", [HISTORY, TAGGED_HISTORY], ids=["untagged", "tagged"])
+async def test_the_recorded_run_replays(path: Path) -> None:
     replayer = Replayer(workflows=[EmailWorkflow], data_converter=pydantic_data_converter)
 
-    await replayer.replay_workflow(_history())
+    await replayer.replay_workflow(_history(path))
+
+
+def test_one_recorded_run_sets_search_attributes_and_the_other_does_not() -> None:
+    """The first is from before a run could: its input has no field that asks for them."""
+
+    def upserts(path: Path) -> int:
+        kinds = [event["eventType"] for event in json.loads(path.read_text())["events"]]
+        return kinds.count("EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES")
+
+    assert upserts(HISTORY) == 0
+    assert upserts(TAGGED_HISTORY) == 4
 
 
 def test_the_recorded_run_covers_the_reminder_and_the_approval() -> None:

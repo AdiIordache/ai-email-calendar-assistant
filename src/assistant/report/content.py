@@ -22,9 +22,9 @@ from assistant.domain.models import (
     PrimaryLabel,
 )
 from assistant.monitoring.service_levels import Records, ServiceLevels, service_levels
-from assistant.monitoring.text import Clean, clean_address
 from assistant.monitoring.totals import is_urgent, primary_label, received
 from assistant.resilience.rules import CIRCUITS, BreakerMode, BreakerStatus, CircuitState
+from assistant.shown_text import Clean, shown_address
 
 # Letters and marks that Unicode does not call hidden, but that show nothing: Hangul fillers, the
 # empty Braille cell, joiners of single scripts, and code points reserved for invisible use.
@@ -122,7 +122,7 @@ def _email(entry: AuditEntry, request: ApprovalRequest | None, clean: Clean) -> 
     return Email(
         message_id=entry.message_id,
         received_at=received(entry),
-        sender=clean_address(entry.from_address, clean),
+        sender=shown_address(entry.from_address, clean),
         subject=clean(entry.subject),
         label=primary_label(entry),
         urgent=is_urgent(entry),

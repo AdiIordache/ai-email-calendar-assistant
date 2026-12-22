@@ -1,5 +1,6 @@
 """``deploy/temporal/create-namespace.sh`` against a fake ``temporal`` command: the namespace
-ends up with the configured retention, whether it is new or existed before."""
+ends up with the configured retention and the search attributes, whether it is new or existed
+before."""
 
 from __future__ import annotations
 
@@ -11,11 +12,14 @@ from pathlib import Path
 
 import pytest
 
+from assistant.workflows.tags import ATTRIBUTES
+
 ROOT = Path(__file__).parents[2]
 SCRIPT = ROOT / "deploy" / "temporal" / "create-namespace.sh"
 DAY = 24 * 3600
 
-# Keeps the namespace's retention in a file and answers ``describe -o json`` as the 1.33 CLI does.
+# Keeps the namespace's retention and its search attributes in files, and answers as the CLI of
+# admin-tools 1.33 does: ``describe -o json``, and the creation of an attribute that exists.
 _FAKE = f"""#!{sys.executable}
 import json, os, sys
 from pathlib import Path
@@ -34,6 +38,15 @@ if command == ["namespace", "describe"]:
         sys.exit("Error: unable to describe namespace: not found")
     config = {{"workflowExecutionRetentionTtl": stored.read_text() + "s", "badBinaries": {{}}}}
     print(json.dumps({{"namespaceInfo": {{"name": "default"}}, "config": config}}, indent=2))
+elif command == ["search-attribute", "create"]:
+    if not stored.exists():
+        sys.exit("Error: namespace not found")
+    file = home / "attributes"
+    attributes = json.loads(file.read_text()) if file.exists() else {{}}
+    name, kind = args[args.index("--name") + 1], args[args.index("--type") + 1]
+    if attributes.setdefault(name, kind) != kind:
+        sys.exit(f"Error: search attribute {{name}} already exists and has different type")
+    file.write_text(json.dumps(attributes))
 elif command[0] == "namespace":
     days = args[args.index("--retention") + 1] if "--retention" in args else "3d"
     stored.write_text(str(int(days.removesuffix("d")) * {DAY}))
@@ -65,6 +78,9 @@ class FakeTemporal:
     def exists_with(self, days: int) -> None:
         (self.home / "retention").write_text(str(days * DAY))
 
+    def has_attribute(self, name: str, kind: str) -> None:
+        (self.home / "attributes").write_text(json.dumps({name: kind}))
+
     def breaks(self, command: str, times: int) -> None:
         (self.home / f"broken-{command}").write_text(str(times))
 
@@ -77,9 +93,14 @@ class FakeTemporal:
         log = self.home / "calls"
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
+    @property
+    def attributes(self) -> dict[str, str]:
+        file = self.home / "attributes"
+        return json.loads(file.read_text()) if file.exists() else {}
+
     def changes(self) -> list[list[str]]:
-        """The calls that create or update."""
-        return [call for call in self.calls if call[2] in ("create", "update")]
+        """The calls that create or update the namespace."""
+        return [c for c in self.calls if c[1] == "namespace" and c[2] in ("create", "update")]
 
 
 @pytest.fixture
@@ -168,3 +189,65 @@ def test_the_limits_themselves_are_accepted(temporal: FakeTemporal, value: str) 
     assert temporal.run(TEMPORAL_RETENTION_DAYS=value).returncode == 0
 
     assert temporal.retention_days == int(value)
+
+
+# --------------------------------------------------------------------------- search attributes
+
+
+@pytest.mark.parametrize("before", [None, 3, 30])
+def test_the_namespace_gets_exactly_the_attributes_the_runs_set(
+    temporal: FakeTemporal, before: int | None
+) -> None:
+    if before is not None:
+        temporal.exists_with(before)
+
+    result = temporal.run(DEFAULT_NAMESPACE="mail")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert temporal.attributes == ATTRIBUTES
+    created = [call for call in temporal.calls if call[1] == "search-attribute"]
+    assert {call[call.index("-n") + 1] for call in created} == {"mail"}
+
+
+def test_the_attributes_fit_into_a_namespace_on_postgresql() -> None:
+    kinds = list(ATTRIBUTES.values())
+    assert kinds.count("Keyword") <= 10
+    assert kinds.count("Bool") <= 3
+    assert set(kinds) == {"Keyword", "Bool"}
+
+
+def test_running_it_again_keeps_the_attributes(temporal: FakeTemporal) -> None:
+    temporal.run()
+
+    assert temporal.run().returncode == 0
+    assert temporal.attributes == ATTRIBUTES
+
+
+def test_an_attribute_that_cannot_be_created_at_first_is_tried_again(
+    temporal: FakeTemporal,
+) -> None:
+    temporal.exists_with(30)
+    temporal.breaks("create", times=2)  # a new namespace is not known everywhere at once
+
+    assert temporal.run().returncode == 0
+    assert temporal.attributes == ATTRIBUTES
+
+
+def test_attributes_that_cannot_be_created_do_not_stop_the_installation(
+    temporal: FakeTemporal,
+) -> None:
+    """The worker starts only after this job succeeded, and it can do without them."""
+    temporal.exists_with(30)
+    temporal.has_attribute("AgentUrgent", "Keyword")
+
+    result = temporal.run()
+
+    assert result.returncode == 0
+    assert "AgentUrgent" in result.stdout
+    assert "different type" in result.stdout
+    assert "without search attributes" in result.stdout
+    assert {n for n, kind in temporal.attributes.items() if kind == ATTRIBUTES[n]} == {
+        "AgentCategory",
+        "AgentOutcome",
+        "AgentApproval",
+    }

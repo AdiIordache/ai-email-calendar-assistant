@@ -31,6 +31,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     "http_errors": set(),
     "bounded_wait": {"ports"},
     "logging_setup": {"config", "ports"},
+    "shown_text": {"config", "llm.untrusted", "logging_setup"},
     # The rules. No I/O, no adapter.
     "domain": {"config", "domain", "ports"},
     "mail": {"domain", "mail", "ports"},
@@ -58,6 +59,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "ports",
     },
     "pipeline.audit": {"domain", "pipeline.checks", "pipeline.decisions"},
+    "pipeline.run_card": {"domain.models", "llm.untrusted", "shown_text"},
     "pipeline.trim": {"domain.models", "mail.signals", "ports"},
     # The adapters. None of them knows another one.
     "google": {"config", "domain", "google", "http_errors", "ports"},
@@ -82,6 +84,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     # Temporal. The workflows decide the order of the steps, the activities do them through ports.
     "workflows": set(),  # a new module here needs a row of its own
     "workflows.contracts": {"domain"},
+    "workflows.tags": {"domain.models"},
     "workflows.routing": {"domain", "mail", "ports"},
     "workflows.steps": {"config", "ports", "resilience.circuit", "resilience.retries"},
     "workflows.side_effects": {"domain", "ports"},
@@ -92,6 +95,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "pipeline",
         "ports",
         "resilience.retries",
+        "shown_text",
         "store.rules",
         "workflows.side_effects",
         "workflows.steps",
@@ -111,10 +115,12 @@ MAY_IMPORT: dict[str, set[str]] = {
         "pipeline.decisions",
         "pipeline.outgoing",
         "pipeline.reasons",
+        "pipeline.run_card",
         "workflows.activities",
         "workflows.approval_steps",
         "workflows.contracts",
         "workflows.steps",
+        "workflows.tags",
     },
     "workflows.manager_answers": {
         "domain",
@@ -131,14 +137,17 @@ MAY_IMPORT: dict[str, set[str]] = {
         "mail.signals",
         "pipeline.audit",
         "pipeline.reasons",
+        "pipeline.run_card",
         "pipeline.trim",
         "ports",
+        "shown_text",
         "store.rules",
         "workflows.contracts",
         "workflows.manager_answers",
         "workflows.routing",
         "workflows.side_effects",
         "workflows.steps",
+        "workflows.tags",
     },
     "workflows.poll_workflow": {
         "ports",
@@ -149,9 +158,15 @@ MAY_IMPORT: dict[str, set[str]] = {
     },
     # What the dashboard and the worker both show.
     "monitoring": {"domain", "monitoring"},
-    "monitoring.text": {"config", "llm.untrusted", "logging_setup"},
     # What `make report` prints. Only its command connects anything: the store, to read it.
-    "report": {"config", "domain.models", "monitoring", "report", "resilience.rules"},
+    "report": {
+        "config",
+        "domain.models",
+        "monitoring",
+        "report",
+        "resilience.rules",
+        "shown_text",
+    },
     "report.__main__": {
         "config",
         "domain.models",
@@ -159,6 +174,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "ports",
         "report",
         "resilience.rules",
+        "shown_text",
         "store.breakers",
         "store.postgres",
     },
@@ -185,16 +201,20 @@ MAY_IMPORT: dict[str, set[str]] = {
     },
     # The optional MCP server: it reads the store and decides about an email without acting on it.
     "mcp_server": set(),  # a new module here needs a row of its own
-    "mcp_server.results": {"domain.models", "monitoring.text", "monitoring.totals"},
+    "mcp_server.results": {
+        "domain.models",
+        "monitoring.totals",
+        "shown_text",
+    },
     "mcp_server.triage": {
         "bounded_wait",
         "config",
         "domain.models",
         "mail",
         "mcp_server.results",
-        "monitoring.text",
         "pipeline.decisions",
         "ports",
+        "shown_text",
     },
     "mcp_server.tools": {
         "bounded_wait",
@@ -202,11 +222,11 @@ MAY_IMPORT: dict[str, set[str]] = {
         "domain",
         "mcp_server.results",
         "mcp_server.triage",
-        "monitoring.text",
         "monitoring.totals",
         "pipeline.outgoing",
         "ports",
         "resilience.rules",
+        "shown_text",
     },
     "mcp_server.server": {"config", "mcp_server.tools", "ports"},
     # Its composition root connects the store and the model: no Google.
@@ -226,6 +246,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     "worker.settings": {"config", "google.gmail", "ports"},
     "worker.schedule": {"config", "ports", "workflows.contracts"},
     "worker.health": {"monitoring.hosts", "ports"},
+    "worker.search_attributes": {"workflows.tags"},
 }
 
 # Imports that break a rule above and are kept, each with its reason.

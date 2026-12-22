@@ -338,7 +338,8 @@ async def test_a_stop_lets_the_running_activity_finish(
     registered = [step.__name__ for step in made[0]["activities"]]
     assert sorted(registered) == sorted(step.__name__ for step in tested)
     events = [json.loads(r.getMessage())["event"] for r in caplog.records]
-    assert events == ["worker_started", "worker_stopping", "worker_stopped"]
+    # The test server cannot list search attributes; that must not keep the worker from starting.
+    assert events == ["runs_not_tagged", "worker_started", "worker_stopping", "worker_stopped"]
 
 
 class SlowSendGmail(UniqueGmail):

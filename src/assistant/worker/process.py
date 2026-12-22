@@ -33,6 +33,7 @@ from assistant.worker.connections import (
 )
 from assistant.worker.health import health_app, http_server
 from assistant.worker.schedule import ensure_schedule
+from assistant.worker.search_attributes import runs_can_be_tagged
 from assistant.worker.settings import WEAK_VALUE_HINT, load_settings
 from assistant.workflows.activities import Activities
 from assistant.workflows.approval_steps import ApprovalActivities
@@ -125,6 +126,7 @@ async def serve(deps: Deps, client: Client, stop: asyncio.Event) -> None:
     take no new work, let the running activities finish within ``GRACEFUL_STOP`` and cancel the
     rest."""
     settings = deps.settings
+    tag_runs = await runs_can_be_tagged(client)
     worker = Worker(
         client,
         task_queue=settings.temporal_task_queue,
@@ -132,7 +134,7 @@ async def serve(deps: Deps, client: Client, stop: asyncio.Event) -> None:
         activities=[
             *Activities(deps).all(),
             *ApprovalActivities(deps).all(),
-            *PollerActivities(deps).all(),
+            *PollerActivities(deps, tag_runs=tag_runs).all(),
         ],
         max_concurrent_activities=concurrent_activities(settings),
         graceful_shutdown_timeout=GRACEFUL_STOP,

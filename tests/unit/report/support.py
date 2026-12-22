@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from assistant.monitoring.service_levels import Records
-from assistant.monitoring.text import cleaner
 from assistant.report.content import Report, Section, build_report
 from assistant.resilience.rules import BreakerStatus
+from assistant.shown_text import cleaner
 from tests.builders import make_settings
 from tests.unit.monitoring.builders import NOW
 
