@@ -136,15 +136,19 @@ Gmail and Calendar share one table, `port_error` in `src/assistant/google/errors
 - The adapters handle some answers themselves: 404 and 410 when they ask whether an event exists,
   409 for an event or label that exists already, 404 for a history cursor Gmail has forgotten
   (`CursorExpiredError`) and for a deleted message (`NotFoundError`).
-- The Calendar guide suggests a backoff for 404 as well. Here it is permanent: the id does not
-  exist or the calendar is not shared with the account, and waiting changes neither.
+- **Two answers are permanent here on purpose,** although one could expect otherwise:
+  - 404 from the Calendar. The guide [C] suggests a backoff for it. But the id does not exist or the
+    calendar is not shared with the account, and waiting changes neither.
+  - 403 with the reason `domainPolicy`. The domain does not allow the app, so every request fails, as
+    with an API that is not enabled. But only an administrator of the domain can change that, and no
+    retry helps.
 - `Retry-After` belongs to 503 in RFC 9110 and to 429 in
   [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585#section-4). It is read as [RFC 9110](https://httpwg.org/specs/rfc9110.html#field.retry-after)
   defines it, whole seconds or a date, and counts for one day at most. Neither guide names the
   header. The Gmail guide says that a 429 comes with a retry time, but not where; only the header
   is read.
 - **Not verified against the live APIs:** the reasons and their statuses come from the
-  documentation. A real error is needed to confirm which reason a project without the API enabled
+  documentation. Three things were never seen live: which reason a project without the API enabled
   gets, whether a quota reason ever comes with 429, and whether Google sends `Retry-After` at all.
 
 ## Cases
@@ -239,8 +243,10 @@ FROM circuit_breakers ORDER BY name;
 ```
 
 `state` is `closed`, `open` or `half_open`; `open_until` is when the next trial may start;
-`open_reason` says why it opened (`5 failures in a row`, `asked to wait 30 s`, `endpoint
-unavailable: authentication`; never the provider's text);
+`open_reason` says why it opened: `5 failures in a row`, `asked to wait 30 s`, or `endpoint
+unavailable` with what has to be repaired, for example `endpoint unavailable: authentication`. The
+adapter that raises the error states that (`EndpointProblem` in `src/assistant/ports.py`); the
+provider's text is never stored;
 `open_seconds` is the current open period (it doubles on failed trials);
 `trial_started_at` is set while a trial call holds the lease. A breaker without a row is
 closed. Each transition is reported once, by the worker whose call caused it, through the
