@@ -100,6 +100,7 @@ class Office:
             "MANAGER_EMAIL": MANAGER,
             "INTERNAL_DOMAINS": "northwind.example",
             "TEMPORAL_ADDRESS": self.address,
+            "TEMPORAL_NAMESPACE": self.client.namespace,
             "TEMPORAL_TASK_QUEUE": self.queue,
             "POLL_INTERVAL_SECONDS": "1",
             "METRICS_PORT": "0",

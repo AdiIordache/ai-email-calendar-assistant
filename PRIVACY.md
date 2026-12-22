@@ -21,7 +21,10 @@ With the consent of the inbox owner (Google OAuth, scopes `gmail.modify` and
 - **Your own database.** The PostgreSQL instance you deploy stores an audit entry per processed email
   (sender, subject, a one-sentence summary written by the model, label, actions, outcome), every
   approval request, also a decided one (summary, draft, proposed event), and bookkeeping. The Temporal
-  server keeps the record of each run there too.
+  server keeps the record of each run there too: the email text, the sender, the subject, the summary
+  and the draft. Its web page shows sender, subject and summary on the page of each run. The label,
+  the outcome, the approval and the urgency are also stored as search attributes, which hold no text
+  from an email.
 - **Your configured model provider.** The text of an email, its sender, recipients and subject, and
   the names of its attachments are sent to the language model you configure (Anthropic, OpenAI or
   Azure OpenAI) to classify it and, where needed, to draft a reply. That provider's terms apply to this processing.

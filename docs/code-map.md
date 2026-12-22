@@ -29,6 +29,7 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/pipeline/outgoing.py` | builds every mail the assistant sends |
 | `src/assistant/domain/templates.py` | the fixed reply texts |
 | `src/assistant/pipeline/audit.py` | the record of what was decided and done |
+| `src/assistant/pipeline/run_card.py` | what the Temporal UI shows a person about a run |
 | `src/assistant/pipeline/trim.py` | the shortened copy of an email that workflow history keeps |
 | `src/assistant/pipeline/checks.py` | refuses a time without a time zone |
 | `src/assistant/domain/ids.py` | the ids of runs, ledger rows, mails and events; the approval token |
@@ -52,12 +53,14 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/workflows/routing.py` | decides what a message is |
 | `src/assistant/workflows/manager_answers.py` | finds the approval request an answer belongs to and acts on the answer |
 | `src/assistant/workflows/contracts.py` | names and payloads the workflows, the poller and the worker share |
+| `src/assistant/workflows/tags.py` | the search attributes by which Temporal finds and counts the runs |
 | `src/assistant/workflows/deps.py` | builds the real adapters the steps use |
 | `src/assistant/worker/process.py` | the worker from its command line to its end |
 | `src/assistant/worker/__main__.py` | makes `python -m assistant.worker` work |
 | `src/assistant/worker/settings.py` | the settings that stop a start |
 | `src/assistant/worker/connections.py` | connects the services, PostgreSQL and Temporal |
 | `src/assistant/worker/schedule.py` | the Temporal schedule that starts the polls |
+| `src/assistant/worker/search_attributes.py` | whether the namespace has the search attributes, asked once at the start |
 | `src/assistant/worker/check.py` | `--check`: tests the configuration and the connections |
 | `src/assistant/worker/metrics.py` | the metrics of one worker |
 | `src/assistant/worker/metrics_server.py` | serves `/metrics` and `/healthz` |
@@ -111,6 +114,7 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/bounded_wait.py` | stops waiting for an answer after a time |
 | `src/assistant/http_errors.py` | reads how long a server asks to wait |
 | `src/assistant/logging_setup.py` | JSON log lines without private data |
+| `src/assistant/shown_text.py` | text from an email, cleaned to be shown: no tokens, secrets or hidden characters |
 | `src/assistant/monitoring/totals.py` | totals over the latest audit entries |
 | `src/assistant/monitoring/metrics.py` | the Prometheus metrics from the database |
 | `src/assistant/monitoring/hosts.py` | refuses requests for an unknown host name |

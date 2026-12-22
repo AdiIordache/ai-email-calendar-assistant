@@ -16,9 +16,10 @@ from assistant.config import Settings
 from assistant.domain.models import BusyEvent, CalendarEvent, Email, Signals
 from assistant.mail.parse import parse_rfc822
 from assistant.mail.signals import compute_signals
-from assistant.mcp_server.results import Clean, TriageResult
+from assistant.mcp_server.results import TriageResult
 from assistant.pipeline.decisions import Classified, Decided, classify, decide
 from assistant.ports import CalendarPort, LLMClient, PermanentError, TransientError
+from assistant.shown_text import Clean
 
 NEEDS_A_MODEL = (
     "the dry run needs a real model provider: with LLM_PROVIDER=bridge a person types the answers"

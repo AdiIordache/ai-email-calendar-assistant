@@ -1,7 +1,7 @@
 """Record the histories the replay tests use (docs/workflow.md, "The replay tests").
 
 Run from the repository root, only after a deliberate change of that workflow's steps:
-``uv run python -m tests.workflow.record_history email`` (or ``poll``)
+``uv run python -m tests.workflow.record_history email`` (or ``tagged``, or ``poll``)
 """
 
 from __future__ import annotations
@@ -21,13 +21,14 @@ from assistant.ports import TransientError
 from assistant.workflows.poller import MAX_STOPS
 from tests.builders import make_classification
 
-from .conftest import SERVER_DIR
+from .conftest import SERVER_DIR, register_attributes
 from .poller.harness import started_inbox
 from .support import RoleLLM
 from .test_workflow_approval import meeting_run
 
 HISTORIES = Path(__file__).parent / "histories"
 HISTORY = HISTORIES / "meeting_approved_after_reminder.json"
+TAGGED_HISTORY = HISTORIES / "meeting_approved_tagged.json"
 POLL_HISTORY = HISTORIES / "poll_one_started_one_given_up.json"
 
 
@@ -41,6 +42,14 @@ async def record_email(temporal: WorkflowEnvironment) -> str:
         await run.world.gmail.wait_for_sent(2)
         await run.answer(ApprovalVerdict.APPROVE)
         await run.finish()
+    return (await run.handle.fetch_history()).to_json()
+
+
+async def record_tagged(temporal: WorkflowEnvironment) -> str:
+    """The history, as JSON, of an approved meeting request whose run sets search attributes."""
+    run = await meeting_run(temporal)
+    run.tagged = True
+    await run.answered(ApprovalVerdict.APPROVE)
     return (await run.handle.fetch_history()).to_json()
 
 
@@ -68,7 +77,11 @@ async def record_poll(temporal: WorkflowEnvironment) -> str:
     return (await handle.fetch_history()).to_json()
 
 
-RECORDINGS = {"email": (record_email, HISTORY), "poll": (record_poll, POLL_HISTORY)}
+RECORDINGS = {
+    "email": (record_email, HISTORY),
+    "tagged": (record_tagged, TAGGED_HISTORY),
+    "poll": (record_poll, POLL_HISTORY),
+}
 
 
 def _without_stack_traces(value: Any) -> Any:
@@ -86,6 +99,7 @@ async def main(name: str) -> None:
         download_dest_dir=str(SERVER_DIR),
         identity="recorder",  # the default is the user and host name
     ) as temporal:
+        await register_attributes(temporal)
         history = _without_stack_traces(json.loads(await record(temporal)))
     path.write_text(json.dumps(history, indent=2) + "\n", encoding="utf-8")
     print(f"recorded {path}")
