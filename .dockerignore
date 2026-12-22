@@ -1,8 +1,12 @@
+# Nothing enters the build context unless it is named here: no .env, .git, .claude, .venv,
+# tests, evals or caches.
 *
 !pyproject.toml
 !uv.lock
 !README.md
 !src/
-!scripts/
+!scripts/llm_bridge.py
+**/.env*
+**/.DS_Store
 **/__pycache__/
 **/*.py[cod]

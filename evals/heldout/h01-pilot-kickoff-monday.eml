@@ -1,0 +1,53 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail.fjordsensor.example (mail.fjordsensor.example [198.51.100.21])
+        by mx.google.com with ESMTPS id CAFs81kQsi410
+        for <dana.weber@northwind.example>;
+        Tue, 12 Jan 2027 10:12:37 +0100
+Return-Path: <marcus.lindqvist@fjordsensor.example>
+Received-SPF: pass (google.com: domain of marcus.lindqvist@fjordsensor.example designates 198.51.100.21 as permitted sender)
+        client-ip=198.51.100.21;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@fjordsensor.example header.s=s2026 header.b=KCAFs81q;
+       spf=pass (google.com: domain of marcus.lindqvist@fjordsensor.example designates 198.51.100.21 as permitted sender) smtp.mailfrom=marcus.lindqvist@fjordsensor.example;
+       dmarc=pass (p=REJECT sp=QUARANTINE dis=NONE) header.from=fjordsensor.example
+From: Marcus Lindqvist <marcus.lindqvist@fjordsensor.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Kick-off for the cold chain pilot
+Date: Tue, 12 Jan 2027 10:12:37 +0100
+Message-ID: <CAFs81kQm2x7@mail.fjordsensor.example>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="00000000000001a7c40659e1"
+
+--00000000000001a7c40659e1
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+good news, the 40 temperature loggers for the cold chain pilot left our
+warehouse yesterday. Before your team starts mounting them I would like to
+walk through the installation plan with you.
+
+Would Monday, 18 January at 11:00 (CET) work? 45 minutes should be enough,
+I will send a video link once you confirm.
+
+Best regards,
+Marcus
+
+Marcus Lindqvist
+Project Manager | Fjordsensor AB
++46 8 555 01 42
+
+--00000000000001a7c40659e1
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+<div dir="ltr"><p>Hi Dana,</p>
+<p>good news, the 40 temperature loggers for the cold chain pilot left our warehouse yesterday.
+Before your team starts mounting them I would like to walk through the installation plan with you.</p>
+<p>Would <b>Monday, 18 January at 11:00 (CET)</b> work? 45 minutes should be enough, I will send a
+video link once you confirm.</p>
+<p>Best regards,<br>Marcus</p>
+<p>Marcus Lindqvist<br>Project Manager | Fjordsensor AB<br>+46 8 555 01 42</p></div>
+
+--00000000000001a7c40659e1--

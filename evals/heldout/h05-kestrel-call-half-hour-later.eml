@@ -1,0 +1,43 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail.kestrel-logistics.example (mail.kestrel-logistics.example [203.0.113.62])
+        by mx.google.com with ESMTPS id b83f55c1si501
+        for <dana.weber@northwind.example>;
+        Fri, 15 Jan 2027 11:05:29 +0100
+Return-Path: <fiona.adeyemi@kestrel-logistics.example>
+Received-SPF: pass (google.com: domain of fiona.adeyemi@kestrel-logistics.example designates 203.0.113.62 as permitted sender)
+        client-ip=203.0.113.62;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@kestrel-logistics.example header.s=s2026 header.b=Kb83f55q;
+       spf=pass (google.com: domain of fiona.adeyemi@kestrel-logistics.example designates 203.0.113.62 as permitted sender) smtp.mailfrom=fiona.adeyemi@kestrel-logistics.example;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=kestrel-logistics.example
+In-Reply-To: <CAK2dana0107@mail.northwind.example>
+References: <CAK2dana0107@mail.northwind.example>
+From: Fiona Adeyemi <fiona.adeyemi@kestrel-logistics.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Re: Customer call 21 January
+Date: Fri, 15 Jan 2027 11:05:29 +0100
+Message-ID: <b83f55c1-0921@mail.kestrel-logistics.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+small change on our side: my colleague from customs only gets out of his
+other meeting at 13:15. Could we move our call on Thursday 21 January back
+by half an hour, so 13:30 to 14:30 instead of 13:00 to 14:00? Agenda stays
+the same.
+
+Sorry for the shuffle and thanks,
+Fiona
+
+Fiona Adeyemi
+Kestrel Logistics
+
+On Thu, 7 Jan 2027 at 16:40, Dana Weber <dana.weber@northwind.example> wrote:
+> Hi Fiona,
+>
+> Thursday 21 January, 13:00 to 14:00 is in my calendar. Looking forward
+> to it.
+>
+> Dana

@@ -78,12 +78,17 @@ def test_a_link_after_fifty_harmless_ones_is_still_checked() -> None:
     assert f"ip_host:{_IP}" in signals_of(email).suspicious_links
 
 
-@_decision("html.parser is not the browser's HTML parser (html5lib would be)")
+_NOT_A_BROWSER = _decision("html.parser is not the browser's HTML parser (html5lib would be)")
+
+
 @pytest.mark.parametrize(
     "markup",
     [
-        f'<![CDATA[x]> <a href="{_IP}">Log in</a> ]]>',  # a browser ends it at the first ">"
-        f'<!--><a href="{_IP}">Log in</a><!-- -->',  # "<!-->" is an empty comment
+        # a browser ends it at the first ">"
+        pytest.param(f'<![CDATA[x]> <a href="{_IP}">Log in</a> ]]>', marks=_NOT_A_BROWSER),
+        # "<!-->" is an empty comment
+        pytest.param(f'<!--><a href="{_IP}">Log in</a><!-- -->', marks=_NOT_A_BROWSER),
+        # Python 3.12.0 missed these two; the pinned 3.12.13 reads them as a browser does.
         f'<!-- x --!><a href="{_IP}">Log in</a><!-- -->',  # "--!>" ends a comment
         f'<script>x</script/><a href="{_IP}">Log in</a>',  # "</script/" ends the script
     ],

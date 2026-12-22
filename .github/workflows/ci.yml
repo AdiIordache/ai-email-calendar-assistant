@@ -35,10 +35,24 @@ jobs:
       - run: make check
 
   image:
+    # Builds the image and checks the compose file. The stack itself needs credentials, so it is
+    # not started here: `make up` and `make stack-check` do that (docs/running.md).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t email-assistant:ci .
-      - run: docker compose config --quiet
-        env:
-          COMPOSE_ENV_FILES: .env.example
+      - run: cp .env.example .env
+      - run: docker compose config -q
+      - run: docker compose build worker
+      - name: The image runs, not as root, with its migrations and pages
+        run: |
+          docker run --rm --read-only --network none email-assistant:local python -c "
+          import os
+          from importlib.resources import files
+          import assistant.dashboard.app, assistant.worker
+          assert os.getuid() != 0
+          root = files('assistant')
+          assert any(f.name.endswith('.sql') for f in (root / 'store' / 'migrations').iterdir())
+          assert (root / 'dashboard' / 'templates' / 'base.html').is_file()
+          assert (root / 'dashboard' / 'static' / 'dashboard.css').is_file()
+          "
+      - run: bash -n scripts/stack_check.sh deploy/postgres/init-app-db.sh deploy/temporal/setup-postgres.sh deploy/temporal/create-namespace.sh

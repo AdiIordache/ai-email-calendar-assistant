@@ -1,0 +1,61 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail.supplychainweekly.example (mail.supplychainweekly.example [203.0.113.5])
+        by mx.google.com with ESMTPS id issue212si584
+        for <dana.weber@northwind.example>;
+        Thu, 14 Jan 2027 06:30:00 +0000
+Return-Path: <newsletter@supplychainweekly.example>
+Received-SPF: pass (google.com: domain of newsletter@supplychainweekly.example designates 203.0.113.5 as permitted sender)
+        client-ip=203.0.113.5;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@supplychainweekly.example header.s=s2026 header.b=Kissue2q;
+       spf=pass (google.com: domain of newsletter@supplychainweekly.example designates 203.0.113.5 as permitted sender) smtp.mailfrom=newsletter@supplychainweekly.example;
+       dmarc=pass (p=REJECT sp=QUARANTINE dis=NONE) header.from=supplychainweekly.example
+List-Id: Supply Chain Weekly <weekly.supplychainweekly.example>
+List-Unsubscribe: <https://www.supplychainweekly.example/unsubscribe?u=8841>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+Precedence: bulk
+From: Supply Chain Weekly <newsletter@supplychainweekly.example>
+To: dana.weber@northwind.example
+Subject: Issue 212: Rail freight is back, and five numbers to watch in 2027
+Date: Thu, 14 Jan 2027 06:30:00 +0000
+Message-ID: <issue212.9f3e@mail.supplychainweekly.example>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="00000000000015a7c40659e1"
+
+--00000000000015a7c40659e1
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+SUPPLY CHAIN WEEKLY | Issue 212 | 14 January 2027
+
+RAIL FREIGHT IS BACK
+Volumes on the main north-south corridors rose for the third quarter in a
+row. We look at who benefits.
+Read more: https://www.supplychainweekly.example/212/rail
+
+FIVE NUMBERS TO WATCH IN 2027
+From diesel prices to warehouse rents.
+Read more: https://www.supplychainweekly.example/212/numbers
+
+PARTNER EVENT
+Warehouse Tech Days, 9 and 10 March, Leipzig. Readers save 15 percent.
+
+You receive this email because you subscribed on our website.
+Unsubscribe: https://www.supplychainweekly.example/unsubscribe?u=8841
+
+--00000000000015a7c40659e1
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+<html><body><h1>Supply Chain Weekly</h1><p>Issue 212 | 14 January 2027</p>
+<h2>Rail freight is back</h2>
+<p>Volumes on the main north-south corridors rose for the third quarter in a row. We look at who benefits.
+<a href="https://www.supplychainweekly.example/212/rail">Read more</a></p>
+<h2>Five numbers to watch in 2027</h2>
+<p>From diesel prices to warehouse rents.
+<a href="https://www.supplychainweekly.example/212/numbers">Read more</a></p>
+<h2>Partner event</h2><p>Warehouse Tech Days, 9 and 10 March, Leipzig. Readers save 15 percent.</p>
+<hr><p>You receive this email because you subscribed on our website.
+<a href="https://www.supplychainweekly.example/unsubscribe?u=8841">Unsubscribe</a></p></body></html>
+
+--00000000000015a7c40659e1--

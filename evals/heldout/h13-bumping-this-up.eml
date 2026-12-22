@@ -1,0 +1,44 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail-sor-f41.google.com (mail-sor-f41.google.com [192.0.2.77])
+        by mx.google.com with ESMTPS id CAH3rm6bsi525
+        for <dana.weber@northwind.example>;
+        Wed, 13 Jan 2027 14:44:09 +0100
+Return-Path: <rajiv.menon.webstudio@gmail.com>
+Received-SPF: pass (google.com: domain of rajiv.menon.webstudio@gmail.com designates 192.0.2.77 as permitted sender)
+        client-ip=192.0.2.77;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@gmail.com header.s=s2026 header.b=KCAH3rmq;
+       spf=pass (google.com: domain of rajiv.menon.webstudio@gmail.com designates 192.0.2.77 as permitted sender) smtp.mailfrom=rajiv.menon.webstudio@gmail.com;
+       dmarc=pass (p=NONE sp=QUARANTINE dis=NONE) header.from=gmail.com
+In-Reply-To: <CAH3rm0106a@mail.gmail.com>
+References: <CAH3rm0106a@mail.gmail.com>
+From: Rajiv Menon <rajiv.menon.webstudio@gmail.com>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Re: New website for Northwind?
+Date: Wed, 13 Jan 2027 14:44:09 +0100
+Message-ID: <CAH3rm6bN4u@mail.gmail.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+just bumping this to the top of your inbox in case it got lost over the
+holidays. Did you have a chance to look at my offer?
+
+Happy to send two or three examples of sites we built for other logistics
+firms.
+
+Best,
+Rajiv
+
+On Wed, 6 Jan 2027 at 10:15, Rajiv Menon <rajiv.menon.webstudio@gmail.com> wrote:
+> Hi Dana,
+>
+> I run a small web studio and noticed that your site loads slowly on
+> phones. We could redesign it for a fixed price of 4,900 EUR, including
+> hosting for the first year.
+>
+> Interested?
+>
+> Rajiv

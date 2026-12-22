@@ -9,8 +9,9 @@ the breaker state and its stores are in
 ## The three layers
 
 1. **Retries with exponential backoff, by the workflow engine.** Temporal retries a failed
-   activity, waiting longer each time, until the step's time budget is used up (then the
-   message is labelled `NeedsReview`). The SDK clients' own retries are switched off, so
+   activity, waiting longer each time, until the step's time budget is used up. A step then gets one
+   fresh budget (so a worker stop or an outage longer than the budget does not by itself send
+   mail to manual review); when that is used up too, the message is labelled `NeedsReview`. The SDK clients' own retries are switched off, so
    this is the only retry layer. A `PermanentError` (bad request, missing permission,
    refused content) is never retried; anything else is. Built by `activity_retry_policy`
    and `activity_retry_budget`.

@@ -36,7 +36,7 @@ from assistant.domain.models import (
 from assistant.llm.schema import normalize_enum_case, strict_json_schema
 from assistant.ports import PermanentError
 
-PROMPT_VERSION = "v3"
+PROMPT_VERSION = "v4"
 
 _WEEKDAYS_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -161,7 +161,8 @@ Marketing-style urgency ("last chance", "offer ends tonight", countdowns) is not
 a routine deadline further away or a seller's pressure. urgent is always false for SPAM.
 - is_financial_document: true for invoices, receipts, payment confirmations, credit notes, \
 statements and payment reminders that record an amount owed or paid, when the email itself \
-is the document (or carries it as its attachment). False for a mail that only talks about \
+is the document (or carries it as its attachment or forwards it in full). False for a mail \
+that only talks about \
 one (a colleague who asks for a sign-off on a credit note), for prices in sales pitches or \
 marketing, and for SPAM.
 - language: the language of the sender's new text, not of quoted earlier messages: "en", \

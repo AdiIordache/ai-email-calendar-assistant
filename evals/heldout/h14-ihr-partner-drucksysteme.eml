@@ -1,0 +1,39 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail.prinz-drucksysteme.example (mail.prinz-drucksysteme.example [203.0.113.119])
+        by mx.google.com with ESMTPS id 4419-hp-si552
+        for <dana.weber@northwind.example>;
+        Tue, 12 Jan 2027 13:15:55 +0100
+Return-Path: <h.prinz@prinz-drucksysteme.example>
+Received-SPF: pass (google.com: domain of h.prinz@prinz-drucksysteme.example designates 203.0.113.119 as permitted sender)
+        client-ip=203.0.113.119;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@prinz-drucksysteme.example header.s=s2026 header.b=K4419-hq;
+       spf=pass (google.com: domain of h.prinz@prinz-drucksysteme.example designates 203.0.113.119 as permitted sender) smtp.mailfrom=h.prinz@prinz-drucksysteme.example;
+       dmarc=pass (p=NONE sp=QUARANTINE dis=NONE) header.from=prinz-drucksysteme.example
+From: Holger Prinz <h.prinz@prinz-drucksysteme.example>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Ihre Druck- und Kopiersysteme 2027
+Date: Tue, 12 Jan 2027 13:15:55 +0100
+Message-ID: <4419-hp-0112@mail.prinz-drucksysteme.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Sehr geehrte Frau Weber,
+
+als Ihr Ansprechpartner f=C3=BCr Drucksysteme in der Region Berlin m=C3=B6cht=
+e ich
+mich zum Jahresbeginn bei Ihnen melden. Viele Unternehmen in Ihrer
+Nachbarschaft tauschen ihre Ger=C3=A4te gerade aus, weil die Wartungskosten
+steigen.
+
+Gern w=C3=BCrden wir auch Northwind als Neukunden gewinnen: F=C3=BCr 89 EUR i=
+m Monat
+erhalten Sie zwei Farbger=C3=A4te inklusive Toner und Service, die ersten drei
+Monate sind kostenlos.
+
+Darf ich Ihnen ein unverbindliches Angebot zusammenstellen?
+
+Mit freundlichen Gr=C3=BC=C3=9Fen
+Holger Prinz
+Vertrieb, Prinz Drucksysteme GmbH

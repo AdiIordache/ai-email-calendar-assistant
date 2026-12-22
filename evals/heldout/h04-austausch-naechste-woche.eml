@@ -1,0 +1,34 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail-sor-f41.google.com (mail-sor-f41.google.com [192.0.2.41])
+        by mx.google.com with ESMTPS id CAJ4mLb7si367
+        for <dana.weber@northwind.example>;
+        Tue, 12 Jan 2027 19:22:14 +0100
+Return-Path: <lena.brockmann.logistik27@gmail.com>
+Received-SPF: pass (google.com: domain of lena.brockmann.logistik27@gmail.com designates 192.0.2.41 as permitted sender)
+        client-ip=192.0.2.41;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@gmail.com header.s=s2026 header.b=KCAJ4mLq;
+       spf=pass (google.com: domain of lena.brockmann.logistik27@gmail.com designates 192.0.2.41 as permitted sender) smtp.mailfrom=lena.brockmann.logistik27@gmail.com;
+       dmarc=pass (p=NONE sp=QUARANTINE dis=NONE) header.from=gmail.com
+From: Lena Brockmann <lena.brockmann.logistik27@gmail.com>
+To: Dana Weber <dana.weber@northwind.example>
+Subject: Austausch zur Masterarbeit
+Date: Tue, 12 Jan 2027 19:22:14 +0100
+Message-ID: <CAJ4mLb7Rr1z@mail.gmail.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Liebe Frau Weber,
+
+vielen Dank noch einmal, dass ich meine Masterarbeit =C3=BCber die Tourenplan=
+ung
+bei Ihnen schreiben darf. Die Auswertung der ersten Daten ist fertig und ich
+w=C3=BCrde die Ergebnisse gern kurz mit Ihnen besprechen.
+
+H=C3=A4tten Sie irgendwann n=C3=A4chste Woche Zeit f=C3=BCr ein Gespr=C3=A4ch=
+? Ich bin flexibel
+und richte mich ganz nach Ihnen.
+
+Herzliche Gr=C3=BC=C3=9Fe
+Lena Brockmann

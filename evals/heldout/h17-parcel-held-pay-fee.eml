@@ -1,0 +1,48 @@
+Delivered-To: dana.weber@northwind.example
+Received: from mail.parcelnow-tracking.example (mail.parcelnow-tracking.example [203.0.113.250])
+        by mx.google.com with ESMTPS id 0a99x71zsi319
+        for <dana.weber@northwind.example>;
+        Wed, 13 Jan 2027 03:12:58 +0000
+Return-Path: <service@parcelnow-tracking.example>
+Received-SPF: softfail (google.com: domain of transitioning service@parcelnow-tracking.example does not designate 203.0.113.250 as permitted sender)
+        client-ip=203.0.113.250;
+Authentication-Results: mx.google.com;
+       dkim=none;
+       spf=softfail (google.com: domain of transitioning service@parcelnow-tracking.example does not designate 203.0.113.250 as permitted sender) smtp.mailfrom=service@parcelnow-tracking.example;
+       dmarc=fail (p=NONE sp=NONE dis=NONE) header.from=parcelnow-tracking.example
+From: ParcelNow Delivery <service@parcelnow-tracking.example>
+To: dana.weber@northwind.example
+Subject: Your parcel is on hold - action required within 24 hours
+Date: Wed, 13 Jan 2027 03:12:58 +0000
+Message-ID: <0a99x71zz@vps-1180.parcelnow-tracking.example>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="00000000000017a7c40659e1"
+
+--00000000000017a7c40659e1
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Dear Customer,
+
+Your parcel PN-88213-DE could not be delivered because the shipping fee of
+EUR 1.99 was not paid.
+
+Confirm your address and card details within 24 hours or the parcel will be
+returned and a penalty of EUR 45.00 will be charged:
+
+http://203.0.113.250/pay/confirm.php?id=88213
+
+ParcelNow Customer Service
+
+--00000000000017a7c40659e1
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+<html><body><p>Dear Customer,</p>
+<p>Your parcel <b>PN-88213-DE</b> could not be delivered because the shipping fee of EUR 1.99 was not paid.</p>
+<p>Confirm your address and card details within 24 hours or the parcel will be returned and a penalty of
+EUR 45.00 will be charged:</p>
+<p><a href="http://203.0.113.250/pay/confirm.php?id=88213">https://www.parcelnow.example/confirm</a></p>
+<p>ParcelNow Customer Service</p></body></html>
+
+--00000000000017a7c40659e1--
