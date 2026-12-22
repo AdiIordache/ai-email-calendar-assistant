@@ -22,6 +22,7 @@ from assistant.workflows.routing import (
     ApprovalReplyUnclear,
     Ignore,
     IgnoreReason,
+    Manager,
     NewEmail,
     Route,
     route,
@@ -80,8 +81,7 @@ def routed(
     return route(
         email,
         signals,
-        manager_address=manager,
-        manager_is_inbox=manager == OWN,
+        manager=Manager(manager, is_inbox=manager == OWN),
         pending=pending,
     )
 

@@ -34,7 +34,6 @@ with workflow.unsafe.imports_passed_through():
     from assistant.domain import action_names, ids
     from assistant.domain.approval import (
         contains_token,
-        is_authentic_manager_reply,
         parse_verdict,
     )
     from assistant.domain.models import (
@@ -84,6 +83,7 @@ with workflow.unsafe.imports_passed_through():
         ApprovalReplyUnclear,
         Ignore,
         IgnoreReason,
+        Manager,
         NewEmail,
         decided_by,
         not_incoming_reason,
@@ -175,6 +175,7 @@ class PollerActivities:
     def __init__(self, deps: Deps, *, on_poll: Callable[[PollSummary], None] | None = None) -> None:
         self._deps = deps
         self._settings = deps.settings
+        self._manager = Manager(deps.settings.manager_address, deps.settings.manager_is_inbox)
         # A bug is not retried for the whole budget: the messages behind this one are waiting.
         self._steps = Steps(deps.settings, deps.jitter, bug_attempts=BUG_ATTEMPTS)
         self._effects = SideEffects(deps.store, deps.gmail)
@@ -332,8 +333,7 @@ class PollerActivities:
         result = route(
             email,
             signals,
-            manager_address=settings.manager_address,
-            manager_is_inbox=settings.manager_is_inbox,
+            manager=self._manager,
             pending=request,
             in_notice_thread=request is None and await self._in_notice_thread(email),
         )
@@ -385,13 +385,8 @@ class PollerActivities:
     async def _request_by_token(self, email: Email, signals: Signals) -> ApprovalRequest | None:
         """The one request whose token this mail of the manager carries, for a clear verdict
         only: a forwarded request, or a question about it, is no answer."""
-        settings, store = self._settings, self._deps.store
-        if not is_authentic_manager_reply(
-            email,
-            signals,
-            manager_address=settings.manager_address,
-            manager_is_inbox=settings.manager_is_inbox,
-        ):
+        store = self._deps.store
+        if not self._manager.wrote(email, signals):
             return None
         if parse_verdict(strip_quoted_reply(email.body_text)) is ApprovalVerdict.UNCLEAR:
             return None
