@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 
-from tests.deploy.conftest import GCP, Run
+from tests.deploy.conftest import GCP, ROOT, Run
 
 
 def _read(run: Run, scratch: Path, content: str, name: str = "KEY") -> str:
@@ -74,3 +75,39 @@ def test_a_value_is_never_executed(run: Run, scratch: Path, quote: str) -> None:
     value = f"$(touch {proof})`touch {proof}`;touch {proof}"
     assert _read(run, scratch, f"KEY={quote}{value}{quote}\n") == value
     assert not proof.exists()
+
+
+# ------------------------------------------------------------------------------ ports
+
+PORTS = ("DASHBOARD_PORT", "TEMPORAL_UI_PORT", "POSTGRES_PORT")
+
+
+def _port(run: Run, scratch: Path, name: str, content: str) -> str:
+    file = scratch / "sample.env"
+    file.write_text(content)
+    command = '. "$1"; port_value "$2" "$3"'
+    result = run("bash", "-c", command, "-", GCP / "lib.sh", name, file)
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+@pytest.mark.parametrize("name", PORTS)
+@pytest.mark.parametrize("content", ["", "{name}=\n"])
+def test_a_port_that_is_not_set_is_the_one_compose_uses(
+    run: Run, scratch: Path, name: str, content: str
+) -> None:
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    defaults = set(re.findall(rf"\$\{{{name}:-(\d+)\}}", compose))
+    assert {_port(run, scratch, name, content.format(name=name))} == defaults
+    template = (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert {_port(run, scratch, name, template)} == defaults
+
+
+@pytest.mark.parametrize("name", PORTS)
+def test_a_port_in_the_env_file_wins(run: Run, scratch: Path, name: str) -> None:
+    assert _port(run, scratch, name, f"{name}=1234\n") == "1234"
+
+
+def test_no_port_is_written_into_the_deployment_code() -> None:
+    for file in (*GCP.glob("*.sh"), *GCP.glob("*.tf"), GCP / "gcp.mk"):
+        assert not re.search(r"\b(8000|8080|55432)\b", file.read_text(encoding="utf-8")), file.name
