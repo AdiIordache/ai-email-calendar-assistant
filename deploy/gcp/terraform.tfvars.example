@@ -1,0 +1,7 @@
+# Only for running terraform by hand (copy to terraform.tfvars). `make deploy` takes these values
+# from the .env file in the repository's root, and those win.
+project_id   = "my-project"
+region       = "europe-west3"
+zone         = "europe-west3-a"
+machine_type = "e2-standard-2"
+alert_email  = ""
