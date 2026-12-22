@@ -3,12 +3,14 @@
 import pytest
 
 from assistant.config import Settings
+from assistant.ports import PermanentError
 from assistant.resilience import (
     MemoryBreakerStore,
     activity_retry_budget,
     activity_retry_policy,
     build_breakers,
 )
+from assistant.worker import load_settings
 
 MONTH = 30 * 24 * 3600
 TIMES = [
@@ -57,3 +59,17 @@ def test_the_notification_limit_has_a_default_and_a_floor() -> None:
     assert _settings().notify_daily_limit == 10
     with pytest.raises(ValueError, match="notify_daily_limit"):
         _settings(notify_daily_limit=0)
+
+
+def test_the_window_of_a_full_sync_is_7_days_by_default_and_1_to_30() -> None:
+    assert _settings().full_sync_days == 7
+    assert [_settings(full_sync_days=days).full_sync_days for days in ("1", "30")] == [1, 30]
+
+
+@pytest.mark.parametrize("value", ["0", "31", "-1", "2.5", "a week", ""])
+def test_a_bad_window_stops_the_worker_at_start_up_naming_the_variable(
+    value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FULL_SYNC_DAYS", value)
+    with pytest.raises(PermanentError, match="FULL_SYNC_DAYS"):
+        load_settings()
