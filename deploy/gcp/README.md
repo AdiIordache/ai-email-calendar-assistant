@@ -185,7 +185,10 @@ One VM is a deliberate choice for one inbox. It has these limits:
   `deploy/gcp/terraform.tfvars` (see `terraform.tfvars.example`; this file may hold just these two lines).
 - **The Terraform state is a local file.** For a team, add a `backend "gcs"` block to `versions.tf`.
 
-Each part can be replaced by a managed one without a change of the code:
+Each part can be replaced by a managed one without a change of the Python code. The compose file
+must change, though: it sets `DATABASE_URL`, `TEMPORAL_ADDRESS` and an empty `TEMPORAL_API_KEY`
+for the worker itself, so that they point at its own containers, and those lines win over `.env`.
+Take them out, with the containers they replace:
 
 | Need | Step |
 |---|---|

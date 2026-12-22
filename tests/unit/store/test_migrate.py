@@ -27,7 +27,6 @@ APPLICATION_TABLES = {
     "ledger",
     "approvals",
     "audit",
-    "auto_replies",
     "auto_reply_log",
     "notice_log",
     "slot_holds",
@@ -120,6 +119,19 @@ async def test_default_directory_creates_the_application_tables(
     )
     assert {name for (name,) in rows} >= APPLICATION_TABLES
     assert await migrate(dsn) == []
+
+
+async def test_the_table_that_the_reply_log_replaced_is_gone(fresh_schema: ScratchSchema) -> None:
+    dsn = fresh_schema.dsn()
+
+    await migrate(dsn)
+
+    rows = await fetch(
+        dsn,
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = %s",
+        (fresh_schema.name,),
+    )
+    assert "auto_replies" not in {name for (name,) in rows}
 
 
 def test_running_the_module_migrates_the_database_from_settings(

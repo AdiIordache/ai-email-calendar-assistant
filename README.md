@@ -5,8 +5,9 @@ itself, and asks the manager by email before it books a meeting or sends anythin
 
 It is a fixed workflow, not a free-running agent: code decides what happens, and a language
 model is asked only to classify an email and to draft a reply. Every email runs as a durable
-[Temporal](https://temporal.io) workflow, so a crash or a restart never loses an email or
-repeats an action.
+[Temporal](https://temporal.io) workflow, so after a crash or a restart each email continues where
+it was, and a ledger keeps an action from being done twice. Where that ends is under
+[Known limits](#known-limits).
 
 The assignment this answers is in [docs/TASK.md](docs/TASK.md).
 
@@ -150,7 +151,7 @@ selects from a fixed list of actions, and nothing else:
   continues where it was, including a wait for approval.
 - **Exactly once:** every send, label change and booking goes through a ledger with a
   uniqueness constraint; a send is looked up in Gmail before it is ever repeated. The one exception
-  is the `NeedsReview` label after a failure: applying it twice does no harm.
+  is the `NeedsReview` label after a failed run of an email: applying it twice does no harm.
 - **Retries:** exponential backoff for up to an hour per step, then one fresh hour, then the
   email is labelled `NeedsReview` with the error in its audit entry.
 - **Circuit breakers** for Gmail, Calendar and each model endpoint, with their state in
@@ -222,6 +223,10 @@ make destroy    # removes everything, the database included (asks first)
   7 days; the guide has the restore steps. `make destroy` removes these snapshots too.
 - **One VM is a deliberate limit**, enough for one inbox. The growth path (managed PostgreSQL,
   Temporal Cloud, a worker pool) is in the guide.
+
+**Not yet run on Google Cloud.** The deployment is tested without a cloud: the scripts against
+stand-ins for `gcloud` and Terraform, the Terraform files with `terraform validate`, and the VM's
+start script against stand-ins for the system commands. The same stack has run locally against a real inbox (see below).
 
 The guide, with what is created, the cost and troubleshooting, is
 [deploy/gcp/README.md](deploy/gcp/README.md).

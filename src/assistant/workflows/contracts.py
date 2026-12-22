@@ -26,10 +26,11 @@ class EmailWorkflowInput(BaseModel):
 
 
 class ApprovalDecision(BaseModel):
-    """The manager's verdict, already authenticated by the router (token and sender)."""
+    """The manager's verdict, already authenticated when the reply was routed (token and
+    sender; ``workflows.manager_answers``)."""
 
     request_id: str
-    verdict: ApprovalVerdict  # APPROVE or REJECT; UNCLEAR replies are answered by the router
+    verdict: ApprovalVerdict  # APPROVE or REJECT; an unclear reply never gets here
     reply_message_id: str  # Gmail id of the manager's reply, for the history and the log
     received_at: AwareDatetime
 

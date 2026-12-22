@@ -207,7 +207,9 @@ skips what was handled already. **Older mail is not handled.** To reach further 
 `FULL_SYNC_DAYS` (at most 30) before you start the worker again; afterwards it has no effect.
 Look for the `full_sync` line: `since` says how far back it reached. With `"truncated": true` there
 were more than 2,000 messages, and the oldest were left out. The line repeats with every poll until
-all of that mail is routed, 100 messages at a time, and `since` stays the same meanwhile.
+all of that mail is routed, 100 messages at a time, and `since` stays the same meanwhile. This path
+is tested with a stand-in for Gmail only: a position that Gmail had really forgotten has not been
+seen yet.
 Then search Gmail for inbox mail from the time of the stop that has none of the assistant's labels,
 and handle it by hand. If the database has a position but no first-start time, the next poll counts
 as the first start.

@@ -217,8 +217,8 @@ Failover (the `llm` and `llm_fallback` breakers around the two model clients):
 | 43 | Primary's circuit open | not called at all | answers | fallback's answer |
 | 44 | Content refused | `ContentRefusedError` | answers, or refuses too | fallback's answer, reason `content_refused`; if the fallback refuses too, its error with the primary's as cause; asked exactly once |
 | 45 | Other `PermanentError` | raises it | not called | the primary's error, unchanged |
-| 46 | Both fail | transient failure | any `TransientError` or `PermanentError` | the primary's error and its wait, with the fallback's as `__cause__` |
-| 46 | Refused, then the fallback fails | `ContentRefusedError` | transient failure | the fallback's error and its wait, with the refusal as `__cause__` |
+| 46a | Both fail | transient failure | any `TransientError` or `PermanentError` | the primary's error and its wait, with the fallback's as `__cause__` |
+| 46b | Refused, then the fallback fails | `ContentRefusedError` | transient failure | the fallback's error and its wait, with the refusal as `__cause__` |
 | 47 | Both circuits open | open, 300 s left (or 40 s) | open, 40 s left (or 300 s) | `CircuitOpenError` of `llm`, with its reason and the shorter wait (40 s); neither endpoint is called |
 | 48 | No prompt text | any failover | | the reason passed to `on_failover` and every error message contain no prompt text |
 

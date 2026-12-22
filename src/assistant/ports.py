@@ -33,7 +33,7 @@ from assistant.domain.models import (
 LOCK_WAIT_SECONDS = 15.0
 
 # The header that carries the idempotency key of a sent mail (``GmailPort.send`` and
-# ``find_sent``). It is also how the router knows the assistant's own mail, so trimming an email
+# ``find_sent``). It is also how routing knows the assistant's own mail, so trimming an email
 # must keep it. Gmail replaces the Message-ID of every mail sent through messages.send (measured
 # live), but keeps a custom header unchanged.
 KEY_HEADER = "X-Assistant-Key"
