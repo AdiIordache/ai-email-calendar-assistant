@@ -170,3 +170,39 @@ def test_the_ingress_rule_is_the_only_firewall_of_any_kind() -> None:
         "google_compute_firewall",
         "google_compute_instance",
     }
+
+
+def test_destroy_leaves_the_apis_of_the_project_enabled() -> None:
+    (services,) = _blocks("google_project_service")
+    assert re.search(r"disable_on_destroy\s*=\s*false", services)
+
+
+def test_a_new_debian_image_does_not_replace_the_vm() -> None:
+    (vm,) = _blocks("google_compute_instance")
+    ignored = r"ignore_changes\s*=\s*\[boot_disk\[0\]\.initialize_params\[0\]\.image\]"
+    assert re.search(ignored, vm)
+
+
+def test_destroy_refuses_when_env_names_another_project(script: Script, calls: Calls) -> None:
+    result = script("destroy.sh", "--yes", settings={"GCP_PROJECT_ID": "other-project"})
+    assert result.returncode != 0
+    assert "my-project" in result.stderr
+    assert not [call for call in calls() if " destroy" in call]
+
+
+# ------------------------------------------------------------------ the tests themselves
+
+
+@pytest.mark.parametrize("tool", ["gcloud", "terraform"])
+def test_no_test_can_reach_an_installed_cloud_tool(
+    run: Run, scratch: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    """A test that forgets its fake must not talk to a real project."""
+    installed = scratch / "installed"
+    installed.mkdir()
+    (installed / tool).write_text("#!/bin/bash\necho reached the installed one\n")
+    (installed / tool).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{installed}:{os.environ['PATH']}")
+    result = run("bash", "-c", tool)
+    assert result.returncode != 0
+    assert "reached" not in result.stdout

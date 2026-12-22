@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -223,7 +224,12 @@ def test_a_missing_env_file_is_explained(run: Run, script: Script, scratch: Path
 @pytest.mark.parametrize("tool", ["gcloud", "terraform"])
 def test_a_missing_tool_is_named(run: Run, stub: Stub, scratch: Path, tool: str) -> None:
     stub("terraform" if tool == "gcloud" else "gcloud", "exit 0")
-    env = {"PATH": f"{scratch / 'bin'}:/usr/bin:/bin", "ENV_FILE": "/nowhere"}
+    # Nothing else on PATH: the machine may have the tool, even in /usr/bin.
+    for needed in ("bash", "dirname"):
+        path = shutil.which(needed)
+        assert path is not None
+        (scratch / "bin" / needed).symlink_to(path)
+    env = {"PATH": str(scratch / "bin"), "ENV_FILE": "/nowhere"}
     result = run("bash", GCP / "deploy.sh", "--check", env=env)
     assert result.returncode != 0
     assert f"{tool} is not installed" in result.stderr
