@@ -20,7 +20,7 @@ from temporalio.common import RetryPolicy
 
 from assistant import pipeline
 from assistant.config import LLMProvider, Settings
-from assistant.domain import ids
+from assistant.domain import action_names, ids
 from assistant.domain.models import (
     NEEDS_REVIEW_LABEL,
     Action,
@@ -341,7 +341,7 @@ class Activities:
             if held_back is not None:
                 fields["held_back"] = held_back
                 return held_back
-            sent = await self._effects.send(email.message_id, "template_reply", mail)
+            sent = await self._effects.send(email.message_id, action_names.TEMPLATE_REPLY, mail)
             await self._deps.store.ledger_complete(
                 ids.auto_reply_key(email.thread_id), sent.model_dump(mode="json")
             )
@@ -357,7 +357,7 @@ class Activities:
             if held_back is not None:
                 fields["held_back"] = held_back
                 return held_back
-            await self._effects.send(email.message_id, "notify_manager", mail)
+            await self._effects.send(email.message_id, action_names.NOTIFY_MANAGER, mail)
             return None
 
     async def _reserve_notice(self, email: Email) -> str | None:
@@ -405,7 +405,8 @@ class Activities:
                 request, email, decided.decision, decided.proposal, settings=self._settings
             )
             await self._deps.store.save_approval(request)
-            sent = await self._effects.send(email.message_id, _request_action(request), mail)
+            action = action_names.approval_request(request.request_id)
+            sent = await self._effects.send(email.message_id, action, mail)
             await self._deps.store.set_approval_thread(request.request_id, sent.thread_id)
 
     @activity.defn
@@ -471,7 +472,7 @@ class Activities:
                 )
                 # The settings may have changed while the manager decided: send what was shown.
                 mail = mail.model_copy(update={"body_text": request.draft_body})
-                await self._effects.send(email.message_id, "template_reply", mail)
+                await self._effects.send(email.message_id, action_names.TEMPLATE_REPLY, mail)
                 return None
             reply = ReplyDraft(subject=request.draft_subject, body=request.draft_body)
             mail = pipeline.drafted_reply(email, reply, settings=self._settings)
@@ -479,7 +480,9 @@ class Activities:
             offered = proposal.alternatives if proposal and request.event is None else []
             check = partial(self._slot_problem, offered) if offered else None
             try:
-                await self._effects.send(email.message_id, "drafted_reply", mail, check=check)
+                await self._effects.send(
+                    email.message_id, action_names.DRAFTED_REPLY, mail, check=check
+                )
             except OutdatedError as outdated:
                 return str(outdated)
             return None
@@ -496,7 +499,8 @@ class Activities:
             mail = pipeline.approval_notice(
                 request, email, kind, actions, asked=asked, settings=self._settings
             )
-            await self._effects.send(email.message_id, f"{kind.value}:{request_id}", mail)
+            action = action_names.approval_notice(kind.value, request_id)
+            await self._effects.send(email.message_id, action, mail)
 
     # ----------------------------------------------------------------- audit
 
@@ -563,7 +567,8 @@ class Activities:
 
     async def _approval_mail(self, request: ApprovalRequest) -> Email | None:
         """The approval mail as Gmail stored it, or None when it cannot be found any more."""
-        sent = await self._effects.sent(request.message_id, _request_action(request))
+        action = action_names.approval_request(request.request_id)
+        sent = await self._effects.sent(request.message_id, action)
         if sent is None:
             return None
         try:
@@ -579,11 +584,6 @@ def _auto_reply_kind(email: Email) -> str:
     """The kind of the ledger row for a thread's automatic reply: it names the email whose
     reply took the place, so a repeated step recognises its own."""
     return f"auto_reply:{email.message_id}"
-
-
-def _request_action(request: ApprovalRequest) -> str:
-    """The ledger action of the approval mail."""
-    return f"approval_request:{request.request_id}"
 
 
 def storable_time(moment: datetime, fallback: datetime) -> datetime:

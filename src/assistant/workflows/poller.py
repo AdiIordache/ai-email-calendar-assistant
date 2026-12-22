@@ -31,7 +31,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 with workflow.unsafe.imports_passed_through():
     from assistant import pipeline
-    from assistant.domain import ids
+    from assistant.domain import action_names, ids
     from assistant.domain.approval import (
         contains_token,
         is_authentic_manager_reply,
@@ -234,7 +234,7 @@ class PollerActivities:
         message Gmail cannot serve does not stop every run at the same place for ever."""
         async with self._steps.attempt("give_up_on", message_id):
             for number in range(1, MAX_STOPS + 1):
-                key = ids.ledger_key(message_id, f"route_stopped:{number}")
+                key = ids.ledger_key(message_id, action_names.route_stopped(number))
                 stop = await self._deps.store.ledger_begin(key, "stop")
                 if stop.state is LedgerState.NEW:
                     return False
@@ -480,14 +480,15 @@ class PollerActivities:
             "Reply with only APPROVE or only REJECT on the first line.",
             f"The request expires on {expires:%Y-%m-%d %H:%M %Z}.",
         ]
-        await self._answer(request, reply, f"clarification:{number}", lines)
+        action = action_names.approval_clarification(number, request.request_id)
+        await self._answer(request, reply, action, lines)
 
     async def _clarification_number(self, request: ApprovalRequest, reply: Email) -> int | None:
         """Which question this reply gets: the one it already has, else the next free one,
         else None. Each number is a ledger row holding the reply it belongs to."""
         store = self._deps.store
         for number in range(1, MAX_CLARIFICATIONS + 1):
-            action = f"approval_clarification_for:{request.request_id}:{number}"
+            action = action_names.approval_clarification_for(request.request_id, number)
             key = ids.ledger_key(request.message_id, action)
             await store.ledger_begin(key, "clarification")
             await store.ledger_complete(key, {"reply": reply.message_id})  # the first one stays
@@ -504,13 +505,13 @@ class PollerActivities:
             "Your answer changed nothing. If something still has to be done, "
             "please handle the email yourself.",
         ]
-        await self._answer(request, reply, "late", lines)
+        action = action_names.approval_late(request.request_id)
+        await self._answer(request, reply, action, lines)
 
     async def _answer(
-        self, request: ApprovalRequest, reply: Email, name: str, lines: list[str]
+        self, request: ApprovalRequest, reply: Email, action: str, lines: list[str]
     ) -> None:
         """A short mail in the approval thread, where an answer to it is recognised."""
-        action = f"approval_{name}:{request.request_id}"
         _, _, domain = self._settings.gmail_address.rpartition("@")
         parent = reply.rfc822_message_id
         subject = single_line(reply.subject)
@@ -570,7 +571,9 @@ class PollerActivities:
         """Label the message, best effort, and write its audit entry without reading it again."""
         label = self._settings.label_prefix + NEEDS_REVIEW_LABEL
         try:
-            await self._effects.change_labels(message_id, "needs_review", add=[label], remove=[])
+            await self._effects.change_labels(
+                message_id, action_names.NEEDS_REVIEW, add=[label], remove=[]
+            )
             marked = True
         except (PermanentError, TransientError):
             marked = False
@@ -590,7 +593,7 @@ class PollerActivities:
 
 
 def _route_key(message_id: str) -> str:
-    return ids.ledger_key(message_id, "route")
+    return ids.ledger_key(message_id, action_names.ROUTE)
 
 
 def _temporal_error(operation: str, error: RPCError) -> TransientError:
