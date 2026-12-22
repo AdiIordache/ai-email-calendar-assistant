@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from assistant.domain.characters import FORMAT
 from assistant.domain.models import AuthResult, Email, Link, Signals
 from assistant.mail.urls import (
     Target,
@@ -182,7 +183,7 @@ def _as_read(text: str) -> str:
     dots), invisible format characters such as zero-width spaces and soft hyphens removed,
     ideographic full stops read as dots, and enclosing brackets or quotes dropped."""
     folded = unicodedata.normalize("NFKC", text).translate(_IDEOGRAPHIC_STOPS)
-    visible = "".join(char for char in folded if unicodedata.category(char) != "Cf")
+    visible = "".join(char for char in folded if unicodedata.category(char) not in FORMAT)
     return visible.strip().strip(_ENCLOSING).strip()
 
 

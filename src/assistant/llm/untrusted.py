@@ -12,6 +12,8 @@ import re
 import unicodedata
 from urllib.parse import urlsplit
 
+from assistant.domain.characters import CONTROL_FORMAT_AND_SURROGATE
+
 # Angle brackets in untrusted text become single guillemets, and so do the characters that
 # read as one (fullwidth and small forms, CJK, technical and mathematical angle brackets,
 # ornaments, modifier arrowheads), so no look-alike can forge one of our tags.
@@ -103,7 +105,7 @@ def _strip_invisible(text: str) -> str:
     return "".join(
         c
         for c in _VARIATION_SELECTORS.sub("", text)
-        if c in "\n\t" or unicodedata.category(c) not in {"Cc", "Cf", "Cs"}
+        if c in "\n\t" or unicodedata.category(c) not in CONTROL_FORMAT_AND_SURROGATE
     )
 
 
