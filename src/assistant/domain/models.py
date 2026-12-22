@@ -1,6 +1,7 @@
 """Shared domain types. Everything else in the package is built against these.
 
-All datetimes are timezone-aware. See DESIGN.md for the meaning of each type.
+All datetimes are timezone-aware. The types do not check it: the code that converts or stores one
+refuses a naive one. See DESIGN.md for the meaning of each type.
 """
 
 from __future__ import annotations
