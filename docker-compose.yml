@@ -211,7 +211,8 @@ services:
 
   # Optional, started by `make mcp`: read-only tools for an MCP client, without a login. It gets
   # no Google credential, so it cannot act. The model key and the settings that decide about an
-  # email are for its dry run. A name without a value takes the value from .env.
+  # email are for its dry run. A name without a value takes the value from .env, unless the shell that
+  # runs make sets it too.
   mcp:
     <<: *app
     profiles: [mcp]

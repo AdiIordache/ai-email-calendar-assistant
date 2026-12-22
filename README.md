@@ -220,12 +220,21 @@ over stdio: `uv --directory <this checkout> run python -m assistant.mcp_server -
 
 **It can only read.** No tool sends, books, labels or approves anything, because the agent that
 calls it may itself have read a hostile email, and approval belongs to the manager's own mail. The
-process holds no Google credential, and PostgreSQL refuses it every write. The dry run makes one
-model call, which costs what it always costs; it does not read the calendar and drafts no reply.
+process holds no Google credential, and it opens the database in read-only transactions, in which
+PostgreSQL refuses every write. The dry run makes one model call, which costs what it always costs;
+it does not read the calendar and drafts no reply.
+
+**It can only show what is stored.** The signals (SPF, DKIM, DMARC, suspicious links) of a processed
+email are not in the audit trail, so `get_email` lacks them; `triage_email` returns them for the
+email you paste. `get_status` cannot tell when the inbox was last read; the worker's log can.
 
 **Its results quote strangers.** Sender, subject and summary come from emails. They are cleaned,
 cut and marked as untrusted, but the client's model still reads them. Bodies, drafts and approval
 tokens are never returned. Like the dashboard it has no login and is bound to localhost.
+
+**Not verified:** `triage_email` was tested with scripted model answers only, never with a real model
+call, and the server only with the client of the official SDK, over HTTP and stdio, never with a
+desktop client.
 
 ## Deploy to Google Cloud
 

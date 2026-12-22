@@ -246,7 +246,9 @@ status 421, a page of another site 403.
 
 **The dry run** (`triage_email`) needs a real model provider, and each call costs one classification.
 It uses the settings of the worker, but keeps its own circuit breakers. It is not counted in the
-worker's metrics.
+worker's metrics. The number of dry runs is not limited. It treats every email as a new one: a pasted
+answer to an approval request gets a label and a plan too, while the worker would act on the answer.
+Text pasted from an old email in another character set than UTF-8 can reach the model garbled.
 
 | Event | Meaning |
 |---|---|
