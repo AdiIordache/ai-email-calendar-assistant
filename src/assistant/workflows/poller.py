@@ -1,105 +1,84 @@
-"""The inbox poll: one workflow run lists the new messages and routes each of them.
+"""The activities of a poll: list the new messages, route each one, move the cursor.
 
-A Temporal Schedule starts ``PollInboxWorkflow`` every few seconds and never two at once
-(``assistant.worker``). The cursor moves only after every message of the listing was routed
-or its failure was recorded, so a crash repeats work and never loses mail. Repeating is
-harmless: a routed message has a finished ledger row, a workflow id exists once, and the
-notices to the manager go through the same ledger as every other mail (docs/workflow.md).
+``workflows.poll_workflow`` decides their order, ``workflows.routing`` what a message is. Each
+may safely run again: a routed message has a finished ledger row, a workflow id exists once, and
+the notices to the manager go through the same ledger as every other mail (docs/workflow.md).
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from collections import Counter
-from collections.abc import Awaitable, Callable
-from dataclasses import replace
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
-from temporalio import activity, workflow
+from temporalio import activity
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
-from temporalio.exceptions import (
-    ActivityError,
-    WorkflowAlreadyStartedError,
-    is_cancelled_exception,
-)
+from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
-with workflow.unsafe.imports_passed_through():
-    from assistant.domain import action_names, ids
-    from assistant.domain.approval import (
-        APPROVAL_SUBJECT_START,
-        contains_token,
-        parse_verdict,
-        quotes_subject,
-    )
-    from assistant.domain.models import (
-        NEEDS_REVIEW_LABEL,
-        ActionRecord,
-        ActionStatus,
-        ActionType,
-        ApprovalMode,
-        ApprovalRequest,
-        ApprovalStatus,
-        ApprovalVerdict,
-        Email,
-        LedgerState,
-        NewMessages,
-        Outcome,
-        OutgoingEmail,
-        PrimaryLabel,
-        Signals,
-    )
-    from assistant.domain.templates import single_line
-    from assistant.mail.quotes import strip_quoted_reply
-    from assistant.mail.signals import compute_signals
-    from assistant.pipeline import reasons
-    from assistant.pipeline.audit import AuditInput, audit_entry
-    from assistant.pipeline.trim import trim_email
-    from assistant.ports import (
-        GOOGLE_CALL_TIMEOUT_SECONDS,
-        CursorExpiredError,
-        NotFoundError,
-        PermanentError,
-        TransientError,
-    )
-    from assistant.workflows.activities import (
-        Activities,
-        RunOptions,
-        storable_time,
-    )
-    from assistant.workflows.contracts import (
-        APPROVAL_SIGNAL,
-        EMAIL_WORKFLOW,
-        POLL_WORKFLOW,
-        ApprovalDecision,
-        EmailWorkflowInput,
-    )
-    from assistant.workflows.routing import (
-        ApprovalReply,
-        ApprovalReplyLate,
-        ApprovalReplyRepeated,
-        ApprovalReplyUnclear,
-        Ignore,
-        IgnoreReason,
-        Manager,
-        NewEmail,
-        decided_by,
-        not_incoming_reason,
-        route,
-    )
-    from assistant.workflows.side_effects import SideEffects
-    from assistant.workflows.steps import (
-        CIRCUIT_OPEN,
-        ENDPOINT_UNAVAILABLE,
-        TRANSIENT,
-        Steps,
-        application_error,
-    )
+from assistant.domain import action_names, ids
+from assistant.domain.approval import (
+    APPROVAL_SUBJECT_START,
+    contains_token,
+    parse_verdict,
+    quotes_subject,
+)
+from assistant.domain.models import (
+    NEEDS_REVIEW_LABEL,
+    ActionRecord,
+    ActionStatus,
+    ActionType,
+    ApprovalMode,
+    ApprovalRequest,
+    ApprovalStatus,
+    ApprovalVerdict,
+    Email,
+    LedgerState,
+    NewMessages,
+    Outcome,
+    OutgoingEmail,
+    PrimaryLabel,
+    Signals,
+)
+from assistant.domain.templates import single_line
+from assistant.mail.quotes import strip_quoted_reply
+from assistant.mail.signals import compute_signals
+from assistant.pipeline import reasons
+from assistant.pipeline.audit import AuditInput, audit_entry
+from assistant.pipeline.trim import trim_email
+from assistant.ports import (
+    CursorExpiredError,
+    NotFoundError,
+    PermanentError,
+    TransientError,
+)
+from assistant.workflows.activities import storable_time
+from assistant.workflows.contracts import (
+    APPROVAL_SIGNAL,
+    EMAIL_WORKFLOW,
+    ApprovalDecision,
+    EmailWorkflowInput,
+)
+from assistant.workflows.routing import (
+    ApprovalReply,
+    ApprovalReplyLate,
+    ApprovalReplyRepeated,
+    ApprovalReplyUnclear,
+    Ignore,
+    IgnoreReason,
+    Manager,
+    NewEmail,
+    decided_by,
+    not_incoming_reason,
+    route,
+)
+from assistant.workflows.side_effects import SideEffects
+from assistant.workflows.steps import Steps
 
 if TYPE_CHECKING:
     from assistant.workflows.deps import Deps
@@ -111,7 +90,6 @@ FIRST_START = "first_start"  # the name of the stored time of the first poll
 MAX_CLARIFICATIONS = 3  # questions to the manager per approval request
 BUG_ATTEMPTS = 5  # attempts at a message that fails with an unexpected exception
 MAX_STOPS = 10  # runs one message may end early, or miss, before it is given up on
-ROUTE_BUDGET = timedelta(minutes=2)  # of one message in one run: the others are waiting
 _RECENT_REQUESTS = 100  # how many of the newest approval requests are searched for a token
 
 
@@ -588,122 +566,3 @@ def _route_key(message_id: str) -> str:
 def _temporal_error(operation: str, error: RPCError) -> TransientError:
     """Only the status goes on: the message of the error may quote anything."""
     return TransientError(f"Temporal {operation} failed: {error.status.name}")
-
-
-# --------------------------------------------------------------------------- workflow
-
-
-@workflow.defn(name=POLL_WORKFLOW)
-class PollInboxWorkflow:
-    """One poll of the inbox. It always completes and reports, except when cancelled."""
-
-    def __init__(self) -> None:
-        self._options = RunOptions()
-        self._summary = PollSummary()
-        self._kinds: Counter[str] = Counter()
-        self._reasons: Counter[str] = Counter()
-
-    @workflow.run
-    async def run(self) -> PollSummary:
-        started = workflow.now()
-        summary = self._summary
-        try:
-            await self._poll()
-        except ActivityError as error:
-            if is_cancelled_exception(error):
-                raise
-            circuit = _error_type(error) == CIRCUIT_OPEN
-            summary.outcome = PollOutcome.SKIPPED_OPEN_CIRCUIT if circuit else PollOutcome.FAILED
-            summary.error = _reason(error)
-        summary = summary.model_copy(
-            update={
-                **self._kinds,
-                "ignored_reasons": dict(self._reasons),
-                "duration_ms": round((workflow.now() - started) / timedelta(milliseconds=1)),
-            }
-        )
-        await self._run(PollerActivities.report_poll, summary)
-        return summary
-
-    async def _poll(self) -> None:
-        """List, route each message in order, then move the cursor if nothing is left behind."""
-        self._options = await self._run(Activities.load_options)
-        listed = await self._google(PollerActivities.list_new)
-        self._summary.listed, self._summary.more = len(listed.message_ids), listed.more
-        for message_id in listed.message_ids:
-            routed = await self._route(message_id)
-            if routed is None:
-                continue
-            self._kinds[routed.kind.value] += 1
-            if routed.reason is not None:
-                self._reasons[routed.reason] += 1
-        if not self._summary.more:
-            await self._run(PollerActivities.save_cursor, listed.cursor)
-
-    async def _route(self, message_id: str) -> Routed | None:
-        """How the message was routed, or None when it failed for good (recorded) or for now:
-        then the cursor stays, so the next run tries it again. A failure that says nothing
-        about the message ends the run."""
-        try:
-            return await self._google(
-                PollerActivities.route_message,
-                message_id,
-                budget=min(self._options.budget, ROUTE_BUDGET),
-            )
-        except ActivityError as error:
-            if is_cancelled_exception(error):
-                raise
-            # None: the attempts ran into their time limit and none reported an error.
-            kind = _error_type(error)
-            may_pass = kind in (CIRCUIT_OPEN, ENDPOINT_UNAVAILABLE, TRANSIENT, None)
-            if may_pass and not await self._run(PollerActivities.give_up_on, message_id):
-                if kind != TRANSIENT:
-                    raise
-                self._summary.more = True
-                return None
-            await self._run(PollerActivities.record_failure, message_id, _reason(error))
-            self._summary.failed += 1
-            return None
-
-    async def _google[T](
-        self,
-        method: Callable[..., Awaitable[T]],
-        *args: Any,
-        budget: timedelta | None = None,
-    ) -> T:
-        """A step that calls Gmail. An open circuit is not retried here: the next scheduled
-        run is the retry."""
-        retry = self._options.retry
-        types = [*(retry.non_retryable_error_types or []), CIRCUIT_OPEN]
-        retry = replace(retry, non_retryable_error_types=types)
-        return await self._run(method, *args, retry=retry, budget=budget)
-
-    async def _run[T](
-        self,
-        method: Callable[..., Awaitable[T]],
-        *args: Any,
-        retry: Any = None,
-        budget: timedelta | None = None,
-    ) -> T:
-        options = self._options
-        return await workflow.execute_activity_method(
-            method,
-            args=args,
-            # One more Google call than an email step: read the message, look for an earlier
-            # notice, send the notice.
-            start_to_close_timeout=options.io_timeout
-            + timedelta(seconds=GOOGLE_CALL_TIMEOUT_SECONDS),
-            schedule_to_close_timeout=budget or options.budget,
-            retry_policy=retry or options.retry,
-        )
-
-
-def _error_type(error: ActivityError) -> str | None:
-    failure = application_error(error)
-    return None if failure is None else failure.type
-
-
-def _reason(error: ActivityError) -> str:
-    failure = application_error(error)
-    detail = str(error.cause or error) if failure is None else f"{failure.type}: {failure.message}"
-    return f"{error.activity_type} failed: {detail}"

@@ -56,7 +56,7 @@ with workflow.unsafe.imports_passed_through():
         EmailWorkflowResult,
         EmailWorkflowStatus,
     )
-    from assistant.workflows.steps import MESSAGE_DELETED, application_error
+    from assistant.workflows.steps import MESSAGE_DELETED, application_error, failure_reason
 
 _NOT_REACHED = "not reached: an earlier step failed"
 # The step kept failing until its time or its attempts were used up; it was not refused.
@@ -435,10 +435,5 @@ def _message_deleted(error: ActivityError | _StepFailed) -> bool:
 
 
 def _reason(error: ActivityError | _StepFailed) -> str:
-    """The step and the error it last ended with."""
-    if isinstance(error, _StepFailed):
-        return str(error)
-    cause = application_error(error)
-    if cause is None:
-        return f"{error.activity_type} failed: {error.cause or error}"
-    return f"{error.activity_type} failed: {cause.type}: {cause.message}"
+    """Why the run could not go on."""
+    return str(error) if isinstance(error, _StepFailed) else failure_reason(error)

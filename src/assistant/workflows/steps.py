@@ -145,3 +145,10 @@ def application_error(error: ActivityError) -> ApplicationError | None:
     while cause is not None and not isinstance(cause, ApplicationError):
         cause = cause.__cause__
     return cause
+
+
+def failure_reason(error: ActivityError) -> str:
+    """The step and the error it last ended with, for the audit entry and the log."""
+    cause = application_error(error)
+    detail = str(error.cause or error) if cause is None else f"{cause.type}: {cause.message}"
+    return f"{error.activity_type} failed: {detail}"
