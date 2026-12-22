@@ -33,8 +33,6 @@ from assistant.breakers import (
     BreakerStore,
     CircuitState,
     FailureKind,
-    MemoryBreakerStore,
-    PostgresBreakerStore,
     Transition,
     TransitionReason,
     clamp_wait,
@@ -52,9 +50,7 @@ from assistant.domain.models import (
     OutgoingEmail,
     SentMessage,
 )
-from assistant.llm.factory import build_llm_client
 from assistant.ports import (
-    GOOGLE_CALL_TIMEOUT_SECONDS,
     CalendarPort,
     ContentRefusedError,
     EndpointUnavailableError,
@@ -87,20 +83,31 @@ __all__ = [
     "GuardedCalendar",
     "GuardedGmail",
     "GuardedLLM",
-    "MemoryBreakerStore",
     "OnChange",
-    "PostgresBreakerStore",
     "Transition",
     "TransitionReason",
     "activity_retry_budget",
     "activity_retry_policy",
-    "build_breakers",
-    "build_resilient_llm",
     "endpoint_problem",
     "retry_schedule",
 ]
 
 logger = logging.getLogger(__name__)
+
+
+def __getattr__(name: str) -> Any:
+    """The old address of what moved. ``workflows.deps`` still imports it from here; delete this
+    function when nothing does."""
+    if name in ("MemoryBreakerStore", "PostgresBreakerStore"):
+        from assistant.store import breakers
+
+        return getattr(breakers, name)
+    if name in ("build_breakers", "build_resilient_llm"):
+        from assistant import wiring
+
+        return getattr(wiring, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 # A breaker whose own store fails logs at most one warning per this many seconds.
 _STORE_WARNING_INTERVAL_SECONDS = 60.0
@@ -192,7 +199,7 @@ class CircuitOpenError(TransientError):
 type OnChange = Callable[[str, CircuitState, CircuitState, TransitionReason], None]
 
 
-def _utc_now() -> datetime:
+def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
@@ -213,7 +220,7 @@ class CircuitBreaker:
         store: BreakerStore,
         policy: BreakerPolicy,
         *,
-        clock: Callable[[], datetime] = _utc_now,
+        clock: Callable[[], datetime] = utc_now,
         on_change: OnChange | None = None,
     ) -> None:
         require(bool(name), "a circuit breaker needs a name")
@@ -358,6 +365,32 @@ class CircuitBreaker:
             self._on_change(self._name, transition.old, transition.new, transition.reason)
         except Exception:
             logger.warning("circuit breaker %r: on_change failed", self._name, exc_info=True)
+
+
+class Breakers(Mapping[str, CircuitBreaker]):
+    """The application's breakers by name, for wiring the ports and exposing their state.
+
+    ``wiring.build_breakers`` makes them from the settings."""
+
+    def __init__(self, breakers: Iterable[CircuitBreaker], store: BreakerStore) -> None:
+        self._breakers = {breaker.name: breaker for breaker in breakers}
+        self._store = store
+
+    def __getitem__(self, name: str) -> CircuitBreaker:
+        return self._breakers[name]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._breakers)
+
+    def __len__(self) -> int:
+        return len(self._breakers)
+
+    async def states(self) -> dict[str, CircuitState]:
+        """Each breaker's stored state; one that was never used is closed."""
+        stored = await self._store.snapshot()
+        return {
+            name: stored[name].state if name in stored else CircuitState.CLOSED for name in self
+        }
 
 
 def _failure_kind(error: Exception) -> tuple[FailureKind, float]:
@@ -532,99 +565,3 @@ def _failover_reason(error: Exception) -> FailoverReason:
             return FailoverReason.RATE_LIMITED
         case FailureKind.TRANSIENT:
             return FailoverReason.TRANSIENT
-
-
-# ---------------------------------------------------------------------------- construction
-
-
-class Breakers(Mapping[str, CircuitBreaker]):
-    """The application's breakers by name, for wiring the ports and exposing their state."""
-
-    def __init__(self, breakers: Iterable[CircuitBreaker], store: BreakerStore) -> None:
-        self._breakers = {breaker.name: breaker for breaker in breakers}
-        self._store = store
-
-    def __getitem__(self, name: str) -> CircuitBreaker:
-        return self._breakers[name]
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._breakers)
-
-    def __len__(self) -> int:
-        return len(self._breakers)
-
-    async def states(self) -> dict[str, CircuitState]:
-        """Each breaker's stored state; one that was never used is closed."""
-        stored = await self._store.snapshot()
-        return {
-            name: stored[name].state if name in stored else CircuitState.CLOSED for name in self
-        }
-
-
-def build_breakers(
-    settings: Settings,
-    store: BreakerStore,
-    *,
-    on_change: OnChange | None = None,
-    clock: Callable[[], datetime] = _utc_now,
-) -> Breakers:
-    """The breakers ``gmail``, ``calendar``, ``llm`` and ``llm_fallback``.
-
-    Their state is in the store, so these model breakers and the ones inside
-    ``build_resilient_llm`` act as one; each transition is reported by whichever made it.
-    """
-    google = BreakerPolicy.from_settings(settings, call_timeout_seconds=GOOGLE_CALL_TIMEOUT_SECONDS)
-    model = _model_policy(settings)
-    policies = {GMAIL: google, CALENDAR: google, LLM: model, LLM_FALLBACK: model}
-    return Breakers(
-        [
-            CircuitBreaker(name, store, policy, clock=clock, on_change=on_change)
-            for name, policy in policies.items()
-        ],
-        store,
-    )
-
-
-def build_resilient_llm(
-    settings: Settings,
-    store: BreakerStore,
-    *,
-    build: Callable[[Settings], LLMClient] = build_llm_client,
-    on_change: OnChange | None = None,
-    on_failover: Callable[[str], None] | None = None,
-    clock: Callable[[], datetime] = _utc_now,
-) -> LLMClient:
-    """The configured model behind its breaker, with failover when a fallback is configured.
-
-    A configuration error in either model is raised here, naming the variable, so it shows
-    at start-up and not at the first outage.
-    """
-    policy = _model_policy(settings)
-    primary = GuardedLLM(
-        build(settings), CircuitBreaker(LLM, store, policy, clock=clock, on_change=on_change)
-    )
-    try:
-        fallback_settings = settings.fallback_llm()
-    except ValueError as exc:
-        raise PermanentError(f"LLM_FALLBACK_PROVIDER is not usable: {exc}") from exc
-    if fallback_settings is None:
-        return primary
-    if not fallback_settings.llm_model.strip():
-        raise PermanentError("LLM_FALLBACK_MODEL must be set when LLM_FALLBACK_PROVIDER is set")
-    try:
-        fallback_model = build(fallback_settings)
-    except PermanentError as exc:
-        raise PermanentError(
-            f"the failover model is misconfigured: {exc} "
-            "(LLM_FALLBACK_API_KEY and LLM_FALLBACK_ENDPOINT override the provider's own "
-            "variables)"
-        ) from exc
-    fallback = GuardedLLM(
-        fallback_model,
-        CircuitBreaker(LLM_FALLBACK, store, policy, clock=clock, on_change=on_change),
-    )
-    return FailoverLLM(primary, fallback, on_failover=on_failover)
-
-
-def _model_policy(settings: Settings) -> BreakerPolicy:
-    return BreakerPolicy.from_settings(settings, call_timeout_seconds=settings.llm_timeout_seconds)

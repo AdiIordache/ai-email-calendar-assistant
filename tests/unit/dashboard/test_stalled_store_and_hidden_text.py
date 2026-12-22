@@ -14,8 +14,8 @@ from prometheus_client.parser import text_string_to_metric_families
 import assistant.dashboard.app as dashboard_app
 from assistant.dashboard.app import create_app
 from assistant.dashboard.present import clean
-from assistant.dashboard.totals import summarize
 from assistant.domain.models import CalendarEvent
+from assistant.monitoring.totals import summarize
 from assistant.store.memory import MemoryStore
 from tests.unit.dashboard.builders import NOW, approval, audit_entry, settings
 from tests.unit.dashboard.client import html, make_client, seed

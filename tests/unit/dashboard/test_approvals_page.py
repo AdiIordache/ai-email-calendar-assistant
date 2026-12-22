@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from assistant.domain.models import ApprovalStatus
+from assistant.dashboard.app import APPROVALS_READ
+from assistant.domain.models import ApprovalRequest, ApprovalStatus
 from assistant.store.memory import MemoryStore
 from tests.unit.dashboard.builders import NOW, approval, audit_entry
 from tests.unit.dashboard.client import html, make_client, seed
@@ -80,6 +81,67 @@ def test_pending_requests_come_first_then_decided_ones() -> None:
     ]
     links = [str(a["href"]) for a in page.select("td.subject a")]
     assert links == ["/emails/msg-b", "/emails/msg-a", "/emails/msg-gone"]
+
+
+def _decided(count: int) -> list[ApprovalRequest]:
+    """``req-0`` is the newest."""
+    return [
+        approval(
+            f"req-{n}",
+            message_id=f"msg-{n}",
+            created_at=NOW - timedelta(minutes=n),
+            status=ApprovalStatus.APPROVED,
+            decided_at=NOW,
+        )
+        for n in range(count)
+    ]
+
+
+def test_older_decided_requests_are_left_out_and_the_page_says_so() -> None:
+    store = MemoryStore()
+    seed(store, [], _decided(APPROVALS_READ + 1))
+
+    page = html(make_client(store).get("/approvals"))
+
+    names = [row[0] for row in body_rows(find(page, "#decided"))]
+    assert names == [f"msg-{n}" for n in range(APPROVALS_READ)]
+    assert f"newest {APPROVALS_READ} requests" in text(find(page, ".cut"))
+
+
+def test_a_list_that_just_fits_is_not_called_cut() -> None:
+    store = MemoryStore()
+    seed(store, [], _decided(APPROVALS_READ))
+
+    page = html(make_client(store).get("/approvals"))
+
+    assert len(body_rows(find(page, "#decided"))) == APPROVALS_READ
+    assert page.select_one(".cut") is None
+
+
+def test_a_request_that_still_waits_is_listed_however_old_it_is() -> None:
+    store = MemoryStore()
+    waiting = approval("req-old", message_id="msg-old", created_at=NOW - timedelta(days=9))
+    seed(store, [], [*_decided(APPROVALS_READ + 1), waiting])
+
+    page = html(make_client(store).get("/approvals"))
+
+    assert [row[0] for row in body_rows(find(page, "#pending"))] == ["msg-old"]
+    assert text(page.select("main h2")[0]) == "Pending (1)"
+
+
+def test_only_waiting_requests_among_the_newest_do_not_read_as_none_ever_decided() -> None:
+    store = MemoryStore()
+    waiting = [
+        approval(f"req-w{n}", message_id=f"msg-w{n}", created_at=NOW + timedelta(minutes=n))
+        for n in range(APPROVALS_READ)
+    ]
+    seed(store, [], [*_decided(1), *waiting])
+
+    page = html(make_client(store).get("/approvals"))
+
+    assert len(body_rows(find(page, "#pending"))) == APPROVALS_READ
+    assert "No approval requests have been decided yet." not in text(page)
+    assert page.select_one(".cut") is not None
 
 
 def test_the_page_has_no_control_that_could_decide_anything() -> None:

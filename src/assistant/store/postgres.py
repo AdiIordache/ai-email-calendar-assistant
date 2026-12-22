@@ -42,7 +42,6 @@ from assistant.ports import LOCK_WAIT_SECONDS, PermanentError, Store, TransientE
 from assistant.store.connection import BoundedConnection, answer_limit, bounded_conninfo
 from assistant.store.rules import (
     as_utc,
-    auto_reply_key,
     encode_json,
     encode_ledger_result,
     in_process_lock,
@@ -181,11 +180,6 @@ WHERE EXCLUDED.updated_at >= audit.updated_at
 """
 
 _SELECT_AUDIT = "SELECT message_id, payload, outcome, received_at, updated_at FROM audit"
-
-_RECORD_AUTO_REPLY = """
-INSERT INTO auto_reply_log (key, address, sent_at) VALUES (%(key)s, %(address)s, %(at)s)
-ON CONFLICT (key) DO NOTHING
-"""
 
 _COUNT_AUTO_REPLIES = """
 SELECT count(*) AS replies FROM auto_reply_log
@@ -417,10 +411,6 @@ class PostgresStore(Store):
         require_key(request_id=request_id)
         return await self._approval("get_approval", " WHERE request_id = %(value)s", request_id)
 
-    async def get_approval_by_token(self, token: str) -> ApprovalRequest | None:
-        require_key(token=token)
-        return await self._approval("get_approval_by_token", " WHERE token = %(value)s", token)
-
     async def get_approval_by_thread(self, thread_id: str) -> ApprovalRequest | None:
         require_key(thread_id=thread_id)
         return await self._approval(
@@ -467,6 +457,15 @@ class PostgresStore(Store):
         )
         return [_approval_from_row(row) for row in rows]
 
+    async def list_message_approvals(self, message_id: str) -> list[ApprovalRequest]:
+        require_key(message_id=message_id)
+        rows = await self._fetch_all(
+            "list_message_approvals",
+            _SELECT_APPROVALS + " WHERE message_id = %(message_id)s" + _NEWEST_APPROVALS_FIRST,
+            {"message_id": message_id},
+        )
+        return [_approval_from_row(row) for row in rows]
+
     async def _approval(self, operation: str, where: str, value: str) -> ApprovalRequest | None:
         row = await self._fetch_one(operation, _SELECT_APPROVALS + where, {"value": value})
         return None if row is None else _approval_from_row(row)
@@ -500,24 +499,6 @@ class PostgresStore(Store):
         return [_audit_from_row(row) for row in rows]
 
     # ------------------------------------------------------------------ automatic replies
-
-    async def last_auto_reply_at(self, address: str) -> datetime | None:
-        address = address.lower()
-        require_key(address=address)
-        row = await self._fetch_one(
-            "last_auto_reply_at",
-            "SELECT max(sent_at) AS last_at FROM auto_reply_log WHERE address = %(address)s",
-            {"address": address},
-        )
-        last_at: datetime | None = row["last_at"] if row else None  # timestamptz: aware
-        return None if last_at is None else as_utc(last_at)
-
-    async def record_auto_reply(self, address: str, at: datetime) -> None:
-        address = address.lower()
-        require_key(address=address)
-        require_aware(at=at)
-        params = {"key": auto_reply_key(address, at), "address": address, "at": at}
-        await self._execute("record_auto_reply", _RECORD_AUTO_REPLY, params)
 
     async def count_auto_replies(self, address: str, since: datetime) -> int:
         address = address.lower()

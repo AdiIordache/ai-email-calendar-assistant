@@ -1,9 +1,9 @@
 """What the application's state accepts, and how it is handed back: the rules both stores share.
 
 Most are PostgreSQL's limits, checked before a value reaches a store, so that ``PostgresStore``
-and ``MemoryStore`` accept and refuse the same values with the same errors. The rest are the
-lock both take inside one process and the name of a reply recorded without a key. No driver and
-no connection here: code that only needs a rule does not import the PostgreSQL adapter.
+and ``MemoryStore`` accept and refuse the same values with the same errors. The rest is the
+lock both take inside one process. No driver and no connection here: code that only needs a rule
+does not import the PostgreSQL adapter.
 """
 
 from __future__ import annotations
@@ -123,11 +123,6 @@ def as_utc(moment: datetime) -> datetime:
     the session's zone keeps the answer the same whatever the server is configured with.
     """
     return moment.astimezone(UTC)
-
-
-def auto_reply_key(address: str, at: datetime) -> str:
-    """The name of a reply recorded without one: the same address and instant is the same reply."""
-    return f"{address} {as_utc(at).isoformat()}"
 
 
 def _has_unstorable_text(value: object) -> bool:

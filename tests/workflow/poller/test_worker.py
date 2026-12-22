@@ -34,8 +34,6 @@ from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-from assistant import worker
-from assistant.breakers import MemoryBreakerStore
 from assistant.domain.models import (
     ActionRecord,
     ActionStatus,
@@ -46,7 +44,22 @@ from assistant.domain.models import (
     Outcome,
 )
 from assistant.ports import PermanentError, TransientError
-from assistant.resilience import GMAIL, CircuitState, TransitionReason, build_breakers
+from assistant.resilience import GMAIL, CircuitState, TransitionReason
+from assistant.store.breakers import MemoryBreakerStore
+from assistant.wiring import build_breakers
+from assistant.worker import schedule as schedule_module
+from assistant.worker.metrics import Counters, Metrics
+from assistant.worker.metrics_server import http_server, metrics_app
+from assistant.worker.process import (
+    MAX_CONCURRENT_ACTIVITIES,
+    concurrent_activities,
+    main,
+    run,
+    serve,
+    stop_on_signal,
+)
+from assistant.worker.schedule import ensure_schedule
+from assistant.worker.settings import load_settings
 from assistant.workflows.contracts import POLL_SCHEDULE_ID, POLL_WORKFLOW
 from assistant.workflows.poller import PollOutcome, PollSummary
 from tests.builders import make_settings
@@ -80,7 +93,7 @@ async def test_a_wrong_setting_is_named_and_no_secret_is_shown(
     monkeypatch.setenv("OPENAI_API_KEY", "planted-key")
     monkeypatch.setenv(name, value)
     with pytest.raises(PermanentError, match=name) as caught:
-        worker.load_settings()
+        load_settings()
     assert "planted" not in str(caught.value)
 
 
@@ -101,14 +114,14 @@ async def test_the_start_fails_naming_the_missing_variable(
     override: dict[str, Any], name: str
 ) -> None:
     with pytest.raises(PermanentError, match=name):
-        await worker.run(make_settings(**(COMPLETE | override)), asyncio.Event())
+        await run(make_settings(**(COMPLETE | override)), asyncio.Event())
 
 
 async def test_the_process_ends_with_an_error_code_when_it_cannot_start(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("METRICS_PORT", "none")
-    assert worker.main([]) == 1
+    assert main([]) == 1
     assert "METRICS_PORT" in capsys.readouterr().err
 
 
@@ -163,7 +176,7 @@ class FakeSchedules:
 
 
 async def _ensure(client: Any, **settings: Any) -> None:
-    await worker.ensure_schedule(client, make_settings(**settings))
+    await ensure_schedule(client, make_settings(**settings))
 
 
 async def test_the_schedule_is_created_once_however_many_workers_start() -> None:
@@ -207,16 +220,16 @@ async def server(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Client]:
     if not address:
         pytest.skip("TEST_TEMPORAL_ADDRESS is not set: the test server has no schedules")
     client = await Client.connect(address, data_converter=pydantic_data_converter)
-    monkeypatch.setattr(worker, "POLL_SCHEDULE_ID", f"test-{uuid.uuid4()}")
+    monkeypatch.setattr("assistant.worker.schedule.POLL_SCHEDULE_ID", f"test-{uuid.uuid4()}")
     yield client
     with suppress(RPCError):  # the test created none
-        await client.get_schedule_handle(worker.POLL_SCHEDULE_ID).delete()
+        await client.get_schedule_handle(schedule_module.POLL_SCHEDULE_ID).delete()
 
 
 async def test_a_real_server_keeps_one_schedule_and_takes_the_new_interval(server: Client) -> None:
     queue = f"schedule-{uuid.uuid4()}"
     await asyncio.gather(*(_ensure(server, temporal_task_queue=queue) for _ in range(2)))
-    handle = server.get_schedule_handle(worker.POLL_SCHEDULE_ID)
+    handle = server.get_schedule_handle(schedule_module.POLL_SCHEDULE_ID)
     await handle.pause(note="by hand")
     unchanged = (await handle.describe()).info.last_updated_at
 
@@ -257,15 +270,15 @@ async def test_the_metrics_show_the_store_the_circuits_and_this_process() -> Non
     with pytest.raises(TransientError):
         await build_breakers(settings, breakers, clock=clock)[GMAIL].call(_down)
 
-    counters = worker.Counters()
+    counters = Counters()
     counters.polled(PollSummary(outcome=PollOutcome.OK))
     counters.activity_failures.labels(activity="classify").inc()
     counters.failed_over("timeout")
     counters.circuit_changed(
         GMAIL, CircuitState.CLOSED, CircuitState.OPEN, TransitionReason.THRESHOLD
     )
-    metrics = worker.Metrics(world.store, breakers, counters, clock=clock)
-    response = await _get(worker.metrics_app(metrics, settings))
+    metrics = Metrics(world.store, breakers, counters, clock=clock)
+    response = await _get(metrics_app(metrics, settings))
 
     assert response.status_code == 200
     lines = response.text.splitlines()
@@ -296,15 +309,15 @@ async def _down() -> None:
 
 async def test_the_metrics_survive_a_lost_database(monkeypatch: pytest.MonkeyPatch) -> None:
     world = World()
-    counters = worker.Counters()
+    counters = Counters()
     counters.polled(PollSummary(outcome=PollOutcome.FAILED))
-    metrics = worker.Metrics(world.store, MemoryBreakerStore(), counters)
+    metrics = Metrics(world.store, MemoryBreakerStore(), counters)
 
     async def lost(**_: Any) -> Any:
         raise TransientError("no database")
 
     monkeypatch.setattr(world.store, "list_audit", lost)
-    text = (await _get(worker.metrics_app(metrics, world.settings))).text
+    text = (await _get(metrics_app(metrics, world.settings))).text
     assert "assistant_database_up 0.0" in text
     assert 'assistant_polls_total{outcome="failed"} 1.0' in text
 
@@ -315,18 +328,18 @@ async def test_the_metrics_survive_a_lost_database(monkeypatch: pytest.MonkeyPat
 )
 async def test_only_expected_host_names_are_answered(host: str, status: int) -> None:
     world = World()
-    app = worker.metrics_app(worker.Metrics(world.store, MemoryBreakerStore()), world.settings)
+    app = metrics_app(Metrics(world.store, MemoryBreakerStore()), world.settings)
     assert (await _get(app, "/healthz", host)).status_code == status
 
 
 async def test_the_server_answers_to_its_own_address_and_names_a_taken_port() -> None:
     """A scraper that finds scaled workers through DNS calls each by its address."""
     world = World()
-    app = worker.metrics_app(worker.Metrics(world.store, MemoryBreakerStore()), world.settings)
-    async with worker.http_server(app, 0) as port, httpx.AsyncClient() as client:
+    app = metrics_app(Metrics(world.store, MemoryBreakerStore()), world.settings)
+    async with http_server(app, 0) as port, httpx.AsyncClient() as client:
         assert (await client.get(f"http://127.0.0.1:{port}/healthz")).status_code == 200
         with pytest.raises(PermanentError, match="METRICS_PORT"):
-            async with worker.http_server(app, port):
+            async with http_server(app, port):
                 pytest.fail("the port was taken")
     with socket.create_server(("", port)):
         pass  # free again
@@ -365,11 +378,11 @@ async def test_a_stop_lets_the_running_activity_finish(
             },
         )
 
-    monkeypatch.setattr(worker, "Worker", with_slow)
+    monkeypatch.setattr("assistant.worker.process.Worker", with_slow)
     stop = asyncio.Event()
     with caplog.at_level(logging.INFO, logger="assistant.worker"):
         running = asyncio.create_task(
-            worker.serve(world.deps, MemoryBreakerStore(), temporal.client, stop)
+            serve(world.deps, MemoryBreakerStore(), temporal.client, stop)
         )
         handle = await temporal.client.start_workflow(
             SlowWorkflow.run,
@@ -387,19 +400,19 @@ async def test_a_stop_lets_the_running_activity_finish(
     completed = EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED
     assert completed in [event.event_type for event in history.events]  # not cancelled
     await handle.terminate()
-    assert made[0]["max_concurrent_activities"] == worker.MAX_CONCURRENT_ACTIVITIES
+    assert made[0]["max_concurrent_activities"] == MAX_CONCURRENT_ACTIVITIES
     events = [json.loads(r.getMessage())["event"] for r in caplog.records]
     assert events == ["worker_started", "worker_stopping", "worker_stopped"]
 
 
 async def test_the_bridge_gets_more_slots_so_waiting_answers_do_not_stop_the_poll() -> None:
     settings = make_settings(llm_provider="bridge", llm_allow_dev_bridge=True)
-    assert worker.concurrent_activities(settings) > worker.MAX_CONCURRENT_ACTIVITIES
+    assert concurrent_activities(settings) > MAX_CONCURRENT_ACTIVITIES
 
 
 @pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
 async def test_a_signal_asks_for_the_stop(number: signal.Signals) -> None:
     stop = asyncio.Event()
-    with worker.stop_on_signal(stop):
+    with stop_on_signal(stop):
         os.kill(os.getpid(), number)
         await asyncio.wait_for(stop.wait(), 5)

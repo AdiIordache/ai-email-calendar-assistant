@@ -12,8 +12,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from urllib.parse import urlencode
 
-from assistant.dashboard.totals import is_urgent, primary_label
 from assistant.domain.models import URGENT_LABEL, AuditEntry, Outcome, PrimaryLabel
+from assistant.monitoring.totals import is_urgent, primary_label
 
 PAGE_SIZE = 50
 # The deepest page: keeps the store offset and a filtered scan bounded.

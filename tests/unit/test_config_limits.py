@@ -4,13 +4,10 @@ import pytest
 
 from assistant.config import Settings
 from assistant.ports import PermanentError
-from assistant.resilience import (
-    MemoryBreakerStore,
-    activity_retry_budget,
-    activity_retry_policy,
-    build_breakers,
-)
-from assistant.worker import load_settings
+from assistant.resilience import activity_retry_budget, activity_retry_policy
+from assistant.store.breakers import MemoryBreakerStore
+from assistant.wiring import build_breakers
+from assistant.worker.settings import load_settings
 
 MONTH = 30 * 24 * 3600
 TIMES = [

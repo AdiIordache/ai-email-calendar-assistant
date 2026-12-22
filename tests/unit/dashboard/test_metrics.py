@@ -8,9 +8,9 @@ import pytest
 from prometheus_client.parser import text_string_to_metric_families
 from prometheus_client.samples import Sample
 
-from assistant.dashboard.metrics import CACHE_SECONDS, MetricsCache, render_metrics
-from assistant.dashboard.totals import NO_LABEL, summarize
 from assistant.domain.models import Outcome, PrimaryLabel
+from assistant.monitoring.metrics import CACHE_SECONDS, MetricsCache, render_metrics
+from assistant.monitoring.totals import NO_LABEL, summarize
 from assistant.ports import TransientError
 from tests.unit.dashboard.builders import NOW, FixedClock, audit_entry, usage
 

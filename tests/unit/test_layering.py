@@ -2,7 +2,7 @@
 
 Rules are at the bottom and I/O is at the edge. The logic knows the outside world only through
 the interfaces in ``ports``; the adapters implement them; only the composition roots
-(``workflows.deps``, ``worker``, ``dashboard.app``) choose an adapter and connect it.
+(``wiring``, ``workflows.deps``, ``worker``, ``dashboard.app``) choose an adapter and connect it.
 
 The imports are read from the source with ``ast``, nothing is imported, and an import inside a
 function or under ``TYPE_CHECKING`` counts like any other. Names are relative to ``assistant``;
@@ -28,6 +28,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     "domain.models": set(),
     "ports": {"domain.models"},
     "http_errors": set(),
+    "bounded_wait": {"ports"},
     "logging_setup": {"config", "ports"},
     # The rules. No I/O, no adapter.
     "domain": {"config", "domain", "ports"},
@@ -40,9 +41,9 @@ MAY_IMPORT: dict[str, set[str]] = {
     "store": {"config", "domain", "ports", "store"},
     "store.rules": {"ports"},  # what both stores accept: no PostgreSQL
     "store.memory": {"domain", "ports", "store.rules"},
-    # The circuit breakers: their state with its two stores, one of them on PostgreSQL, then the
-    # guards around the ports.
-    "breakers": {"config", "ports", "store"},
+    "store.breakers": {"bounded_wait", "breakers", "ports", "store.postgres", "store.rules"},
+    # The circuit breakers: their rules, then the guards around the ports.
+    "breakers": {"config"},
     "resilience": {"breakers", "config", "domain", "ports"},
     # Temporal. The workflows decide the order of the steps, the activities do them through ports.
     "workflows": set(),  # a new module here needs a row of its own
@@ -79,20 +80,43 @@ MAY_IMPORT: dict[str, set[str]] = {
         "workflows.side_effects",
         "workflows.steps",
     },
+    # What the dashboard and the worker both show.
+    "monitoring": {"domain", "monitoring"},
     # The dashboard reads the store and the breaker states: no Google, no model, no Temporal.
-    "dashboard": {"breakers", "config", "dashboard", "domain", "ports", "store.rules"},
+    "dashboard": {
+        "breakers",
+        "config",
+        "dashboard",
+        "domain",
+        "monitoring",
+        "ports",
+        "store.rules",
+    },
     # The composition roots. The dashboard's connects only the store.
-    "dashboard.app": {"breakers", "config", "dashboard", "domain", "ports", "store"},
+    "dashboard.app": {
+        "bounded_wait",
+        "breakers",
+        "config",
+        "dashboard",
+        "domain",
+        "monitoring",
+        "ports",
+        "store",
+    },
+    "wiring": {"breakers", "config", "llm.factory", "ports", "resilience"},
     "workflows.deps": ANYTHING,
     "worker": ANYTHING,
+    # Its parts that connect nothing.
+    "worker.settings": {"config", "google.gmail", "ports"},
+    "worker.schedule": {"config", "ports", "workflows.contracts"},
+    "worker.metrics": {"breakers", "domain", "monitoring", "ports", "workflows.poller"},
+    "worker.metrics_server": {"config", "monitoring", "ports", "worker.metrics"},
 }
 
 # Imports that break a rule above and are kept, each with its reason.
 EXCEPTIONS: dict[tuple[str, str], str] = {
-    ("resilience", "llm.factory"): (
-        "build_resilient_llm is wiring: it builds the primary and the fallback model. Its place "
-        "is workflows.deps"
-    ),
+    ("resilience", "store.breakers"): "the old address of the breaker stores, for workflows.deps",
+    ("resilience", "wiring"): "the old address of the functions there, for workflows.deps",
     ("workflows.activities", "llm.bridge"): (
         "one constant, the wait of the development bridge, from which the time limit of a model "
         "step is computed"

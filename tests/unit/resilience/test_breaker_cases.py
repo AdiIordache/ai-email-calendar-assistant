@@ -24,10 +24,9 @@ from assistant.resilience import (
     CircuitBreaker,
     CircuitOpenError,
     CircuitState,
-    MemoryBreakerStore,
-    PostgresBreakerStore,
     TransitionReason,
 )
+from assistant.store.breakers import MemoryBreakerStore, PostgresBreakerStore
 from assistant.store.postgres import Pool
 from tests.unit.resilience.support import (
     POLICY,

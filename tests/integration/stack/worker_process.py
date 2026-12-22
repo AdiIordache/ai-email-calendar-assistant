@@ -15,7 +15,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from assistant import worker
+from assistant.worker import process, schedule
 from assistant.workflows import activities, deps, poller, side_effects
 
 _LENGTH = struct.Struct("!I")
@@ -95,7 +95,7 @@ def _remote(target: str, port: int) -> Any:
 def main() -> int:
     port = int(os.environ["QA_PORT"])
     patches: list[tuple[Any, str, Any]] = [
-        (worker, "POLL_SCHEDULE_ID", os.environ["TEMPORAL_TASK_QUEUE"]),
+        (schedule, "POLL_SCHEDULE_ID", os.environ["TEMPORAL_TASK_QUEUE"]),
         (activities, "GOOGLE_CALL_TIMEOUT_SECONDS", 3),
         (activities, "_TIMEOUT_MARGIN_SECONDS", 1),
         (side_effects, "RESEND_WAIT_SECONDS", 1.0),
@@ -106,7 +106,7 @@ def main() -> int:
     ]
     for module, name, value in patches:
         setattr(module, name, value)
-    return worker.main([])
+    return process.main([])
 
 
 if __name__ == "__main__":

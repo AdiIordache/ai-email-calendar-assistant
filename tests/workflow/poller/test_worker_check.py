@@ -9,13 +9,15 @@ from typing import Any
 
 import pytest
 
-from assistant import worker
-from assistant.breakers import MemoryBreakerStore
 from assistant.config import Settings
 from assistant.domain.models import LLMRequest, LLMResponse
 from assistant.google.fake_gmail import FakeGmail
 from assistant.ports import LLMClient, PermanentError, TransientError
-from assistant.resilience import build_breakers
+from assistant.store.breakers import MemoryBreakerStore
+from assistant.wiring import build_breakers
+from assistant.worker.check import check
+from assistant.worker.connections import Connections
+from assistant.worker.process import main
 from tests.builders import make_settings
 from tests.workflow.support import World
 from tests.workflow.test_deps import COMPLETE
@@ -48,19 +50,19 @@ class Stage:
         self.asked: list[str] = []
         self.broken: set[str] = set()
         self.lines: list[str] = []
-        monkeypatch.setattr(worker, "connections", self._connections)
-        monkeypatch.setattr(worker, "pending_migrations", self._pending)
-        monkeypatch.setattr(worker, "check_temporal", self._temporal)
-        monkeypatch.setattr(worker, "read_calendar_zone", self._zone)
-        monkeypatch.setattr(worker, "build_llm_client", self._llm)
+        monkeypatch.setattr("assistant.worker.check.connections", self._connections)
+        monkeypatch.setattr("assistant.worker.check.pending_migrations", self._pending)
+        monkeypatch.setattr("assistant.worker.check.check_temporal", self._temporal)
+        monkeypatch.setattr("assistant.worker.check.read_calendar_zone", self._zone)
+        monkeypatch.setattr("assistant.worker.check.build_llm_client", self._llm)
 
     @asynccontextmanager
-    async def _connections(self, settings: Settings) -> AsyncIterator[worker.Connections]:
+    async def _connections(self, settings: Settings) -> AsyncIterator[Connections]:
         world = World(config=settings)
         world.gmail = self.gmail  # type: ignore[assignment]
         store = MemoryBreakerStore()
         breakers = build_breakers(settings, store)
-        yield worker.Connections(
+        yield Connections(
             replace(world.deps, gmail=self.gmail),
             None,
             store,
@@ -85,7 +87,7 @@ class Stage:
         return TinyLLM(provider, self.asked, broken=provider in self.broken)
 
     async def check(self, *, llm: bool = False) -> bool:
-        return await worker.check(self.settings, llm=llm, report=self.lines.append)
+        return await check(self.settings, llm=llm, report=self.lines.append)
 
     def statuses(self) -> dict[str, str]:
         return {name.rstrip(":"): status for status, name, *_ in map(str.split, self.lines)}
@@ -184,14 +186,14 @@ async def test_the_bridge_is_not_asked(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_an_unreachable_database_skips_what_needs_it() -> None:
     lines: list[str] = []
     settings = make_settings(**(COMPLETE | {"temporal_address": "127.0.0.1:1"}))
-    assert not await worker.check(settings, llm=False, report=lines.append)
+    assert not await check(settings, llm=False, report=lines.append)
     assert [line.split()[0] for line in lines] == ["ok", "FAILED", "FAILED", "skipped", "skipped"]
 
 
 async def test_a_missing_variable_ends_the_check() -> None:
     lines: list[str] = []
     settings = make_settings(**(COMPLETE | {"google_refresh_token": ""}))
-    assert not await worker.check(settings, llm=False, report=lines.append)
+    assert not await check(settings, llm=False, report=lines.append)
     [line] = lines
     assert line.startswith("FAILED")
     assert "GOOGLE_REFRESH_TOKEN" in line
@@ -201,11 +203,11 @@ async def test_the_command_ends_with_1_and_prints_a_line(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("METRICS_PORT", "none")
-    assert worker.main(["--check"]) == 1
+    assert main(["--check"]) == 1
     assert "METRICS_PORT" in capsys.readouterr().out
 
 
 async def test_llm_belongs_to_check(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
-        worker.main(["--llm"])
+        main(["--llm"])
     assert "--check" in capsys.readouterr().err

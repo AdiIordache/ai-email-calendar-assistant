@@ -1,4 +1,4 @@
-"""``assistant.breakers``: the stores without the SDKs, every name still in ``resilience``."""
+"""``assistant.breakers``: the rules without the SDKs, every name still in ``resilience``."""
 
 from __future__ import annotations
 
@@ -21,8 +21,6 @@ MOVED = [
     "GMAIL",
     "LLM",
     "LLM_FALLBACK",
-    "MemoryBreakerStore",
-    "PostgresBreakerStore",
     "SERVER_WAIT_CAP_SECONDS",
     "TRIAL_LEASE_MARGIN_SECONDS",
     "Transition",

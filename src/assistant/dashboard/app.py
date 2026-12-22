@@ -1,6 +1,6 @@
 """The read-only dashboard: the audit trail and the approvals, rendered on the server.
 
-``create_app`` builds the app over any ``Store`` (tests use ``MemoryStore``). The
+``create_app`` builds the app over any ``DashboardStore`` (tests use ``MemoryStore``). The
 module-level ``app`` is what uvicorn runs: its lifespan opens the PostgreSQL pool from
 the settings and closes it on shutdown, so importing this module connects to nothing.
 
@@ -10,7 +10,6 @@ It has no login: it is bound to localhost and reached through an SSH tunnel in t
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -18,7 +17,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request
@@ -30,10 +29,10 @@ from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
-from assistant.breakers import BreakerStatus, BreakerStore, PostgresBreakerStore
+from assistant.bounded_wait import answer_in_time
+from assistant.breakers import BreakerStatus, BreakerStore
 from assistant.config import Settings, get_settings
 from assistant.dashboard.connections import connections
-from assistant.dashboard.metrics import MetricsCache, render_metrics
 from assistant.dashboard.present import (
     action_name,
     display,
@@ -52,10 +51,13 @@ from assistant.dashboard.query import (
     ListQuery,
     parse_list_query,
 )
-from assistant.dashboard.security import AllowedHosts, SecurityHeaders, security_headers
-from assistant.dashboard.totals import NO_LABEL, WINDOW, is_urgent, summarize
+from assistant.dashboard.security import SecurityHeaders, security_headers
 from assistant.domain.models import ApprovalStatus, AuditEntry, Outcome
-from assistant.ports import PermanentError, Store, TransientError
+from assistant.monitoring.hosts import AllowedHosts
+from assistant.monitoring.metrics import MetricsCache, render_metrics
+from assistant.monitoring.totals import NO_LABEL, WINDOW, is_urgent, summarize
+from assistant.ports import AuditReader, PermanentError, StateReader, TransientError
+from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import PostgresStore, create_pool
 from assistant.store.rules import require_key
 
@@ -66,6 +68,9 @@ TEMPLATES = _HERE / "templates"
 STATIC = _HERE / "static"
 
 NEWEST_ON_OVERVIEW = 20
+# The approvals page reads this many of the newest requests, and every pending one: those are few,
+# since each ends by itself, and one that waits for an answer must not drop off the page.
+APPROVALS_READ = 200
 # Entries read per store call while filtering the email list (the store cannot filter).
 _SCAN_CHUNK = 500
 # How long a request waits for a database connection before the page says unavailable.
@@ -76,8 +81,6 @@ _HEALTH_TIMEOUT_SECONDS = 2.0
 # How long the overview waits for the breaker states, which are only an extra.
 _BREAKERS_TIMEOUT_SECONDS = 2.0
 _READ = ["GET", "HEAD"]
-# Reads that ran out of time and are still being cancelled.
-_abandoned: set[asyncio.Task[object]] = set()
 
 _ERROR_MESSAGES = {
     404: "There is nothing at this address.",
@@ -110,11 +113,19 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+class DashboardStore(StateReader, Protocol):
+    """All that the dashboard may ask of the store: it reads and changes nothing."""
+
+    async def get_cursor(self) -> str | None:
+        """One small value; the health check asks for it to see whether the store answers."""
+        ...
+
+
 @dataclass(frozen=True)
 class _Dashboard:
     """What the routes read from: set at startup, cleared at shutdown."""
 
-    store: Store
+    store: DashboardStore
     settings: Settings
     zone: ZoneInfo
     metrics: MetricsCache
@@ -122,7 +133,7 @@ class _Dashboard:
 
 
 def create_app(
-    store: Store,
+    store: DashboardStore,
     settings: Settings,
     *,
     clock: Clock = _utc_now,
@@ -152,7 +163,7 @@ async def _connect(app: FastAPI) -> AsyncIterator[None]:
 
 def _start(
     app: FastAPI,
-    store: Store,
+    store: DashboardStore,
     settings: Settings,
     clock: Clock,
     breakers: BreakerStore | None,
@@ -279,7 +290,7 @@ async def _overview(request: Request) -> HTMLResponse:
 async def _breaker_states(breakers: BreakerStore) -> dict[str, BreakerStatus] | None:
     """The stored states, or None when they cannot be read: that never breaks the page."""
     try:
-        return await _answer_in_time(breakers.snapshot(), _BREAKERS_TIMEOUT_SECONDS)
+        return await _ask_store(breakers.snapshot(), _BREAKERS_TIMEOUT_SECONDS)
     except Exception as exc:
         logger.warning("breaker states unavailable: %s: %s", type(exc).__name__, exc)
         return None
@@ -320,11 +331,7 @@ async def _email(request: Request, message_id: str) -> HTMLResponse:
     entry = await dashboard.store.get_audit(message_id) if _storable_id(message_id) else None
     if entry is None:
         raise HTTPException(404, detail="No email with this id has been processed.")
-    approvals = [
-        approval
-        for approval in await dashboard.store.list_approvals()
-        if approval.message_id == entry.message_id
-    ]
+    approvals = await dashboard.store.list_message_approvals(entry.message_id)
     settings = dashboard.settings
     return _render(
         request,
@@ -344,7 +351,9 @@ async def _email(request: Request, message_id: str) -> HTMLResponse:
 
 async def _approvals(request: Request) -> HTMLResponse:
     dashboard = _dashboard(request)
-    requests = await dashboard.store.list_approvals()
+    pending = await dashboard.store.list_approvals(ApprovalStatus.PENDING)
+    newest = await dashboard.store.list_approvals(limit=APPROVALS_READ + 1)
+    decided = [r for r in newest[:APPROVALS_READ] if r.status is not ApprovalStatus.PENDING]
     subjects = {e.message_id: e.subject for e in await dashboard.store.list_audit(limit=WINDOW)}
     return _render(
         request,
@@ -353,14 +362,15 @@ async def _approvals(request: Request) -> HTMLResponse:
             "title": "Approvals",
             "nav": "approvals",
             "zone": dashboard.zone,
-            "pending": [r for r in requests if r.status is ApprovalStatus.PENDING],
-            "decided": [r for r in requests if r.status is not ApprovalStatus.PENDING],
+            "pending": pending,
+            "decided": decided,
+            "cut_at": APPROVALS_READ if len(newest) > APPROVALS_READ else None,
             "subjects": subjects,
         },
     )
 
 
-async def _list_page(store: Store, query: ListQuery) -> tuple[list[AuditEntry], bool]:
+async def _list_page(store: AuditReader, query: ListQuery) -> tuple[list[AuditEntry], bool]:
     """The entries on the query's page, and whether a further page exists."""
     start = (query.page - 1) * PAGE_SIZE
     if query.unfiltered:
@@ -383,30 +393,16 @@ async def _list_page(store: Store, query: ListQuery) -> tuple[list[AuditEntry], 
 
 async def _health(request: Request) -> JSONResponse:
     try:
-        await _answer_in_time(_dashboard(request).store.get_cursor(), _HEALTH_TIMEOUT_SECONDS)
+        await _ask_store(_dashboard(request).store.get_cursor(), _HEALTH_TIMEOUT_SECONDS)
     except Exception as exc:  # any failure, expected or not, means not healthy
         logger.warning("health check failed: %s: %s", type(exc).__name__, exc)
         return JSONResponse({"status": "unavailable"}, status_code=503)
     return JSONResponse({"status": "ok"})
 
 
-async def _answer_in_time[T](call: Coroutine[Any, Any, T], limit: float) -> T:
-    """Await ``call`` for at most ``limit`` seconds. Not ``asyncio.timeout``: that waits for
-    the cancelled query to end, which on a stalled server takes psycopg ten seconds more."""
-    task = asyncio.create_task(call)
-    done, _ = await asyncio.wait({task}, timeout=limit)
-    if done:
-        return task.result()
-    _abandoned.add(task)  # the event loop keeps only a weak reference
-    task.add_done_callback(_forget)
-    task.cancel()
-    raise TransientError(f"the store did not answer within {limit} seconds")
-
-
-def _forget(task: asyncio.Task[object]) -> None:
-    _abandoned.discard(task)
-    if not task.cancelled():
-        task.exception()  # read it, or asyncio logs it as never retrieved
+async def _ask_store[T](question: Coroutine[Any, Any, T], seconds: float) -> T:
+    too_late = f"the store did not answer within {seconds} seconds"
+    return await answer_in_time(question, seconds, too_late=too_late)
 
 
 async def _metrics(request: Request) -> Response:

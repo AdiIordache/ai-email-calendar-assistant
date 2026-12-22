@@ -113,10 +113,12 @@ async def test_the_decision_respects_the_daily_limit_of_automatic_replies() -> N
         return decided.held_back
 
     now = world.clock()
-    await world.store.record_auto_reply(SENDER, now - timedelta(hours=23))
-    await world.store.record_auto_reply("someone@else.example", now)
+    await world.store.reserve_auto_reply(
+        "one", SENDER, now - timedelta(hours=23), since=now, limit=1
+    )
+    await world.store.reserve_auto_reply("two", "someone@else.example", now, since=now, limit=1)
     assert await held_back() == []
-    await world.store.record_auto_reply(SENDER, now)
+    await world.store.reserve_auto_reply("three", SENDER, now, since=now, limit=1)
     assert await held_back() == ["automatic reply limit reached"]
     world.clock.advance(hours=1, seconds=1)  # type: ignore[attr-defined]
     assert await held_back() == []

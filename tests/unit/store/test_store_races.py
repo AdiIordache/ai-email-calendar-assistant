@@ -12,7 +12,7 @@ import random
 import sys
 from collections import Counter
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, timedelta, timezone
 from typing import Any, Literal
 
 import psycopg
@@ -280,7 +280,7 @@ async def test_two_new_requests_with_one_token_store_exactly_one(wide: PostgresS
         assert len(errors) == CALLERS - 1, round_
         assert all(isinstance(e, PermanentError) for e in errors), errors
         assert all(token not in str(e) for e in errors)
-        stored = await wide.get_approval_by_token(token)
+        [stored] = [r for r in await wide.list_approvals() if r.token == token]
         assert stored in requests, round_
 
 
@@ -322,7 +322,7 @@ async def test_concurrent_audit_upserts_of_one_message_keep_the_newest(
     assert len(await wide.list_audit(limit=ROUNDS * 2)) == ROUNDS
 
 
-async def test_concurrent_auto_replies_in_any_case_and_zone_keep_the_latest(
+async def test_concurrent_auto_replies_in_any_case_and_zone_all_count_at_their_times(
     wide: PostgresStore,
 ) -> None:
     zones = [UTC, BERLIN, timezone(timedelta(hours=-11)), timezone(timedelta(hours=14))]
@@ -331,14 +331,21 @@ async def test_concurrent_auto_replies_in_any_case_and_zone_keep_the_latest(
         address = f"dana{round_}@example.com"
         spellings = [address, address.upper(), address.title()]
         times = [
-            (NOW + timedelta(minutes=rng.randrange(10_000))).astimezone(rng.choice(zones))
-            for _ in range(CALLERS)
+            (NOW + timedelta(minutes=minute)).astimezone(rng.choice(zones))
+            for minute in rng.sample(range(10_000), CALLERS)
         ]
 
-        await asyncio.gather(*(wide.record_auto_reply(rng.choice(spellings), t) for t in times))
+        await asyncio.gather(
+            *(
+                wide.reserve_auto_reply(
+                    f"msg-{round_}-{n}", rng.choice(spellings), at, since=NOW, limit=CALLERS
+                )
+                for n, at in enumerate(times)
+            )
+        )
 
-        last = await wide.last_auto_reply_at(address.upper())
-        assert last == max(times), round_
-        assert last is not None
-        assert last.utcoffset() == timedelta(0)
-        assert last == datetime.fromisoformat(max(times).astimezone(UTC).isoformat())
+        latest = max(times)
+        just_before = latest - timedelta(microseconds=1)
+        assert await wide.count_auto_replies(address.upper(), NOW - timedelta(days=1)) == CALLERS
+        assert await wide.count_auto_replies(address, just_before) == 1, round_
+        assert await wide.count_auto_replies(address, latest) == 0, round_

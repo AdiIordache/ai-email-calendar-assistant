@@ -68,7 +68,12 @@ class FailingStore(MemoryStore):
     async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
         raise self.error
 
-    async def list_approvals(self, status: ApprovalStatus | None = None) -> list[ApprovalRequest]:
+    async def list_approvals(
+        self, status: ApprovalStatus | None = None, limit: int | None = None
+    ) -> list[ApprovalRequest]:
+        raise self.error
+
+    async def list_message_approvals(self, message_id: str) -> list[ApprovalRequest]:
         raise self.error
 
 

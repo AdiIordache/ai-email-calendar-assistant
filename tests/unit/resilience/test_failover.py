@@ -22,8 +22,8 @@ from assistant.resilience import (
     FailoverReason,
     FailureKind,
     GuardedLLM,
-    MemoryBreakerStore,
 )
+from assistant.store.breakers import MemoryBreakerStore
 from tests.unit.resilience.support import POLICY, T0, FakeClock
 
 PROMPT = "confidential words from the email"

@@ -95,9 +95,11 @@ def a_call(rng: random.Random) -> tuple[str, tuple[Any, ...]]:
         [
             "set_cursor", "get_cursor", "mark_processed", "ledger_begin", "ledger_begin",
             "ledger_complete", "ledger_complete", "ledger_get", "save_approval",
-            "save_approval", "get_approval", "get_approval_by_token", "get_approval_by_thread",
-            "set_approval_thread", "set_approval_status", "list_approvals", "upsert_audit",
-            "get_audit", "list_audit", "last_auto_reply_at", "record_auto_reply",
+            "save_approval", "get_approval", "get_approval_by_thread",
+            "set_approval_thread", "set_approval_status", "list_approvals",
+            "list_message_approvals", "upsert_audit",
+            "get_audit", "list_audit", "count_auto_replies", "reserve_auto_reply",
+            "reserve_auto_reply",
         ]
     )  # fmt: skip
     match name:
@@ -105,7 +107,7 @@ def a_call(rng: random.Random) -> tuple[str, tuple[Any, ...]]:
             return name, (rng.choice(CURSORS),)
         case "get_cursor":
             return name, ()
-        case "mark_processed" | "get_audit":
+        case "mark_processed" | "get_audit" | "list_message_approvals":
             return name, (rng.choice(MESSAGES),)
         case "ledger_begin":
             return name, (rng.choice(KEYS), rng.choice(["send", "create_event", "nul\x00"]))
@@ -117,6 +119,7 @@ def a_call(rng: random.Random) -> tuple[str, tuple[Any, ...]]:
             request = approval(
                 rng.choice(IDS),
                 token=rng.choice(TOKENS),
+                message_id=rng.choice(MESSAGES[:3]),
                 approval_thread_id=rng.choice([None, None, *THREADS]),
                 status=rng.choice([ApprovalStatus.PENDING, *ApprovalStatus]),
                 created_at=a_moment(rng),
@@ -127,8 +130,6 @@ def a_call(rng: random.Random) -> tuple[str, tuple[Any, ...]]:
             return name, (request,)
         case "get_approval":
             return name, (rng.choice(IDS),)
-        case "get_approval_by_token":
-            return name, (rng.choice(TOKENS),)
         case "get_approval_by_thread":
             return name, (rng.choice(THREADS),)
         case "set_approval_thread":
@@ -149,10 +150,16 @@ def a_call(rng: random.Random) -> tuple[str, tuple[Any, ...]]:
             return name, (entry,)
         case "list_audit":
             return name, (rng.choice([0, 1, 2, 100, -1, 2**63]), rng.choice([0, 1, 3, -1]))
-        case "last_auto_reply_at":
-            return name, (rng.choice(ADDRESSES),)
+        case "count_auto_replies":
+            return name, (rng.choice(ADDRESSES), a_moment(rng))
         case _:
-            return "record_auto_reply", (rng.choice(ADDRESSES), a_moment(rng))
+            limits = {"since": a_moment(rng), "limit": rng.choice([0, 1, 2])}
+            return "reserve_auto_reply", (
+                rng.choice(MESSAGES),
+                rng.choice(ADDRESSES),
+                a_moment(rng),
+                limits,
+            )
 
 
 def strict(value: Any) -> Any:
@@ -172,6 +179,9 @@ def strict(value: Any) -> Any:
 
 async def outcome(store: Store, name: str, args: tuple[Any, ...]) -> tuple[str, Any]:
     try:
+        if name == "reserve_auto_reply":  # takes its limits by name
+            *given, limits = args
+            return "returned", await store.reserve_auto_reply(*given, **limits)
         return "returned", strict(await getattr(store, name)(*args))
     except Exception as exc:  # the class is what is compared
         return "raised", type(exc).__name__

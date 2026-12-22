@@ -27,14 +27,12 @@ CALLS: dict[str, Call] = {
     "save_approval-token": lambda s, t: s.save_approval(approval("req-2", token=t)),
     "save_approval-thread": lambda s, t: s.save_approval(approval(approval_thread_id=t)),
     "get_approval": lambda s, t: s.get_approval(t),
-    "get_approval_by_token": lambda s, t: s.get_approval_by_token(t),
     "get_approval_by_thread": lambda s, t: s.get_approval_by_thread(t),
+    "list_message_approvals": lambda s, t: s.list_message_approvals(t),
     "set_approval_thread": lambda s, t: s.set_approval_thread("req-1", t),
     "set_approval_status": lambda s, t: s.set_approval_status(t, ApprovalStatus.APPROVED, NOW),
     "upsert_audit-message_id": lambda s, t: s.upsert_audit(audit_entry(t)),
     "get_audit": lambda s, t: s.get_audit(t),
-    "last_auto_reply_at": lambda s, t: s.last_auto_reply_at(t),
-    "record_auto_reply": lambda s, t: s.record_auto_reply(t, NOW),
     "count_auto_replies": lambda s, t: s.count_auto_replies(t, NOW),
     "reserve_auto_reply-key": lambda s, t: s.reserve_auto_reply(
         t, "a@b.c", NOW, since=NOW, limit=1

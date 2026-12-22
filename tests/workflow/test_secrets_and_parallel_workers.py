@@ -206,7 +206,8 @@ async def test_a_reply_held_back_at_the_last_moment_is_skipped_and_explained(
     real = run.world.gmail.modify_labels
 
     async def meanwhile(message_id: str, add: list[str], remove: list[str]) -> None:
-        await run.world.store.record_auto_reply(SENDER, run.world.clock())
+        now = run.world.clock()
+        await run.world.store.reserve_auto_reply("other", SENDER, now, since=now, limit=1)
         await real(message_id, add, remove)
 
     run.world.gmail.modify_labels = meanwhile  # type: ignore[method-assign]

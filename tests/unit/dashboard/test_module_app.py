@@ -13,9 +13,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 import assistant.dashboard.app as dashboard_app
-from assistant.breakers import MemoryBreakerStore
 from assistant.config import Settings
 from assistant.ports import TransientError
+from assistant.store.breakers import MemoryBreakerStore
 from assistant.store.memory import MemoryStore
 from tests.unit.dashboard.builders import UNREACHABLE_DATABASE, settings
 
