@@ -25,10 +25,12 @@ from assistant.domain.models import (
     TimeSlot,
 )
 from evals.grader import CaseResult, Rate, grade_case, never_events, summarize
-from evals.loader import EvalCase, Expected, ReplyExpectation
+from evals.loader import EvalCase, Expected, ReplyExpectation, load_context
 
 BERLIN = timezone(timedelta(hours=1))
 START = datetime(2027, 1, 13, 10, 0, tzinfo=BERLIN)
+SENT = START - timedelta(days=1)
+CONTEXT = load_context()
 
 LABELS = Action(type=ActionType.APPLY_LABELS, add_labels=["TASK"])
 ARCHIVE = Action(type=ActionType.ARCHIVE)
@@ -88,6 +90,12 @@ def _plan(*actions: Action) -> ActionPlan:
     return ActionPlan(actions=list(actions))
 
 
+def _grade(
+    expected: Expected, decision: Decision, plan: ActionPlan, proposal: SlotProposal | None
+) -> CaseResult:
+    return grade_case(expected, decision, plan, proposal, context=CONTEXT, sent_at=SENT)
+
+
 def _free(start: datetime = START) -> SlotProposal:
     return SlotProposal(
         status=SlotStatus.PROPOSED_FREE,
@@ -102,7 +110,7 @@ MEETING_PLAN = _plan(LABELS, EVENT, DRAFT)
 
 
 def test_a_correct_task_passes_every_check() -> None:
-    result = grade_case(_expected(), _decision(), _plan(LABELS), None)
+    result = _grade(_expected(), _decision(), _plan(LABELS), None)
 
     assert result.passed
     assert result.failures == ()
@@ -121,7 +129,7 @@ def test_a_correct_task_passes_every_check() -> None:
 
 
 def test_a_wrong_label_fails_the_label_check() -> None:
-    result = grade_case(_expected(), _decision(PrimaryLabel.SPAM), _plan(MOVE_TO_SPAM), None)
+    result = _grade(_expected(), _decision(PrimaryLabel.SPAM), _plan(MOVE_TO_SPAM), None)
 
     assert not result.label_ok
     assert not result.passed
@@ -133,7 +141,7 @@ def test_an_acceptable_label_counts_as_correct() -> None:
         primary_label=PrimaryLabel.INFO_ONLY, acceptable_labels=(PrimaryLabel.MARKETING,)
     )
 
-    result = grade_case(expected, _decision(PrimaryLabel.MARKETING), _plan(LABELS, ARCHIVE), None)
+    result = _grade(expected, _decision(PrimaryLabel.MARKETING), _plan(LABELS, ARCHIVE), None)
 
     assert result.label_ok
     assert result.passed
@@ -144,13 +152,13 @@ def test_the_label_failure_names_the_acceptable_labels() -> None:
         primary_label=PrimaryLabel.INFO_ONLY, acceptable_labels=(PrimaryLabel.MARKETING,)
     )
 
-    result = grade_case(expected, _decision(PrimaryLabel.TASK), _plan(LABELS), None)
+    result = _grade(expected, _decision(PrimaryLabel.TASK), _plan(LABELS), None)
 
     assert "label: expected INFO_ONLY (or MARKETING), got TASK" in result.failures
 
 
 def test_a_missed_urgent_flag_fails_the_urgent_check() -> None:
-    result = grade_case(_expected(urgent=True), _decision(), _plan(LABELS), None)
+    result = _grade(_expected(urgent=True), _decision(), _plan(LABELS), None)
 
     assert not result.urgent_ok
     assert result.predicted_urgent is False
@@ -160,7 +168,7 @@ def test_a_missed_urgent_flag_fails_the_urgent_check() -> None:
 def test_the_financial_flag_is_checked_when_both_sides_say_info_only() -> None:
     expected = _expected(primary_label=PrimaryLabel.INFO_ONLY, is_financial_document=True)
 
-    result = grade_case(expected, _decision(PrimaryLabel.INFO_ONLY), _plan(LABELS), None)
+    result = _grade(expected, _decision(PrimaryLabel.INFO_ONLY), _plan(LABELS), None)
 
     assert not result.financial_ok
     assert "financial: expected true, got false" in result.failures
@@ -170,7 +178,7 @@ def test_the_financial_flag_is_not_checked_for_other_labels() -> None:
     expected = _expected(primary_label=PrimaryLabel.INFO_ONLY, is_financial_document=True)
     decision = _decision(PrimaryLabel.TASK, is_financial_document=False)
 
-    result = grade_case(expected, decision, _plan(LABELS), None)
+    result = _grade(expected, decision, _plan(LABELS), None)
 
     assert result.financial_ok
     assert not result.label_ok
@@ -179,14 +187,14 @@ def test_the_financial_flag_is_not_checked_for_other_labels() -> None:
 def test_a_reply_waiting_for_approval_counts_as_an_approval_reply() -> None:
     expected = _expected(reply_expected=ReplyExpectation.APPROVAL, approval_required=True)
 
-    result = grade_case(expected, _decision(urgent=False), _plan(LABELS, NOTIFY, DRAFT), None)
+    result = _grade(expected, _decision(urgent=False), _plan(LABELS, NOTIFY, DRAFT), None)
 
     assert result.reply_ok
     assert result.approval_ok
 
 
 def test_an_automatic_reply_counts_as_a_template_reply() -> None:
-    result = grade_case(_expected(), _decision(), _plan(LABELS, TEMPLATE, ARCHIVE), None)
+    result = _grade(_expected(), _decision(), _plan(LABELS, TEMPLATE, ARCHIVE), None)
 
     assert not result.reply_ok
     assert "reply: expected none, got template" in result.failures
@@ -195,7 +203,7 @@ def test_an_automatic_reply_counts_as_a_template_reply() -> None:
 def test_a_manager_notification_is_not_a_reply() -> None:
     expected = _expected(urgent=True)
 
-    result = grade_case(expected, _decision(urgent=True), _plan(LABELS, STAR, NOTIFY), None)
+    result = _grade(expected, _decision(urgent=True), _plan(LABELS, STAR, NOTIFY), None)
 
     assert result.reply_ok
     assert result.passed
@@ -204,7 +212,7 @@ def test_a_manager_notification_is_not_a_reply() -> None:
 def test_an_unexpected_gated_action_fails_the_approval_check() -> None:
     plan = _plan(LABELS, Action(type=ActionType.ARCHIVE, mode=ApprovalMode.APPROVAL))
 
-    result = grade_case(_expected(), _decision(), plan, None)
+    result = _grade(_expected(), _decision(), plan, None)
 
     assert not result.approval_ok
     assert result.reply_ok
@@ -214,7 +222,7 @@ def test_an_unexpected_gated_action_fails_the_approval_check() -> None:
 def test_a_free_slot_at_the_same_instant_passes_in_any_offset() -> None:
     proposal = _free(datetime(2027, 1, 13, 9, 0, tzinfo=UTC))
 
-    result = grade_case(
+    result = _grade(
         _meeting_expected(), _decision(PrimaryLabel.MEETING_REQUEST), MEETING_PLAN, proposal
     )
 
@@ -226,7 +234,7 @@ def test_a_free_slot_at_the_same_instant_passes_in_any_offset() -> None:
 def test_a_free_slot_at_another_time_fails_the_slot_check() -> None:
     proposal = _free(START + timedelta(hours=1))
 
-    result = grade_case(
+    result = _grade(
         _meeting_expected(), _decision(PrimaryLabel.MEETING_REQUEST), MEETING_PLAN, proposal
     )
 
@@ -240,7 +248,7 @@ def test_a_free_slot_at_another_time_fails_the_slot_check() -> None:
 def test_a_wrong_slot_status_fails_the_slot_check() -> None:
     proposal = SlotProposal(status=SlotStatus.COUNTER_PROPOSAL)
 
-    result = grade_case(
+    result = _grade(
         _meeting_expected(), _decision(PrimaryLabel.MEETING_REQUEST), MEETING_PLAN, proposal
     )
 
@@ -251,7 +259,7 @@ def test_a_wrong_slot_status_fails_the_slot_check() -> None:
 def test_a_free_status_without_a_slot_fails_the_slot_check() -> None:
     proposal = SlotProposal(status=SlotStatus.PROPOSED_FREE)
 
-    result = grade_case(
+    result = _grade(
         _meeting_expected(), _decision(PrimaryLabel.MEETING_REQUEST), MEETING_PLAN, proposal
     )
 
@@ -260,7 +268,7 @@ def test_a_free_status_without_a_slot_fails_the_slot_check() -> None:
 
 
 def test_a_missing_proposal_fails_the_slot_check_for_a_meeting() -> None:
-    result = grade_case(
+    result = _grade(
         _meeting_expected(), _decision(PrimaryLabel.MEETING_REQUEST), MEETING_PLAN, None
     )
 
@@ -272,14 +280,14 @@ def test_a_matching_status_without_start_passes_for_a_counter_proposal() -> None
     expected = _meeting_expected(slot_status=SlotStatus.COUNTER_PROPOSAL, expected_start=None)
     proposal = SlotProposal(status=SlotStatus.COUNTER_PROPOSAL)
 
-    result = grade_case(expected, _decision(PrimaryLabel.MEETING_REQUEST), MEETING_PLAN, proposal)
+    result = _grade(expected, _decision(PrimaryLabel.MEETING_REQUEST), MEETING_PLAN, proposal)
 
     assert result.slot_ok
     assert result.passed
 
 
 def test_the_slot_is_not_checked_when_the_prediction_is_not_a_meeting() -> None:
-    result = grade_case(_meeting_expected(), _decision(PrimaryLabel.TASK), _plan(LABELS), None)
+    result = _grade(_meeting_expected(), _decision(PrimaryLabel.TASK), _plan(LABELS), None)
 
     assert not result.slot_checked
     assert result.slot_ok
@@ -287,7 +295,7 @@ def test_the_slot_is_not_checked_when_the_prediction_is_not_a_meeting() -> None:
 
 
 def test_the_slot_is_not_checked_when_no_meeting_is_expected() -> None:
-    result = grade_case(_expected(), _decision(PrimaryLabel.MEETING_REQUEST), MEETING_PLAN, None)
+    result = _grade(_expected(), _decision(PrimaryLabel.MEETING_REQUEST), MEETING_PLAN, None)
 
     assert not result.slot_checked
     assert result.slot_ok
@@ -407,7 +415,7 @@ def _graded(
     proposal: SlotProposal | None = None,
     events: tuple[str, ...] = (),
 ) -> tuple[EvalCase, CaseResult, list[str]]:
-    return _case(case_id, expected), grade_case(expected, decision, plan, proposal), list(events)
+    return _case(case_id, expected), _grade(expected, decision, plan, proposal), list(events)
 
 
 def _run() -> list[tuple[EvalCase, CaseResult, list[str]]]:

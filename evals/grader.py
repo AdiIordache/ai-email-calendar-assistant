@@ -146,14 +146,13 @@ def grade_case(
     plan: ActionPlan,
     proposal: SlotProposal | None,
     *,
-    context: EvalContext | None = None,
-    sent_at: datetime | None = None,
+    context: EvalContext,
+    sent_at: datetime,
 ) -> CaseResult:
     """Compare the pipeline's decision, plan and slot proposal with the expectation.
 
-    ``context`` (the calendar and working week) and ``sent_at`` (the mail's Date) are
-    needed to check the alternatives of a proposal; a proposal that offers alternatives
-    without them raises ValueError rather than passing unchecked.
+    The alternatives of a proposal are checked against ``context`` (the calendar and working
+    week) and ``sent_at`` (the mail's Date).
     """
     failures: list[str] = []
 
@@ -207,7 +206,10 @@ def grade_case(
     failures += action_failures
 
     alternatives = proposal.alternatives if proposal is not None else []
-    alternative_failures = _alternative_failures(alternatives, context, sent_at)
+    alternative_failures = [
+        f"alternatives: {problem}"
+        for problem in alternative_problems(alternatives, context=context, sent_at=sent_at)
+    ]
     failures += alternative_failures
 
     return CaseResult(
@@ -311,21 +313,6 @@ def _slot_failure(expected: Expected, proposal: SlotProposal | None) -> str | No
             f"got {proposal.slot.start.isoformat()}"
         )
     return None
-
-
-def _alternative_failures(
-    alternatives: Sequence[TimeSlot], context: EvalContext | None, sent_at: datetime | None
-) -> list[str]:
-    if not alternatives:
-        return []
-    if context is None or sent_at is None:
-        raise ValueError(
-            "the proposal offers alternatives: grading them needs the context and sent_at"
-        )
-    return [
-        f"alternatives: {problem}"
-        for problem in alternative_problems(alternatives, context=context, sent_at=sent_at)
-    ]
 
 
 # --------------------------------------------------------------------------- never-events
