@@ -132,6 +132,7 @@ def log_transition(
 
 
 def _log_failover(reason: str) -> None:
+    """One line per call that went to the fallback model."""
     logger.warning(json.dumps({"event": "model_failover", "reason": reason}))
 
 
@@ -139,6 +140,6 @@ def _check(settings: Settings) -> None:
     """The settings no adapter checks when it is built."""
     if "@" not in settings.gmail_address:
         raise PermanentError("GMAIL_ADDRESS must be the address of the monitored inbox")
-    activity_retry_policy(settings)
+    activity_retry_policy(settings)  # raises for unusable RETRY_* values
     if not settings.approval_expiry_hours > 0:
         raise PermanentError("APPROVAL_EXPIRY_HOURS must be positive")

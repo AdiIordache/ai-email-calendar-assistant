@@ -1,6 +1,6 @@
 """The decision pipeline: one parsed email in, what should happen out.
 
-Composes the tested pieces (signals, prompts, guardrails, policy, templates, approval
+Composes the parts (signals, prompts, guardrails, policy, templates, approval
 text, ids, time resolution, slot finder) into the functions that both the workflow
 activities and the offline eval runner call, so the eval measures the same logic that
 runs in production. The only side effects are the model call and the calendar read;
@@ -107,10 +107,8 @@ _BLOCK_PHRASES = {
     RATE_LIMITED: AUTO_REPLY_LIMIT_REACHED,
 }
 
-# The only headers any step reads: mail.signals reads Gmail's authentication results, the
-# bulk-mail and the auto-reply headers; the router recognises mail the assistant sent itself
-# by the SENT label and X-Assistant-Key (the send idempotency key, since Gmail replaces the
-# Message-ID). The prompts and the approval checks read none.
+# The only headers any step reads. mail.signals needs Gmail's authentication results, the
+# bulk-mail and the auto-reply headers; workflows.routing needs X-Assistant-Key.
 KEPT_HEADERS = frozenset(
     {
         "authentication-results",
@@ -302,7 +300,7 @@ async def _find_slot(
     now: datetime,
     config: SchedulingConfig,
 ) -> SlotProposal:
-    """The slot proposal, with the notes from reading the proposed times first.
+    """The slot proposal; its notes start with those from reading the proposed times.
 
     A meeting request without meeting details is treated as one without a usable time:
     the reply asks the sender for times rather than booking anything.
@@ -321,7 +319,8 @@ async def _find_slot(
     with _dates_in_range():
         proposal = propose_slot(candidates, [*busy, *waiting], now=now, config=config)
         if waiting and propose_slot(candidates, busy, now=now, config=config).slot != proposal.slot:
-            notes = [*notes, HELD_TIME_NOTE]  # the calendar itself shows nothing there
+            # The manager's calendar shows nothing at that time, so the request has to say why.
+            notes = [*notes, HELD_TIME_NOTE]
     return proposal.model_copy(update={"notes": [*notes, *proposal.notes]})
 
 
@@ -500,6 +499,7 @@ def _reply(
     auto_submitted: bool,
     settings: Settings,
 ) -> OutgoingEmail:
+    """A mail to the sender of ``email``, in its thread."""
     parent = email.rfc822_message_id if _is_message_id(email.rfc822_message_id) else None
     references = [ref for ref in email.references if _is_message_id(ref)]
     if parent is not None:
@@ -519,6 +519,7 @@ def _reply(
 def _to_manager(
     email: Email, subject: str, body: str, action: str, *, settings: Settings
 ) -> OutgoingEmail:
+    """A mail about ``email`` to the manager, in a new thread."""
     manager = settings.manager_address
     if not manager:
         raise PermanentError("no manager address configured (MANAGER_EMAIL or GMAIL_ADDRESS)")
@@ -585,6 +586,7 @@ def _sender(email: Email) -> str:
 
 
 def _message_id(email: Email, action: str, settings: Settings) -> str:
+    """The idempotency key of the mail that ``action`` sends about ``email``."""
     local, at, domain = settings.gmail_address.rpartition("@")
     try:
         if not (local and at):
@@ -680,6 +682,7 @@ def _gated_reply_text(
     gated: list[Action],
     settings: Settings,
 ) -> tuple[str | None, str | None]:
+    """The (subject, body) of the reply the plan gates; (None, None) when it gates none."""
     for action in gated:
         if action.type is ActionType.SEND_DRAFTED_REPLY:
             if drafted is None:
@@ -693,6 +696,7 @@ def _gated_reply_text(
 def _gated_event(
     email: Email, decided: Decided, gated: list[Action], settings: Settings
 ) -> CalendarEvent | None:
+    """The event the plan creates, or None when it creates none."""
     if all(action.type is not ActionType.CREATE_CALENDAR_EVENT for action in gated):
         return None
     slot = decided.proposal.slot if decided.proposal else None
@@ -777,10 +781,9 @@ def trim_email(email: Email, *, body_chars: int = 20000, max_links: int = 50) ->
     """The bounded copy of ``email`` that travels through workflow history.
 
     The body is cut to ``body_chars`` (marker included), lists and sender-written fields
-    are capped (links the signals flag outlive the link cap, within a bound), and only the
-    headers some step reads are kept. The sender and Reply-To
-    are never altered: replies and the reply-to check depend on their exact value.
-    Trimming a trimmed copy changes nothing.
+    are capped (links the signals flag outlive the link cap, within a bound), and only
+    ``KEPT_HEADERS`` stay. The sender and Reply-To are never altered: replies and the
+    reply-to check depend on their exact value. Trimming a trimmed copy changes nothing.
     """
     if body_chars <= len(BODY_CUT_MARKER) or max_links < 0:
         raise ValueError("the body budget must exceed the marker and max_links be >= 0")

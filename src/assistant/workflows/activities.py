@@ -70,12 +70,14 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# The rest of an attempt beside its network calls: the store, and the wait for the calendar
+# lock (ports.LOCK_WAIT_SECONDS).
 _TIMEOUT_MARGIN_SECONDS = 30
 # The development bridge waits this long for a hand-written answer (llm.bridge) and
 # heartbeats at every poll; a missing heartbeat means the worker is gone.
 _BRIDGE_WAIT_SECONDS = 1800
 _BRIDGE_HEARTBEAT = timedelta(minutes=2)
-_ERROR_CHARS = 500
+_ERROR_CHARS = 500  # of one error message, in history and in the log line
 _DAY = timedelta(days=1)
 # How long a proposed time stays held while its reply is drafted; then the approval request
 # holds it. A run that never gets to ask gives the time back after this.
@@ -97,7 +99,7 @@ class _MessageDeletedError(PermanentError):
 
 
 class _OutdatedError(Exception):
-    """An approved text is not true any more; the message says why, in words of ours."""
+    """An approved text is not true any more; the message says why, in fixed words."""
 
 
 # --------------------------------------------------------------------------- payloads
@@ -381,6 +383,7 @@ class Activities:
             return None
 
     async def _reserve_notice(self, email: Email) -> str | None:
+        """Count the notice under the sender's daily limit before it is sent; why not, or None."""
         now = self._deps.clock()
         try:
             reserved = await self._deps.store.reserve_notice(
@@ -518,7 +521,11 @@ class Activities:
 
     @activity.defn
     async def write_audit(self, entry: AuditInput) -> None:
-        """Replace the message's audit entry; a later entry always has a later time."""
+        """Replace the message's audit entry.
+
+        The store ignores an entry older than the one it has, and the clocks of two workers
+        can differ, so a later entry is always given a later time.
+        """
         async with self._step(
             "write_audit",
             entry.message_id,
@@ -692,8 +699,9 @@ class Activities:
         # An unexpected exception may quote anything, so only its type is reported.
         message = str(error) if known else f"unexpected {type(error).__name__}"
         if isinstance(error, CircuitOpenError):
-            # Says why the circuit is open, if this step saw it: heartbeat details survive
-            # from one attempt to the next.
+            # An open circuit hides the failure that opened it. If an earlier attempt of this
+            # step saw that failure, it left it in the heartbeat details, the only state that
+            # one attempt can hand to the next; hand it on again.
             earlier = next((d for d in activity.info().heartbeat_details if d), None)
             if earlier is not None:
                 activity.heartbeat(earlier)

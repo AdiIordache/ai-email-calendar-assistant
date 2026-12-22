@@ -101,7 +101,7 @@ ROUTE_BUDGET = timedelta(minutes=2)  # of one message in one run: the others are
 # The error types Activities gives a refused call, a rejected sign-in and a passing failure.
 _CIRCUIT_OPEN, _ENDPOINT, _TRANSIENT = "CircuitOpen", "EndpointUnavailable", "Transient"
 _APPROVAL_TAG = "[assistant approval "  # in the subject of every request and its replies
-_RECENT_REQUESTS = 100
+_RECENT_REQUESTS = 100  # how many of the newest approval requests are searched for a token
 
 
 # --------------------------------------------------------------------------- payloads
@@ -116,6 +116,8 @@ class Listed(BaseModel):
 
 
 class RouteKind(StrEnum):
+    """What became of one message; each value is also a counter of ``PollSummary``."""
+
     STARTED = "started"  # a new email: its workflow runs
     SIGNALLED = "signalled"  # APPROVE or REJECT, handed to the waiting workflow
     UNCLEAR = "unclear"  # the manager was asked again (or often enough)
@@ -124,14 +126,18 @@ class RouteKind(StrEnum):
 
 
 class Routed(BaseModel):
+    """The result of routing one message, kept in its ledger row."""
+
     kind: RouteKind
     reason: str | None = None  # why it was ignored
     opened_notice_thread: bool = False  # the assistant's own mail to the manager, a new thread
 
 
 class PollOutcome(StrEnum):
+    """How a run ended. ``failed``: it was cut short, not that one message was given up on."""
+
     OK = "ok"
-    SKIPPED_OPEN_CIRCUIT = "skipped_open_circuit"
+    SKIPPED_OPEN_CIRCUIT = "skipped_open_circuit"  # the next scheduled run is the retry
     FAILED = "failed"
 
 
@@ -259,7 +265,7 @@ class PollerActivities(Activities):
             await store.first_time(FIRST_START, now)
             await store.set_cursor(new.cursor)  # "now" must not move when this run is repeated
             return new
-        # An installation from before this time was kept gets it here.
+        # Stores the time if the database holds a cursor but no first start.
         first_start = await store.first_time(FIRST_START, now)
         try:
             return await gmail.list_new_messages(cursor)
@@ -439,6 +445,7 @@ class PollerActivities(Activities):
     # ----------------------------------------------------------------- mail to the manager
 
     async def _clarify(self, request: ApprovalRequest, reply: Email) -> None:
+        """Ask the manager again, at most ``MAX_CLARIFICATIONS`` times per request."""
         number = await self._clarification_number(request, reply)
         if number is None:
             return
@@ -504,6 +511,7 @@ class PollerActivities(Activities):
         return entry is not None and entry.state is LedgerState.DONE
 
     async def _remember(self, message_id: str, result: dict[str, Any]) -> None:
+        """Mark the message as routed. The ledger row goes last: it is what ``_is_routed`` reads."""
         await self._deps.store.mark_processed(message_id)
         await self._deps.store.ledger_complete(_route_key(message_id), result)
 
@@ -534,6 +542,7 @@ class PollerActivities(Activities):
         await self._deps.store.upsert_audit(entry.model_copy(update={"labels": labels}))
 
     async def _record_failure(self, message_id: str, reason: str) -> None:
+        """Label the message, best effort, and write its audit entry without reading it again."""
         label = self._settings.label_prefix + NEEDS_REVIEW_LABEL
         try:
             await self._change_labels(message_id, "needs_review", add=[label], remove=[])
@@ -569,6 +578,7 @@ def _route_key(message_id: str) -> str:
 
 
 def _temporal_error(operation: str, error: RPCError) -> TransientError:
+    """Only the status goes on: the message of the error may quote anything."""
     return TransientError(f"Temporal {operation} failed: {error.status.name}")
 
 
@@ -608,6 +618,7 @@ class PollInboxWorkflow:
         return summary
 
     async def _poll(self) -> None:
+        """List, route each message in order, then move the cursor if nothing is left behind."""
         self._options = await self._run(PollerActivities.load_options)
         listed = await self._google(PollerActivities.list_new)
         self._summary.listed, self._summary.more = len(listed.message_ids), listed.more
@@ -634,6 +645,7 @@ class PollInboxWorkflow:
         except ActivityError as error:
             if is_cancelled_exception(error):
                 raise
+            # None: the attempts ran into their time limit and none reported an error.
             kind = _error_type(error)
             again = kind in (_CIRCUIT_OPEN, _ENDPOINT, _TRANSIENT, None)
             if again and not await self._run(PollerActivities.give_up_on, message_id):

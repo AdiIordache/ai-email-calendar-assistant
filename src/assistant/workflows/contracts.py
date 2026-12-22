@@ -1,6 +1,6 @@
 """Names and payloads shared by the email workflow, the poller and the worker.
 
-Kept free of Temporal imports so every slice (and the dashboard) can import it.
+Free of Temporal imports, so a process that is not a worker can import it cheaply.
 """
 
 from __future__ import annotations
@@ -23,11 +23,13 @@ STATUS_QUERY = "status"
 
 
 class EmailWorkflowInput(BaseModel):
+    """The argument of ``EmailWorkflow``."""
+
     message_id: str  # Gmail message id
 
 
 class ApprovalDecision(BaseModel):
-    """The manager's verdict, already authenticated by the router (thread, token, sender)."""
+    """The manager's verdict, already authenticated by the router (token and sender)."""
 
     request_id: str
     verdict: ApprovalVerdict  # APPROVE or REJECT; UNCLEAR replies are answered by the router
@@ -36,14 +38,19 @@ class ApprovalDecision(BaseModel):
 
 
 class EmailWorkflowStatus(BaseModel):
+    """The answer to ``STATUS_QUERY``."""
+
     stage: str  # "classifying" | "acting" | "awaiting_approval" | "executing_approved" | "done"
     request_id: str | None = None
 
 
 class EmailWorkflowResult(BaseModel):
+    """The result of a finished ``EmailWorkflow``; a failed email is a result too."""
+
     message_id: str
     outcome: Outcome
 
 
 def email_workflow_id(message_id: str) -> str:
+    """The id of the one run a Gmail message gets."""
     return workflow_id(message_id)

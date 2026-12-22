@@ -121,6 +121,7 @@ class EmailWorkflow:
 
     @workflow.query(name=STATUS_QUERY)
     def status(self) -> EmailWorkflowStatus:
+        """Where the run is, for an operator in the Temporal UI."""
         request_id = self._request.request_id if self._request else None
         return EmailWorkflowStatus(stage=self._stage, request_id=request_id)
 
@@ -174,6 +175,8 @@ class EmailWorkflow:
         return None
 
     async def _ask_and_execute(self, fetched: Fetched, decided: Decided) -> Outcome:
+        """Ask the manager, wait for the answer or the expiry, record it, and carry out the
+        gated actions only if the recorded status is approved."""
         drafted = await self._draft(fetched, decided)
         self._request = await self._io(
             Activities.prepare_approval, fetched.email, decided, drafted, str(workflow.uuid4())
@@ -198,6 +201,8 @@ class EmailWorkflow:
         decided_at = answer.received_at if answer else request.expires_at
 
         self._mark_gated(ActionStatus(wanted.value))
+        # Set before it is recorded: if recording fails, the request must not count as unanswered,
+        # which would withdraw it.
         self._status = wanted
         # The store's answer is the one that counts: a decision is recorded once.
         self._status = await self._io(
@@ -267,6 +272,7 @@ class EmailWorkflow:
         return None
 
     async def _wait_for_answer(self, expires_at: datetime) -> ApprovalDecision | None:
+        """The answer, or None at the expiry. It may have arrived before the wait began."""
         left = max(expires_at - workflow.now(), timedelta(0))
         with suppress(TimeoutError):
             await workflow.wait_condition(lambda: self._answer() is not None, timeout=left)
@@ -327,6 +333,7 @@ class EmailWorkflow:
         return outcome if written else Outcome.FAILED
 
     async def _audit(self, outcome: Outcome, **details: Any) -> None:
+        """Write the audit entry; ``details`` are further fields of ``AuditInput``."""
         entry = AuditInput(
             message_id=self._message_id,
             email=self._fetched.email if self._fetched else None,
