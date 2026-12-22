@@ -77,7 +77,8 @@ reply with `APPROVE` or `REJECT` on the first line.
   is not, nothing is booked or sent and the manager is told.
 - No answer: one reminder after 24 hours, and the request expires after 72 hours. Both are
   settings.
-- Anything other than `APPROVE` or `REJECT` gets one clarification reply.
+- Anything other than `APPROVE` or `REJECT` gets a clarification reply, at most three per
+  request; the request stays open.
 
 ## How it is built
 

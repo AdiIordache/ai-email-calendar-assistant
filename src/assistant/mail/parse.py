@@ -673,7 +673,8 @@ _ATTRIBUTION_START = re.compile(r"(?:On|Am)\s")
 def strip_quoted_reply(body_text: str) -> str:
     """The text above the first quoted block, right-stripped; unchanged if nothing is quoted.
 
-    Used to trim history from replies (approval answers, prompt budget).
+    Used to read the manager's answer to an approval request without the request quoted
+    below it.
     """
     lines = body_text.splitlines(keepends=True)
     for index, line in enumerate(lines):
