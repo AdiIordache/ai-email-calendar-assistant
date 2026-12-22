@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import time
 from enum import StrEnum
 from functools import lru_cache
@@ -20,6 +21,9 @@ MAX_MEETING_MINUTES = 480
 # use, and small enough for every calculation with them (dates, and the workflow engine's fields).
 _MAX_SECONDS = 30 * 24 * 3600
 _MAX_ATTEMPTS = 1_000_000
+
+# A name as a Host header has it, without the port.
+_HOST_NAME = re.compile(r"[a-z0-9._-]+|\[[0-9a-f:.]+\]")
 
 
 class SendMode(StrEnum):
@@ -311,8 +315,11 @@ class Settings(BaseSettings):
     def _check_mcp_server(self) -> Settings:
         if not self.mcp_host.strip():
             raise ValueError("MCP_HOST must be an address to listen on")
-        if not self.mcp_hosts() or "*" in self.mcp_hosts():
-            raise ValueError("MCP_ALLOWED_HOSTS must name every allowed host (there is no *)")
+        if not self.mcp_hosts() or not all(map(_HOST_NAME.fullmatch, self.mcp_hosts())):
+            raise ValueError(
+                "MCP_ALLOWED_HOSTS must be host names without scheme and port, an IPv6 address in "
+                "brackets (there is no *)"
+            )
         return self
 
     def dashboard_hosts(self) -> frozenset[str]:
