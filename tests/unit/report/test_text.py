@@ -140,6 +140,15 @@ def test_a_window_that_was_not_read_to_its_end_says_so() -> None:
     assert "only the latest" not in shown(*entries[1:])
 
 
+def test_the_number_of_pending_approvals_is_exact() -> None:
+    """All of them are read, however many; of the emails in progress only the latest are."""
+    pending = [approval(f"r{n}", message_id=f"m{n}") for n in range(500)]
+    text = render(make_report(Records([], pending, pending, [NOW] * 500)), BERLIN)
+
+    assert "approvals pending now: 500, the oldest for" in text
+    assert "in progress now: 500 or more, the oldest for" in text
+
+
 def test_the_connections_say_why_a_circuit_is_open() -> None:
     text = lines_of("Connections", shown(audit_entry()))
 
