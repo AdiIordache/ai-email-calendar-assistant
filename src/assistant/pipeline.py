@@ -741,13 +741,14 @@ def audit_entry(
         received_at=received_at or email.date,
         labels=labels,
         urgent=decision.urgent if decision else False,
-        actions=_with_overrides(run.actions, decision),
+        actions=run.actions,
         outcome=run.outcome,
         model_usage=run.usage,
         summary=_one_line(summary if run.note is None else run.note, AUDIT_TEXT_CHARS),
         error=None if run.error is None else _one_line(run.error, AUDIT_TEXT_CHARS),
         block_reasons=list(dict.fromkeys(held_back)),
         retried_steps=run.retried_steps,
+        overrides=decision.overrides if decision else [],
         updated_at=now,
     )
 
@@ -757,17 +758,6 @@ def plan_needs_review(plan: ActionPlan) -> bool:
     # Label names may carry the configured prefix, so match on the ending.
     labels = [label for action in plan.actions for label in action.add_labels]
     return any(label.endswith(NEEDS_REVIEW_LABEL) for label in labels)
-
-
-def _with_overrides(actions: list[ActionRecord], decision: Decision | None) -> list[ActionRecord]:
-    """The actions, where the detail of the first also says what the guardrails changed in the
-    model's answer: the first action of every plan files the message, by its label or as spam."""
-    if decision is None or not decision.overrides or not actions:
-        return actions
-    first, *others = actions
-    words = [first.detail] if first.detail else []
-    detail = "; ".join([*words, *decision.overrides])
-    return [first.model_copy(update={"detail": detail}), *others]
 
 
 def _audit_labels(decided: Decided) -> list[str]:

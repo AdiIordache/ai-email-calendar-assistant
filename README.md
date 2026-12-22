@@ -62,7 +62,7 @@ The full guide, including the Google Cloud setup, ports, scaling and troubleshoo
 | The assistant is unsure, or something failed | adds `NeedsReview` | stays in the inbox; nothing is sent | |
 
 Every email also gets one structured audit entry: label, actions, outcome, the reasons a reply
-was held back, model usage and any error. It is stored in PostgreSQL, shown on the dashboard and
+was held back, what the guardrails changed, model usage and any error. It is stored in PostgreSQL, shown on the dashboard and
 written as one JSON log line.
 
 ### Approval by email
