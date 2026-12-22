@@ -25,8 +25,6 @@ from assistant.domain.models import (
     TimeSlot,
 )
 from assistant.domain.weekdays import WEEKDAY_NAMES
-from assistant.llm.answers import parse_classification as parse_classification  # for the pipeline
-from assistant.llm.answers import parse_draft as parse_draft
 from assistant.llm.quotes import split_quoted
 from assistant.llm.schema import strict_json_schema
 from assistant.llm.untrusted import (

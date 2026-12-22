@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from assistant.llm.schema import output_token_ceiling
+from assistant.llm.adapter_rules import output_token_ceiling
 from assistant.ports import PermanentError, TransientError
 from evals.budget import (
     Budget,

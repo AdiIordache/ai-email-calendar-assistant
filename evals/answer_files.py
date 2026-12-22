@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from assistant.domain.models import LLMRequest, LLMResponse, ModelUsage
-from assistant.llm.schema import parse_json_object
+from assistant.llm.adapter_rules import parse_json_object
 from assistant.ports import PermanentError
 from evals.errors import RunnerError
 from evals.runner import request_hash

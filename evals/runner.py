@@ -32,7 +32,7 @@ from assistant.domain.models import (
     Signals,
 )
 from assistant.domain.templates import single_line
-from assistant.llm.prompts import parse_classification
+from assistant.llm.answers import parse_classification
 from assistant.mail.parse import parse_rfc822
 from assistant.mail.signals import compute_signals
 from assistant.pipeline import (

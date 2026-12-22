@@ -14,14 +14,14 @@ from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from functools import cache
 from zoneinfo import ZoneInfo, available_timezones
 
-from assistant.config import SchedulingConfig
+from assistant.config import MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, SchedulingConfig
 from assistant.domain.characters import CONTROL_AND_FORMAT
 from assistant.domain.models import MeetingDetails, ProposedTime, TimeSlot
 from assistant.domain.weekdays import WEEKDAY_NAMES
 
-# SchedulingConfig has the same bounds for the default length; a test keeps the two equal.
-MIN_DURATION_MINUTES = 5
-MAX_DURATION_MINUTES = 480
+# The same bounds as for the configured default length.
+MIN_DURATION_MINUTES = MIN_MEETING_MINUTES
+MAX_DURATION_MINUTES = MAX_MEETING_MINUTES
 MAX_PROPOSALS = 10  # an email proposing more is noise or an attack; the rest get one note
 HORIZON = timedelta(days=365)  # later starts are more likely a misread year than a plan
 NOTE_PHRASE_LIMIT = 80

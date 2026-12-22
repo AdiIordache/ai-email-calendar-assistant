@@ -34,7 +34,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     "domain": {"config", "domain", "ports"},
     "mail": {"domain", "mail", "ports"},
     "scheduling": {"config", "domain", "scheduling"},
-    "pipeline": {"config", "domain", "llm.prompts", "mail", "ports", "scheduling"},
+    "pipeline": {"config", "domain", "llm.answers", "llm.prompts", "mail", "ports", "scheduling"},
     # The adapters. None of them knows another one.
     "google": {"config", "domain", "google", "http_errors", "ports"},
     "llm": {"config", "domain", "http_errors", "llm", "ports"},

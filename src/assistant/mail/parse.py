@@ -28,7 +28,6 @@ from assistant.mail.headers import (
     subject,
 )
 from assistant.mail.html import read_html
-from assistant.mail.quotes import strip_quoted_reply as strip_quoted_reply  # for the workflows
 from assistant.mail.urls import bare_urls, resolve_link, without_urls
 from assistant.ports import PermanentError
 

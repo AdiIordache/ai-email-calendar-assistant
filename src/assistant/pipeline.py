@@ -67,12 +67,8 @@ from assistant.domain.models import (
 )
 from assistant.domain.policy import build_plan, causes_notice, label_names, refine_meeting_plan
 from assistant.domain.templates import render_template, reply_subject, single_line
-from assistant.llm.prompts import (
-    build_classify_request,
-    build_draft_request,
-    parse_classification,
-    parse_draft,
-)
+from assistant.llm.answers import parse_classification, parse_draft
+from assistant.llm.prompts import build_classify_request, build_draft_request
 from assistant.mail.signals import compute_signals
 from assistant.ports import KEY_HEADER, CalendarPort, LLMClient, PermanentError
 from assistant.scheduling.slots import propose_slot, search_window
@@ -268,9 +264,7 @@ def _held_back(
     settings: Settings,
 ) -> list[str]:
     """Why the plan lacks a reply that the policy would otherwise hold; empty when it lacks none."""
-    unblocked = decision.model_copy(
-        update={"replies_blocked": False, "block_reasons": [], "needs_review": False}
-    )
+    unblocked = decision.model_copy(update={"block_reasons": [], "needs_review": False})
     if _has_reply(plan) or not _has_reply(build_plan(unblocked, signals, settings.policy())):
         return []
     phrases = _BLOCK_PHRASES | {RATE_LIMITED: auto_reply_block}

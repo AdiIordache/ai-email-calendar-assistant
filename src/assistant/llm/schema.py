@@ -12,8 +12,6 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from assistant.llm.adapter_rules import output_token_ceiling as output_token_ceiling  # for evals
-from assistant.llm.adapter_rules import parse_json_object as parse_json_object
 from assistant.ports import PermanentError
 
 _DROPPED = frozenset(

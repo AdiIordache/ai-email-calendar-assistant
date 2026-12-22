@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pydantic import BaseModel, ConfigDict
 
 from assistant.domain.models import LLMRequest, LLMResponse
-from assistant.llm.schema import output_token_ceiling
+from assistant.llm.adapter_rules import output_token_ceiling
 from assistant.ports import LLMClient, PermanentError
 
 _CHARS_PER_TOKEN = 4  # a rule of thumb for English text and JSON

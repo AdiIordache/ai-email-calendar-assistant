@@ -11,6 +11,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# The shortest and longest meeting the assistant books, in minutes: for the default length
+# here and for a length an email states (scheduling.times).
+MIN_MEETING_MINUTES = 5
+MAX_MEETING_MINUTES = 480
+
 # Longest time a retry, circuit or call setting may name, and the most attempts: far beyond any
 # use, and small enough for every calculation with them (dates, and the workflow engine's fields).
 _MAX_SECONDS = 30 * 24 * 3600
@@ -66,8 +71,11 @@ class SchedulingConfig(BaseModel):
             raise ValueError("WORKING_HOURS_END must be later than WORKING_HOURS_START")
         if not self.working_days or any(day not in range(7) for day in self.working_days):
             raise ValueError("WORKING_DAYS must be a non-empty list of days 0 (Monday) to 6")
-        if not 5 <= self.default_meeting_minutes <= 480:
-            raise ValueError("DEFAULT_MEETING_MINUTES must be between 5 and 480")
+        if not MIN_MEETING_MINUTES <= self.default_meeting_minutes <= MAX_MEETING_MINUTES:
+            raise ValueError(
+                "DEFAULT_MEETING_MINUTES must be between "
+                f"{MIN_MEETING_MINUTES} and {MAX_MEETING_MINUTES}"
+            )
         if not 0 <= self.buffer_minutes <= 240:
             raise ValueError("MEETING_BUFFER_MINUTES must be between 0 and 240")
         if not 0 <= self.alternatives <= 10:

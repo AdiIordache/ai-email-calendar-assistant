@@ -245,7 +245,7 @@ def test_an_implausible_meeting_duration_falls_back_to_the_default(minutes: int)
 
 
 def test_the_configuration_has_the_same_bounds_for_the_default_length() -> None:
-    """``config.py`` writes its two numbers out: this fails when only one place is changed."""
+    """The configured default length accepts exactly what a length stated in an email may be."""
     for minutes in (MIN_DURATION_MINUTES, MAX_DURATION_MINUTES):
         SchedulingConfig(default_meeting_minutes=minutes)
     for minutes in (MIN_DURATION_MINUTES - 1, MAX_DURATION_MINUTES + 1):

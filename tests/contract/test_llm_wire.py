@@ -23,10 +23,11 @@ from openai import AsyncOpenAI
 
 from assistant.config import LLMProvider, Settings
 from assistant.domain.models import LLMRequest
+from assistant.llm.answers import parse_classification
 from assistant.llm.anthropic_client import AnthropicLLMClient
 from assistant.llm.factory import build_llm_client
 from assistant.llm.openai_client import OpenAILLMClient
-from assistant.llm.prompts import build_classify_request, parse_classification
+from assistant.llm.prompts import build_classify_request
 from assistant.ports import (
     ContentRefusedError,
     EndpointUnavailableError,
