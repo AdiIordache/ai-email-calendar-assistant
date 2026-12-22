@@ -327,10 +327,7 @@ def _failed(
         return current, None
     was_trial = trial_started_at is not None
     wait = clamp_wait(wait_seconds)
-    # What a failed trial costs: twice the last period, up to the maximum.
-    doubled = policy.reset_seconds
-    if current.open_seconds is not None:
-        doubled = min(2 * current.open_seconds, policy.reset_max_seconds)
+    doubled = _failed_trial_period(current, policy)
     if kind is FailureKind.SERVER_WAIT and wait > 0:  # not counted
         opened = _opened(
             current,
@@ -347,11 +344,7 @@ def _failed(
     in_streak = current.last_failure_at is not None and now - current.last_failure_at <= window
     failures = current.consecutive_failures + 1 if was_trial or in_streak else 1
     if kind is FailureKind.ENDPOINT_ERROR:
-        base = policy.endpoint_error_reset_seconds
-        period = base
-        if current.open_seconds is not None:  # a trial failed again: double, up to the cap
-            cap = max(base, policy.reset_max_seconds)
-            period = min(max(2 * current.open_seconds, base), cap)
+        period = _endpoint_error_period(current, policy)
         opened = _opened(
             current,
             now,
@@ -393,6 +386,27 @@ def _failed(
     return replace(
         current, consecutive_failures=failures, last_failure_at=now, updated_at=now
     ), None
+
+
+def _failed_trial_period(current: BreakerStatus, policy: BreakerPolicy) -> float:
+    """What a failed trial costs: twice the last open period, up to the maximum.
+
+    There is no last period after a wait that the server named: then it is the first one.
+    """
+    if current.open_seconds is None:
+        return policy.reset_seconds
+    return min(2 * current.open_seconds, policy.reset_max_seconds)
+
+
+def _endpoint_error_period(current: BreakerStatus, policy: BreakerPolicy) -> float:
+    """The long period of an endpoint error; twice the last one, up to the maximum, after a trial.
+
+    The long period may be configured above the maximum, which then does not shorten it.
+    """
+    base = policy.endpoint_error_reset_seconds
+    if current.open_seconds is None:
+        return base
+    return min(max(2 * current.open_seconds, base), max(base, policy.reset_max_seconds))
 
 
 def _opened(

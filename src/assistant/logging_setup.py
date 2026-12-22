@@ -44,6 +44,7 @@ _PRIVATE_NAMES = frozenset(
 )
 # Loggers whose plain text is fixed words and ids; psycopg.pool says why it cannot connect.
 _TRUSTED_TEXT = ("assistant", "temporalio", "psycopg.pool")
+_MAX_CAUSES = 10  # of one exception: a chain can be very long
 _WORD_START = r"(?<![A-Za-z0-9])"
 _TOKENS = [
     (re.compile(pattern), replacement)
@@ -204,7 +205,7 @@ def _exception(error: BaseException) -> dict[str, Any]:
     """The types of the error and its causes, and where the first one was raised."""
     types: list[str] = []
     cause: BaseException | None = error
-    while cause is not None and len(types) < 10:
+    while cause is not None and len(types) < _MAX_CAUSES:
         types.append(type(cause).__name__)
         cause = cause.__cause__ or (None if cause.__suppress_context__ else cause.__context__)
     frames = traceback.extract_tb(error.__traceback__)

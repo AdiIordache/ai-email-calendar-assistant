@@ -104,20 +104,18 @@ GRACEFUL_STOP = timedelta(seconds=25)
 _POLL_TIMEOUT = timedelta(hours=3)
 _CATCHUP_WINDOW = timedelta(minutes=1)  # after an outage one poll is enough
 _RPC_TIMEOUT = timedelta(seconds=10)
-_MAX_POLL_INTERVAL = 24 * 3600
+_MAX_POLL_INTERVAL_SECONDS = 24 * 3600
 _MAX_APPROVAL_HOURS = 365 * 24
 _CIRCUITS = (GMAIL, CALENDAR, LLM, LLM_FALLBACK)
 _MIGRATE_HINT = "run python -m assistant.store.migrate"
+_WEAK_HINT = (
+    "shorter than 8 characters or the template's own password, so log lines cannot hide it "
+    "everywhere; use a longer one outside local use"
+)
 
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
-
-
-_WEAK = (
-    "shorter than 8 characters or the template's own password, so log lines cannot hide it "
-    "everywhere; use a longer one outside local use"
-)
 
 
 def _log(event: str, **fields: object) -> None:
@@ -133,8 +131,10 @@ def load_settings() -> Settings:
         settings = Settings()
     except ValidationError as error:
         raise PermanentError("; ".join(_problems(error))) from None
-    if not 1 <= settings.poll_interval_seconds <= _MAX_POLL_INTERVAL:
-        raise PermanentError(f"POLL_INTERVAL_SECONDS must be between 1 and {_MAX_POLL_INTERVAL}")
+    if not 1 <= settings.poll_interval_seconds <= _MAX_POLL_INTERVAL_SECONDS:
+        raise PermanentError(
+            f"POLL_INTERVAL_SECONDS must be between 1 and {_MAX_POLL_INTERVAL_SECONDS}"
+        )
     # Without these checks every email would fail instead of the start.
     if not 0 <= settings.approval_reminder_hours <= _MAX_APPROVAL_HOURS:
         raise PermanentError(f"APPROVAL_REMINDER_HOURS must be from 0 to {_MAX_APPROVAL_HOURS}")
@@ -533,7 +533,7 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
         if missing:
             raise PermanentError(f"the database misses {', '.join(missing)}: {_MIGRATE_HINT}")
         if weak := weak_secrets(settings):
-            text = json.dumps({"event": "weak_secrets", "variables": weak, "problem": _WEAK})
+            text = json.dumps({"event": "weak_secrets", "variables": weak, "problem": _WEAK_HINT})
             logger.warning(text)
         await retry_repaired_endpoints(c.breaker_store)
         client = await connect_temporal(settings)
@@ -608,50 +608,57 @@ class _Warning(Exception):
     """The check passed, but a person should look at this."""
 
 
+class _CheckReport:
+    """Writes the lines of ``--check``, without secrets, and keeps whether all have passed."""
+
+    def __init__(self, settings: Settings, write: Callable[[str], None]) -> None:
+        self._redact = JsonFormatter(secret_values(settings)).redact
+        self._write = write
+        self.passed = True
+
+    def line(self, status: str, name: str, detail: str) -> None:
+        self.passed = self.passed and status in ("ok", "warning")
+        self._write(self._redact(f"{status:<8} {name}: {detail}"))
+
+    async def run(self, name: str, work: Awaitable[str]) -> None:
+        """One line for ``work``: its result, or why it failed."""
+        try:
+            self.line("ok", name, await work)
+        except _Warning as warning:
+            self.line("warning", name, str(warning))
+        except (PermanentError, TransientError) as error:
+            self.line("FAILED", name, str(error))
+        except Exception as error:  # its text may hold anything
+            self.line("FAILED", name, f"unexpected {type(error).__name__}")
+
+    def configuration(self, settings: Settings) -> None:
+        self.line("ok", "configuration", f"model provider {settings.llm_provider.value}")
+        if weak := weak_secrets(settings):
+            self.line("warning", "secrets", f"{', '.join(weak)}: {_WEAK_HINT}")
+
+
 async def check(settings: Settings, *, llm: bool, report: Callable[[str], None]) -> bool:
     """Test the configuration and every connection, one reported line each; whether all of
     them work. Reads only. The model costs money, so it is asked only with ``llm``."""
-    redact = JsonFormatter(secret_values(settings)).redact
-    passed = True
-
-    def line(status: str, name: str, detail: str) -> None:
-        nonlocal passed
-        passed = passed and status in ("ok", "warning")
-        report(redact(f"{status:<8} {name}: {detail}"))
-
-    async def run_check(name: str, work: Awaitable[str]) -> None:
-        try:
-            line("ok", name, await work)
-        except _Warning as warning:
-            line("warning", name, str(warning))
-        except (PermanentError, TransientError) as error:
-            line("FAILED", name, str(error))
-        except Exception as error:  # its text may hold anything
-            line("FAILED", name, f"unexpected {type(error).__name__}")
-
-    def configured() -> None:
-        line("ok", "configuration", f"model provider {settings.llm_provider.value}")
-        if weak := weak_secrets(settings):
-            line("warning", "secrets", f"{', '.join(weak)}: {_WEAK}")
-
+    lines = _CheckReport(settings, report)
     try:
         async with connections(settings) as c:
-            configured()
-            await run_check("database", _check_database(c.pool))
-            await run_check("temporal", check_temporal(settings))
-            await run_check("gmail", _check_gmail(c.deps))
-            await run_check("calendar", _check_calendar(settings, c.breakers))
+            lines.configuration(settings)
+            await lines.run("database", _check_database(c.pool))
+            await lines.run("temporal", check_temporal(settings))
+            await lines.run("gmail", _check_gmail(c.deps))
+            await lines.run("calendar", _check_calendar(settings, c.breakers))
             if llm:
-                await _check_models(settings, c.breakers, run_check)
+                await _check_models(settings, c.breakers, lines)
     except PermanentError as error:
-        line("FAILED", "configuration", str(error))
+        lines.line("FAILED", "configuration", str(error))
     except TransientError as error:
-        configured()
-        line("FAILED", "database", str(error))
-        await run_check("temporal", check_temporal(settings))
+        lines.configuration(settings)
+        lines.line("FAILED", "database", str(error))
+        await lines.run("temporal", check_temporal(settings))
         for name in ("gmail", "calendar", *(["model"] if llm else [])):
-            line("skipped", name, "needs the database")
-    return passed
+            lines.line("skipped", name, "needs the database")
+    return lines.passed
 
 
 async def _check_database(pool: Pool) -> str:
@@ -698,19 +705,15 @@ async def read_calendar_zone(settings: Settings, breakers: Breakers) -> str | No
     return await breakers[CALENDAR].call(calendar.calendar_timezone)
 
 
-async def _check_models(
-    settings: Settings,
-    breakers: Breakers,
-    run_check: Callable[[str, Awaitable[str]], Awaitable[None]],
-) -> None:
+async def _check_models(settings: Settings, breakers: Breakers, lines: _CheckReport) -> None:
     """Each endpoint by itself, so that a broken fallback is found before it is needed."""
     if settings.llm_provider is LLMProvider.BRIDGE:
-        await run_check("model", _refuse_bridge())
+        await lines.run("model", _refuse_bridge())
         return
-    await run_check("model", _ask(settings, breakers, LLM))
+    await lines.run("model", _ask(settings, breakers, LLM))
     fallback = settings.fallback_llm()
     if fallback is not None:
-        await run_check("fallback model", _ask(fallback, breakers, LLM_FALLBACK))
+        await lines.run("fallback model", _ask(fallback, breakers, LLM_FALLBACK))
 
 
 async def _refuse_bridge() -> str:
