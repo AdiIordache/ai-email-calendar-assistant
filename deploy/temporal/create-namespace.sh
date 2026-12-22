@@ -3,7 +3,7 @@
 # TEMPORAL_RETENTION_DAYS. Safe to run again: it only changes what differs.
 set -eu
 
-NAMESPACE="${DEFAULT_NAMESPACE:-default}"
+NAMESPACE="${DEFAULT_NAMESPACE:-email-assistant}"
 ADDRESS="${TEMPORAL_ADDRESS:-temporal:7233}"
 MAX_ATTEMPTS="${MAX_ATTEMPTS:-30}"
 SLEEP_SECONDS="${SLEEP_SECONDS:-5}"

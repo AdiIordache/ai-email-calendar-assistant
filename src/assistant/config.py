@@ -168,7 +168,7 @@ class Settings(BaseSettings):
     full_sync_days: int = Field(default=7, ge=1, le=30)
     database_url: str = "postgresql://assistant:assistant@localhost:5432/assistant"
     temporal_address: str = "localhost:7233"
-    temporal_namespace: str = "default"
+    temporal_namespace: str = "email-assistant"
     temporal_api_key: str = ""
     temporal_task_queue: str = "assistant"
     temporal_ui_url: str = "http://localhost:8080"

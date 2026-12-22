@@ -219,6 +219,15 @@ message that cannot be routed is given up on after 5 unexpected errors in one po
 made 10 polls stop early, or that 10 polls could not finish, is given up on the next time it fails. A
 poll spends at most 2 minutes on one message and then goes on with the others.
 
+**The Temporal namespace is to change, or an installation still uses `default`.** The namespace
+is `TEMPORAL_NAMESPACE`, `email-assistant` unless set. An installation from before that name has its
+runs in `default`: put `TEMPORAL_NAMESPACE=default` into `.env` to stay there. To move, first let
+every approval be answered or expire (the dashboard's approvals page is empty), then change the
+name and run `make up`: the assistant starts in the new, empty namespace and goes on from the same
+place in the inbox, since that position is in the database. What still waited in the old namespace
+is not finished. The old namespace keeps its traces and its schedule `poll-inbox`: pause or delete
+that schedule in the Temporal UI, or its polls wait there for a worker that no longer comes.
+
 ## The MCP server
 
 Optional and read-only (`python -m assistant.mcp_server`); what its tools return is in `README.md`.

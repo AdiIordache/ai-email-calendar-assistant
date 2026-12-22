@@ -150,3 +150,18 @@ def test_the_temporal_ui_is_a_version_that_current_chrome_can_start() -> None:
     match = re.search(r"image: temporalio/ui:(\d+)\.(\d+)\.(\d+)", COMPOSE)
     assert match is not None
     assert tuple(int(part) for part in match.groups()) >= (2, 56, 4)
+
+
+def test_the_temporal_namespace_has_one_name_of_its_own_everywhere() -> None:
+    # Not Temporal's "default": the traces of this installation are found under its own name, and
+    # the trace UI opens there.
+    name = Settings.model_fields["temporal_namespace"].default
+    assert name == "email-assistant"
+    fallbacks = re.findall(r"\$\{TEMPORAL_NAMESPACE:-([^}]*)\}", COMPOSE)
+    assert len(fallbacks) == 4
+    assert set(fallbacks) == {name}
+    assert "TEMPORAL_DEFAULT_NAMESPACE: ${TEMPORAL_NAMESPACE:-" in _service("temporal-ui")
+    env_example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert f"\nTEMPORAL_NAMESPACE={name}\n" in env_example
+    script = (ROOT / "deploy/temporal/create-namespace.sh").read_text(encoding="utf-8")
+    assert f'NAMESPACE="${{DEFAULT_NAMESPACE:-{name}}}"' in script
