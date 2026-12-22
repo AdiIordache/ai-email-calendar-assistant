@@ -1,9 +1,9 @@
 """The activities of a poll: list the new messages, route each one, move the cursor.
 
 ``workflows.poll_workflow`` decides their order, ``workflows.routing`` what a message is, and
-``workflows.manager_answers`` handles an answer to an approval request. Each
-may safely run again: a routed message has a finished ledger row, a workflow id exists once, and
-the notices to the manager go through the same ledger as every other mail (docs/workflow.md).
+``workflows.manager_answers`` handles an answer to an approval request. Each may safely run again:
+a routed message has a finished ledger row, a workflow id exists once, and the notices to the
+manager go through the same ledger as every other mail (docs/workflow.md).
 """
 
 from __future__ import annotations
