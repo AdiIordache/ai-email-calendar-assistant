@@ -25,8 +25,8 @@ from assistant.resilience import (
     GuardedCalendar,
     GuardedGmail,
     GuardedLLM,
-    PostgresBreakerStore,
 )
+from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import Pool, PostgresStore
 from assistant.workflows import deps as deps_module
 from assistant.workflows.activities import Activities

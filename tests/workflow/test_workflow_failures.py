@@ -29,8 +29,8 @@ from assistant.resilience import (
     FailoverLLM,
     GuardedGmail,
     GuardedLLM,
-    MemoryBreakerStore,
 )
+from assistant.store.breakers import MemoryBreakerStore
 from assistant.workflows.activities import Activities
 from tests.builders import RECEIVED_AT, make_classification, make_draft
 

@@ -17,7 +17,8 @@ from temporalio.worker import Worker
 
 from assistant.domain.models import ActionStatus, ActionType, ApprovalVerdict, Outcome
 from assistant.ports import EndpointUnavailableError, PermanentError, TransientError
-from assistant.resilience import BreakerPolicy, CircuitBreaker, GuardedLLM, MemoryBreakerStore
+from assistant.resilience import BreakerPolicy, CircuitBreaker, GuardedLLM
+from assistant.store.breakers import MemoryBreakerStore
 from assistant.store.memory import MemoryStore
 from assistant.workflows.activities import Activities
 from assistant.workflows.email_workflow import EmailWorkflow
