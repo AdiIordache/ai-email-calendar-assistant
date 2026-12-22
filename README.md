@@ -388,10 +388,10 @@ stack. Each would add moving parts without helping the scenarios in the task.
 | `src/assistant/workflows/` | the email workflow, the poller, routing, activities |
 | `src/assistant/report/` | `make report`: recent emails, service levels, connections |
 | `src/assistant/mcp_server/` | the optional, read-only MCP server |
-| `src/assistant/monitoring/` | totals, service levels, and the cleaning of text that is shown |
+| `src/assistant/monitoring/` | totals and service levels |
 | `src/assistant/resilience/` | circuit breakers, model failover, the retry policy |
 | `src/assistant/worker/` | the worker process |
-| `src/assistant/*.py` | the settings, the interfaces to the outside (`ports.py`), logging, small shared helpers |
+| `src/assistant/*.py` | the settings, the interfaces to the outside (`ports.py`), logging, the cleaning of text that is shown, small shared helpers |
 | `evals/` | the labelled sets, the grader, the runner, the report |
 | `tests/` | unit, workflow, integration and stack tests |
 | `scripts/` | the check of a running stack, a live test of the Gmail adapter, the development bridge |

@@ -88,7 +88,9 @@ def _levels(levels: ServiceLevels) -> Iterator[str]:
     yield row("approval wait p50", lambda w: _figure(w.approval_wait, w.approval_wait.p50))
     yield row("approval wait p95", lambda w: _figure(w.approval_wait, w.approval_wait.p95))
     yield row("approvals expired", lambda w: str(w.expired))
-    yield f"  in progress now: {_now(levels.in_progress, levels.oldest_in_progress_seconds)}"
+    # At most ``WINDOW`` of these are read, but every pending approval is.
+    more = " or more" if levels.in_progress >= WINDOW else ""
+    yield f"  in progress now: {_now(levels.in_progress, levels.oldest_in_progress_seconds, more)}"
     yield f"  approvals pending now: {_now(levels.pending, levels.oldest_pending_seconds)}"
     for window in windows:
         yield f"  Model calls, {_window(window)}"
@@ -146,8 +148,8 @@ def _figure(percentiles: Percentiles, seconds: float | None) -> str:
     return f"{_duration(seconds)} ({_count(percentiles.samples, 'sample')})"
 
 
-def _now(count: int, oldest: float | None) -> str:
-    number = f"{count} or more" if count >= WINDOW else str(count)
+def _now(count: int, oldest: float | None, more: str = "") -> str:
+    number = f"{count}{more}"
     return number if oldest is None else f"{number}, the oldest for {duration_text(oldest)}"
 
 

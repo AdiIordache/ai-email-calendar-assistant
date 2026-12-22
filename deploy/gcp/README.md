@@ -49,7 +49,8 @@ Commit, then run `make deploy` again. It deploys **the last commit**, and warns 
 that are not committed. A change of `.env` is rolled out the same way. The VM and its disk stay, so the
 database survives; the containers restart, which takes about a minute, and mail that arrives meanwhile is
 handled afterwards. To go back, check out the older commit and deploy it. Database migrations are not
-undone.
+undone. Before you go back to a version without search attributes, let the open runs finish:
+`docs/operations.md`, "Several workers".
 
 A change that would replace the VM (another project, region or zone) is refused, because the database
 is on the VM's disk. `ARGS=--allow-replace` accepts the loss.
