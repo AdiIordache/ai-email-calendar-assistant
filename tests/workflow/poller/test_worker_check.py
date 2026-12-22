@@ -101,6 +101,14 @@ async def test_everything_works(monkeypatch: pytest.MonkeyPatch) -> None:
     assert stage.gmail.sent == []
 
 
+async def test_a_secret_too_weak_to_be_hidden_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    stage = Stage(monkeypatch, database_url="postgresql://w:hunter2@db/x")
+    assert await stage.check()
+    [warning] = [line for line in stage.lines if line.startswith("warning")]
+    assert "DATABASE_URL" in warning
+    assert "hunter2" not in "".join(stage.lines)
+
+
 @pytest.mark.parametrize(
     ("name", "text"),
     [

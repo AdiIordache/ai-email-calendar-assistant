@@ -190,3 +190,18 @@ async def test_a_restart_tries_a_repaired_sign_in_at_once(started: SimpleNamespa
     later = datetime.now(UTC)
     assert (await store.admit("gmail", now=later, policy=policy)).is_trial
     assert not (await store.admit("llm", now=later, policy=policy)).admitted
+
+
+async def test_the_start_warns_once_about_secrets_the_log_cannot_hide(
+    started: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    del started
+    url = "postgresql://w:hunter2@db/x"
+    settings = make_settings(**COMPLETE | {"database_url": url, "openai_api_key": "abc"})
+    with caplog.at_level(logging.WARNING, logger="assistant.worker"):
+        await worker.run(settings, asyncio.Event())
+    [record] = [r for r in caplog.records if "weak_secrets" in r.getMessage()]
+    assert record.levelname == "WARNING"
+    assert "DATABASE_URL" in record.getMessage()
+    assert "OPENAI_API_KEY" in record.getMessage()
+    assert "hunter2" not in caplog.text
