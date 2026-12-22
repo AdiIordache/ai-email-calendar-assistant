@@ -116,6 +116,12 @@ class Store(Protocol):
     async def get_cursor(self) -> str | None: ...
     async def set_cursor(self, cursor: str) -> None: ...
 
+    # times that must not move
+    async def first_time(self, name: str, at: datetime) -> datetime:
+        """The time kept under ``name``, in UTC. The first call stores ``at``; later ones change
+        nothing and get that first time back."""
+        ...
+
     # processed messages
     async def mark_processed(self, message_id: str) -> bool:
         """Record the message as seen. True if recorded now, False if it was already there."""
