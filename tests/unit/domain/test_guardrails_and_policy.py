@@ -1,7 +1,8 @@
-"""QA: guardrails and policy together, from the model's output to the plan.
+"""Guardrails and policy together, from the model's output to the plan.
 
-The coder's property tests draw decisions directly. These draw the model's classification
-and the signals, run them through the guardrails first, and check the never-events.
+The tests in test_policy_properties.py draw decisions directly. These draw the model's
+classification and the signals, run them through the guardrails first, and check the
+never-events.
 """
 
 from __future__ import annotations

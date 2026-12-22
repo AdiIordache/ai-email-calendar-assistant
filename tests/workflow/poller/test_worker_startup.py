@@ -1,4 +1,4 @@
-"""Review of the start: a wrong setting is named before anything is polled."""
+"""The start of the worker: a wrong setting is named before anything is polled."""
 
 from __future__ import annotations
 

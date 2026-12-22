@@ -1,4 +1,4 @@
-"""QA: template replies under hostile sender names and subjects."""
+"""Template replies under hostile sender names and subjects."""
 
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ def test_only_the_greeting_depends_on_the_sender(
 def test_the_subject_is_one_clean_header_line(subject: str) -> None:
     result = reply_subject(subject)
 
-    # Changed on purpose: an existing reply prefix (RE:, AW:, SV: ...) is kept as written,
+    # An existing reply prefix (RE:, AW:, SV: ...) is kept as written,
     # so the result starts with some reply prefix and gets no second one.
     assert reply_subject(result) == result
     assert len(result) == len(result.strip())

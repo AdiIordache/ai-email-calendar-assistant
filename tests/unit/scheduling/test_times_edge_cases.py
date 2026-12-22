@@ -1,4 +1,4 @@
-"""QA: adversarial tests for resolve_proposed_times. Expected instants are worked out by hand.
+"""Edge cases of resolve_proposed_times. Expected instants are worked out by hand.
 
 2026 clock changes used below (UTC instant of the change):
 Europe/Berlin 29 Mar 01:00 (02:00 -> 03:00) and 25 Oct 01:00 (03:00 -> 02:00);
@@ -414,7 +414,7 @@ THURSDAY_15_JANUARY = "2026-01-15T10:00"
         "I sat down with Tom: the 15th at 10 works",
     ],
 )
-def test_qa_a_correct_date_is_not_dropped_because_of_an_ordinary_word(phrase: str) -> None:
+def test_a_correct_date_is_not_dropped_because_of_an_ordinary_word(phrase: str) -> None:
     slots, notes = resolve(proposal(THURSDAY_15_JANUARY, phrase=phrase))
 
     assert len(slots) == 1
@@ -433,9 +433,7 @@ def test_qa_a_correct_date_is_not_dropped_because_of_an_ordinary_word(phrase: st
         ("So, Tuesday at 10 then?", "2026-01-18T10:00"),
     ],
 )
-def test_qa_a_wrong_date_is_not_kept_because_of_an_ordinary_word(
-    phrase: str, wrong_date: str
-) -> None:
+def test_a_wrong_date_is_not_kept_because_of_an_ordinary_word(phrase: str, wrong_date: str) -> None:
     slots, notes = resolve(proposal(wrong_date, phrase=phrase))
 
     assert slots == []

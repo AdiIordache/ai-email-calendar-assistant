@@ -235,7 +235,7 @@ def test_the_detail_page_shows_the_newest_update_time_across_a_clock_change() ->
 
 def test_message_ids_with_reserved_characters_reach_their_page() -> None:
     # No "%" in the id: Starlette's TestClient decodes the path twice (uvicorn decodes it
-    # once), so "%25" would arrive as "%" here. The live run checks an id with "%".
+    # once), so "%25" would arrive as "%" here.
     store = MemoryStore()
     odd = "a/b?c#d e"
     seed(store, [audit_entry(odd, subject="odd id", updated_at=NOW)])

@@ -1,4 +1,4 @@
-"""QA adversarial tests for the grader: boundaries, hostile plans and odd proposals."""
+"""The grader at its limits: boundaries, hostile plans and odd proposals."""
 
 from __future__ import annotations
 

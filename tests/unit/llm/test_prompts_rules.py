@@ -1,4 +1,4 @@
-"""Prompt wording v2: each decided rule is in the prompt once, and the schemas did not move."""
+"""Prompt wording: each labelling and drafting rule is stated, and the schemas are pinned."""
 
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ from assistant.llm.prompts import (
 from assistant.llm.schema import strict_json_schema
 from tests.unit.llm.builders import make_email, make_signals
 
-# Fingerprints of the strict schemas taken before the v2 wording; a wording change must not
-# touch them (a schema change needs its own review: both providers' strict modes).
+# Fingerprints of the strict schemas: a wording change must not touch them, because a schema
+# change has to be checked against the strict modes of both providers.
 SCHEMA_FINGERPRINTS = {
     "Classification": "daf18008d1081d4878224de5510514b5ec2bf37329ef25e258548dcc43fc33e3",
     "ReplyDraft": "81c52ea84a85561b09fef044d1083fa985a11cfb118664192abc2dd6c9d8a325",
@@ -83,7 +83,7 @@ def _draft(purpose: DraftPurpose) -> str:
     return request.user
 
 
-def test_prompt_version_is_v2() -> None:
+def test_the_prompt_version_is_pinned() -> None:
     assert PROMPT_VERSION == "v4"
 
 

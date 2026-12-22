@@ -1,4 +1,4 @@
-"""QA: what is hidden and where a link goes must be read the way a browser reads the HTML.
+"""What is hidden and where a link goes must be read the way a browser reads the HTML.
 
 Dropping an element the reader can see removes its links from every link signal, and
 keeping one the reader cannot see hands hidden text to the model.

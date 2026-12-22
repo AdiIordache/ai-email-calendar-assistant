@@ -1,4 +1,4 @@
-"""Findings of the review before the first real deployment: what the first fakes hid."""
+"""The deployment scripts when something is missing, interrupted or aimed at the wrong project."""
 
 from __future__ import annotations
 

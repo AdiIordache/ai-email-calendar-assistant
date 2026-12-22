@@ -1,4 +1,4 @@
-"""QA: the fake calendar lists what the real adapter would list for the same calendar.
+"""The fake calendar lists what the real adapter would list for the same calendar.
 
 The stand-in for Google applies the documented events.list filter (an event is returned
 when its end is after timeMin and its start is before timeMax) and orders by start time.
@@ -127,7 +127,7 @@ def key(event: BusyEvent) -> tuple[datetime, datetime, str | None, bool, bool]:
 
 @settings(max_examples=300, deadline=None)
 @given(calendars())
-async def test_qa_the_fake_and_the_adapter_list_the_same_events(
+async def test_the_fake_and_the_adapter_list_the_same_events(
     calendar: tuple[list[Stored], datetime, datetime],
 ) -> None:
     stored, start, end = calendar
@@ -171,7 +171,7 @@ def meeting(**changes: Any) -> CalendarEvent:
     return CalendarEvent(**(values | changes))
 
 
-async def test_qa_event_exists_follows_creation_and_deletion() -> None:
+async def test_event_exists_follows_creation_and_deletion() -> None:
     fake = FakeCalendar()
     assert await fake.event_exists(EVENT_ID) is False
 
@@ -183,7 +183,7 @@ async def test_qa_event_exists_follows_creation_and_deletion() -> None:
     assert await fake.list_events(*WINDOW) == []
 
 
-async def test_qa_a_deleted_event_is_not_created_again_with_the_adapters_message() -> None:
+async def test_a_deleted_event_is_not_created_again_with_the_adapters_message() -> None:
     fake = FakeCalendar()
     await fake.create_event(meeting())
     fake.delete_event(EVENT_ID)
@@ -195,12 +195,12 @@ async def test_qa_a_deleted_event_is_not_created_again_with_the_adapters_message
     assert await fake.list_events(*WINDOW) == []
 
 
-def test_qa_deleting_an_unknown_event_is_a_test_mistake() -> None:
+def test_deleting_an_unknown_event_is_a_test_mistake() -> None:
     with pytest.raises(ValueError, match="no event"):
         FakeCalendar().delete_event(EVENT_ID)
 
 
-async def test_qa_event_exists_validates_the_id_and_takes_injected_failures() -> None:
+async def test_event_exists_validates_the_id_and_takes_injected_failures() -> None:
     fake = FakeCalendar()
     with pytest.raises(PermanentError):
         await fake.event_exists("Not-An-Id")
@@ -220,7 +220,7 @@ async def test_qa_event_exists_validates_the_id_and_takes_injected_failures() ->
         {"timezone": "../etc/passwd"},
     ],
 )
-async def test_qa_an_event_google_would_answer_with_400_is_permanent(
+async def test_an_event_google_would_answer_with_400_is_permanent(
     changes: dict[str, Any],
 ) -> None:
     fake = FakeCalendar()
@@ -233,6 +233,6 @@ async def test_qa_an_event_google_would_answer_with_400_is_permanent(
 
 
 @pytest.mark.parametrize("length", [timedelta(0), timedelta(hours=-1)])
-async def test_qa_an_empty_or_reversed_window_is_permanent(length: timedelta) -> None:
+async def test_an_empty_or_reversed_window_is_permanent(length: timedelta) -> None:
     with pytest.raises(PermanentError):
         await FakeCalendar().list_events(START, START + length)

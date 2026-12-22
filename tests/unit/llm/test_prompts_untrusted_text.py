@@ -1,4 +1,4 @@
-"""QA: untrusted email text in both prompts, field by field, at the truncation boundary."""
+"""Untrusted email text in both prompts, field by field, at the truncation boundary."""
 
 from __future__ import annotations
 

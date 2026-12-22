@@ -1,5 +1,6 @@
-"""Round 2 decisions: every Reply-To address, clickable targets, disagreeing body parts,
-and size limits. The attacks they answer are in test_signals_evasion.py."""
+"""Every Reply-To address, clickable targets, disagreeing body parts, and size limits.
+
+The attacks behind these rules are in test_signals_evasion.py."""
 
 from __future__ import annotations
 
@@ -236,7 +237,7 @@ _MULTI = b'Content-Type: multipart/mixed; boundary="x"\n\n'
 @pytest.mark.parametrize(
     "raw",
     [
-        # What each took before the limits is in the slice 2 report.
+        # Each of these is slow to parse when nothing limits its size.
         pytest.param(b"From: " + b'"' * 200_000 + b"\n\nx", id="quotes in From"),
         pytest.param(_FROM + (b"To: " + b'"' * 16_000 + b"\n") * 20 + b"\nx", id="many To"),
         pytest.param(

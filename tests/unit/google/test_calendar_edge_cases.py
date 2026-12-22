@@ -1,4 +1,4 @@
-"""QA: adversarial tests for the Google Calendar adapter, against a stand-in API resource."""
+"""The Google Calendar adapter on edge cases and failures, against a stand-in API resource."""
 
 from __future__ import annotations
 
@@ -132,7 +132,7 @@ def item(event_id: str, start: dict[str, str], end: dict[str, str], **extra: Any
 # --------------------------------------------------------------------------- listing
 
 
-async def test_qa_every_page_repeats_the_same_query_with_only_the_page_token_added() -> None:
+async def test_every_page_repeats_the_same_query_with_only_the_page_token_added() -> None:
     service = Service(
         lists=[
             {"items": [], "nextPageToken": "a"},
@@ -157,7 +157,7 @@ async def test_qa_every_page_repeats_the_same_query_with_only_the_page_token_add
     ]
 
 
-async def test_qa_a_window_in_another_zone_is_sent_as_the_same_utc_instants() -> None:
+async def test_a_window_in_another_zone_is_sent_as_the_same_utc_instants() -> None:
     service = Service(lists=[{"items": []}])
     start = datetime(2026, 3, 2, 18, 0, tzinfo=ZoneInfo("America/New_York"))  # 23:00 UTC
     end = datetime(2026, 3, 10, 4, 30, tzinfo=timezone(timedelta(hours=5, minutes=30)))
@@ -168,7 +168,7 @@ async def test_qa_a_window_in_another_zone_is_sent_as_the_same_utc_instants() ->
     assert service.calls[0][1]["timeMax"] == "2026-03-09T23:00:00Z"
 
 
-async def test_qa_all_day_events_on_the_clock_change_days_last_23_and_25_hours() -> None:
+async def test_all_day_events_on_the_clock_change_days_last_23_and_25_hours() -> None:
     service = Service(
         lists=[
             {
@@ -200,7 +200,7 @@ async def test_qa_all_day_events_on_the_clock_change_days_last_23_and_25_hours()
         ("accepted", True),
     ],
 )
-async def test_qa_only_the_owners_own_decline_frees_the_time(response: str, kept: bool) -> None:
+async def test_only_the_owners_own_decline_frees_the_time(response: str, kept: bool) -> None:
     attendees = [
         {"email": "boss@example.com", "self": True, "responseStatus": response},
         {"email": SECRET_GUEST, "organizer": True, "responseStatus": "accepted"},
@@ -225,7 +225,7 @@ async def test_qa_only_the_owners_own_decline_frees_the_time(response: str, kept
     assert len(events) == (1 if kept else 0)
 
 
-async def test_qa_cancelled_instances_of_a_recurring_event_are_skipped() -> None:
+async def test_cancelled_instances_of_a_recurring_event_are_skipped() -> None:
     occurrence = {"dateTime": "2026-03-04T09:00:00+01:00"}
     service = Service(
         lists=[
@@ -267,7 +267,7 @@ async def test_qa_cancelled_instances_of_a_recurring_event_are_skipped() -> None
         },
     ],
 )
-async def test_qa_warnings_about_malformed_events_carry_no_title_or_guest(
+async def test_warnings_about_malformed_events_carry_no_title_or_guest(
     broken: dict[str, Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     service = Service(lists=[{"items": [broken]}])
@@ -285,7 +285,7 @@ async def test_qa_warnings_about_malformed_events_carry_no_title_or_guest(
 
 
 @pytest.mark.parametrize("send_updates", ["all", "externalOnly", "none"])
-async def test_qa_send_updates_is_always_sent_explicitly(send_updates: str) -> None:
+async def test_send_updates_is_always_sent_explicitly(send_updates: str) -> None:
     service = Service(inserts=[{}])
 
     await CalendarAdapter(service, send_updates=send_updates).create_event(event())
@@ -293,7 +293,7 @@ async def test_qa_send_updates_is_always_sent_explicitly(send_updates: str) -> N
     assert service.calls[0][1]["sendUpdates"] == send_updates
 
 
-async def test_qa_the_body_holds_only_what_the_caller_gave() -> None:
+async def test_the_body_holds_only_what_the_caller_gave() -> None:
     service = Service(inserts=[{}])
     start = datetime(2026, 3, 3, 4, 0, tzinfo=timezone(timedelta(hours=-5), "EST"))
 
@@ -308,7 +308,7 @@ async def test_qa_the_body_holds_only_what_the_caller_gave() -> None:
     assert body["end"]["dateTime"] == "2026-03-03T04:45:00-05:00"
 
 
-async def test_qa_a_duplicate_id_is_success_and_logs_no_title(
+async def test_a_duplicate_id_is_success_and_logs_no_title(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     service = Service(
@@ -345,7 +345,7 @@ async def test_qa_a_duplicate_id_is_success_and_logs_no_title(
     ],
     ids=repr,
 )
-async def test_qa_error_mapping_and_messages_without_titles_or_guests(
+async def test_error_mapping_and_messages_without_titles_or_guests(
     error: HttpError, expected: type[Exception]
 ) -> None:
     service = Service(inserts=[error])
@@ -372,7 +372,7 @@ async def test_qa_error_mapping_and_messages_without_titles_or_guests(
     ],
     ids=repr,
 )
-async def test_qa_other_network_failures_are_transient(error: Exception) -> None:
+async def test_other_network_failures_are_transient(error: Exception) -> None:
     service = Service(lists=[error], inserts=[error], gets=[error])
     adapter = CalendarAdapter(service)
 
@@ -390,7 +390,7 @@ async def test_qa_other_network_failures_are_transient(error: Exception) -> None
 # --------------------------------------------------------------------------- cancellation
 
 
-async def test_qa_a_call_cancelled_while_queued_never_reaches_the_service() -> None:
+async def test_a_call_cancelled_while_queued_never_reaches_the_service() -> None:
     gate = threading.Event()
     service = Service(lists=[{"items": []}, {"items": []}], gate=gate)
     adapter = CalendarAdapter(service)
@@ -408,7 +408,7 @@ async def test_qa_a_call_cancelled_while_queued_never_reaches_the_service() -> N
     assert len(service.calls) == 1
 
 
-async def test_qa_a_call_cancelled_twice_still_holds_the_service_until_its_thread_ends() -> None:
+async def test_a_call_cancelled_twice_still_holds_the_service_until_its_thread_ends() -> None:
     gate = threading.Event()
     failure = http_error(503)
     service = Service(lists=[failure, {"items": []}], gate=gate)
@@ -496,7 +496,7 @@ def http_date(delta: timedelta) -> str:
     ],
     ids=repr,
 )
-async def test_qa_the_error_mapping_table(
+async def test_the_error_mapping_table(
     error: HttpError, expected: type[Exception], retry_after: float | None
 ) -> None:
     service = Service(lists=[error])
@@ -512,7 +512,7 @@ async def test_qa_the_error_mapping_table(
     assert SECRET_GUEST not in str(raised.value)
 
 
-async def test_qa_an_http_date_in_retry_after_becomes_the_seconds_until_then() -> None:
+async def test_an_http_date_in_retry_after_becomes_the_seconds_until_then() -> None:
     service = Service(
         lists=[http_error(429, headers={"retry-after": http_date(timedelta(hours=1))})]
     )
@@ -524,7 +524,7 @@ async def test_qa_an_http_date_in_retry_after_becomes_the_seconds_until_then() -
     assert 3500 <= raised.value.retry_after_seconds <= 3600
 
 
-async def test_qa_an_http_date_more_than_a_day_away_is_capped() -> None:
+async def test_an_http_date_more_than_a_day_away_is_capped() -> None:
     service = Service(
         lists=[http_error(503, headers={"retry-after": http_date(timedelta(days=9))})]
     )
@@ -550,7 +550,7 @@ SECRET_TOKEN = "1//0secret-refresh-token"
     ],
     ids=repr,
 )
-async def test_qa_a_refused_sign_in_says_to_repeat_it_and_nothing_secret(error: Exception) -> None:
+async def test_a_refused_sign_in_says_to_repeat_it_and_nothing_secret(error: Exception) -> None:
     service = Service(lists=[error])
 
     with pytest.raises(EndpointUnavailableError) as raised:
@@ -563,7 +563,7 @@ async def test_qa_a_refused_sign_in_says_to_repeat_it_and_nothing_secret(error: 
     assert "secret" not in message
 
 
-async def test_qa_another_refused_refresh_also_makes_the_endpoint_unavailable() -> None:
+async def test_another_refused_refresh_also_makes_the_endpoint_unavailable() -> None:
     error = auth_exceptions.RefreshError(
         "invalid_client: Unauthorized", {"error": "invalid_client", "token": SECRET_TOKEN}
     )
@@ -576,7 +576,7 @@ async def test_qa_another_refused_refresh_also_makes_the_endpoint_unavailable() 
     assert SECRET_TOKEN not in str(raised.value)
 
 
-async def test_qa_a_refresh_that_may_work_later_is_transient() -> None:
+async def test_a_refresh_that_may_work_later_is_transient() -> None:
     error = auth_exceptions.RefreshError("temporarily unavailable", retryable=True)
     service = Service(lists=[error])
 
@@ -598,7 +598,7 @@ async def test_qa_a_refresh_that_may_work_later_is_transient() -> None:
     ],
     ids=repr,
 )
-async def test_qa_a_mapped_error_carries_no_cause_and_no_context(error: Exception) -> None:
+async def test_a_mapped_error_carries_no_cause_and_no_context(error: Exception) -> None:
     service = Service(lists=[error])
 
     with pytest.raises((PermanentError, TransientError)) as raised:
@@ -626,7 +626,7 @@ async def test_qa_a_mapped_error_carries_no_cause_and_no_context(error: Exceptio
     ],
     ids=repr,
 )
-async def test_qa_event_exists_reads_the_event_by_id(answer: Any, exists: bool) -> None:
+async def test_event_exists_reads_the_event_by_id(answer: Any, exists: bool) -> None:
     service = Service(gets=[answer])
 
     assert await CalendarAdapter(service, calendar_id="cal").event_exists(EVENT_ID) is exists
@@ -636,14 +636,14 @@ async def test_qa_event_exists_reads_the_event_by_id(answer: Any, exists: bool) 
     assert call[1]["eventId"] == EVENT_ID
 
 
-async def test_qa_event_exists_maps_other_errors() -> None:
+async def test_event_exists_maps_other_errors() -> None:
     service = Service(gets=[http_error(503)])
 
     with pytest.raises(TransientError):
         await CalendarAdapter(service).event_exists(EVENT_ID)
 
 
-async def test_qa_event_exists_refuses_an_id_it_could_never_have_created() -> None:
+async def test_event_exists_refuses_an_id_it_could_never_have_created() -> None:
     service = Service()
 
     with pytest.raises(PermanentError):
@@ -655,7 +655,7 @@ async def test_qa_event_exists_refuses_an_id_it_could_never_have_created() -> No
 # ------------------------------------------------------------------ a 409 on insert
 
 
-async def test_qa_a_409_for_an_event_that_exists_is_success() -> None:
+async def test_a_409_for_an_event_that_exists_is_success() -> None:
     service = Service(
         inserts=[http_error(409, reasons(409, ["duplicate"]))],
         gets=[{"id": EVENT_ID, "status": "confirmed"}],
@@ -670,7 +670,7 @@ async def test_qa_a_409_for_an_event_that_exists_is_success() -> None:
     [{"id": EVENT_ID, "status": "cancelled"}, http_error(404, reasons(404, ["notFound"]))],
     ids=repr,
 )
-async def test_qa_a_409_for_a_deleted_event_is_permanent_and_not_retried(answer: Any) -> None:
+async def test_a_409_for_a_deleted_event_is_permanent_and_not_retried(answer: Any) -> None:
     service = Service(inserts=[http_error(409, reasons(409, ["duplicate"]))], gets=[answer])
 
     with pytest.raises(PermanentError) as raised:
@@ -684,7 +684,7 @@ async def test_qa_a_409_for_a_deleted_event_is_permanent_and_not_retried(answer:
     assert [c[0] for c in service.calls] == ["insert", "get"]
 
 
-async def test_qa_a_409_whose_check_fails_is_mapped_like_any_failure() -> None:
+async def test_a_409_whose_check_fails_is_mapped_like_any_failure() -> None:
     service = Service(
         inserts=[http_error(409, reasons(409, ["duplicate"]))], gets=[http_error(503)]
     )
@@ -696,7 +696,7 @@ async def test_qa_a_409_whose_check_fails_is_mapped_like_any_failure() -> None:
 # --------------------------------------------------------------------------- paging limits
 
 
-async def test_qa_a_page_token_that_comes_back_again_stops_the_listing() -> None:
+async def test_a_page_token_that_comes_back_again_stops_the_listing() -> None:
     pages = [
         {"items": [], "nextPageToken": "a"},
         {"items": [], "nextPageToken": "b"},
@@ -712,7 +712,7 @@ async def test_qa_a_page_token_that_comes_back_again_stops_the_listing() -> None
     assert len(service.calls) == 3
 
 
-async def test_qa_listing_stops_after_100_pages() -> None:
+async def test_listing_stops_after_100_pages() -> None:
     pages = [{"items": [], "nextPageToken": f"t{i}"} for i in range(101)]
     service = Service(lists=pages)
 
@@ -723,7 +723,7 @@ async def test_qa_listing_stops_after_100_pages() -> None:
     assert len(service.calls) == 100
 
 
-async def test_qa_100_pages_are_still_read() -> None:
+async def test_100_pages_are_still_read() -> None:
     pages: list[Any] = [{"items": [], "nextPageToken": f"t{i}"} for i in range(99)]
     pages.append({"items": []})
     service = Service(lists=pages)
@@ -746,7 +746,7 @@ async def test_qa_100_pages_are_still_read() -> None:
     ],
     ids=repr,
 )
-async def test_qa_an_event_with_malformed_attendees_is_still_busy(attendees: Any) -> None:
+async def test_an_event_with_malformed_attendees_is_still_busy(attendees: Any) -> None:
     broken = item(
         "aaaaa",
         {"dateTime": "2026-03-03T10:00:00+01:00"},
@@ -760,7 +760,7 @@ async def test_qa_an_event_with_malformed_attendees_is_still_busy(attendees: Any
     assert [e.start.astimezone(UTC) for e in events] == [datetime(2026, 3, 3, 9, 0, tzinfo=UTC)]
 
 
-async def test_qa_an_event_with_an_unreadable_title_is_still_busy() -> None:
+async def test_an_event_with_an_unreadable_title_is_still_busy() -> None:
     times = ({"dateTime": "2026-03-03T10:00:00+01:00"}, {"dateTime": "2026-03-03T11:00:00+01:00"})
     service = Service(lists=[{"items": [item("aaaaa", *times) | {"summary": {"text": "x"}}]}])
 
@@ -769,7 +769,7 @@ async def test_qa_an_event_with_an_unreadable_title_is_still_busy() -> None:
     assert found.summary is None
 
 
-async def test_qa_a_skipped_event_is_logged_by_id_and_exception_type_only(
+async def test_a_skipped_event_is_logged_by_id_and_exception_type_only(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     broken = item(
@@ -791,7 +791,7 @@ async def test_qa_a_skipped_event_is_logged_by_id_and_exception_type_only(
 # ----------------------------------------------------------------- the calendar's own zone
 
 
-async def test_qa_the_calendar_zone_is_read_with_a_one_event_listing() -> None:
+async def test_the_calendar_zone_is_read_with_a_one_event_listing() -> None:
     service = Service(lists=[{"timeZone": "America/Los_Angeles"}])
 
     assert await CalendarAdapter(service, calendar_id="cal").calendar_timezone() == (
@@ -802,13 +802,13 @@ async def test_qa_the_calendar_zone_is_read_with_a_one_event_listing() -> None:
 
 
 @pytest.mark.parametrize("answer", [{}, {"timeZone": ""}, {"timeZone": 3}])
-async def test_qa_a_missing_calendar_zone_is_none(answer: dict[str, Any]) -> None:
+async def test_a_missing_calendar_zone_is_none(answer: dict[str, Any]) -> None:
     service = Service(lists=[answer])
 
     assert await CalendarAdapter(service).calendar_timezone() is None
 
 
-async def test_qa_reading_the_calendar_zone_maps_errors() -> None:
+async def test_reading_the_calendar_zone_maps_errors() -> None:
     service = Service(lists=[http_error(401)])
 
     with pytest.raises(EndpointUnavailableError):

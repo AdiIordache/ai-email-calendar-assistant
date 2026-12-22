@@ -1,4 +1,4 @@
-"""QA: a re-sent events.insert against a local HTTP server ends in one event and success.
+"""A re-sent events.insert against a local HTTP server ends in one event and success.
 
 httplib2 re-sends a request, POST included, when the connection drops before the response
 status line arrives (``_conn_request``: a ``BadStatusLine`` on the first try reconnects and
@@ -148,14 +148,14 @@ def meeting() -> CalendarEvent:
     )
 
 
-async def test_qa_the_server_answers_a_plain_insert(server: CalendarServer) -> None:
+async def test_the_server_answers_a_plain_insert(server: CalendarServer) -> None:
     assert await adapter_for(server).create_event(meeting()) == EVENT_ID
 
     assert (server.calendar.posts, server.calendar.gets) == (1, 0)
     assert list(server.calendar.events) == [EVENT_ID]
 
 
-async def test_qa_an_insert_resent_by_httplib2_ends_in_one_event_and_success(
+async def test_an_insert_resent_by_httplib2_ends_in_one_event_and_success(
     server: CalendarServer,
 ) -> None:
     server.calendar.responses_to_drop = 1
@@ -167,7 +167,7 @@ async def test_qa_an_insert_resent_by_httplib2_ends_in_one_event_and_success(
     assert list(server.calendar.events) == [EVENT_ID]
 
 
-async def test_qa_a_retry_after_two_lost_responses_also_ends_in_one_event(
+async def test_a_retry_after_two_lost_responses_also_ends_in_one_event(
     server: CalendarServer,
 ) -> None:
     server.calendar.responses_to_drop = 2
@@ -181,7 +181,7 @@ async def test_qa_a_retry_after_two_lost_responses_also_ends_in_one_event(
     assert list(server.calendar.events) == [EVENT_ID]
 
 
-async def test_qa_an_event_deleted_after_creation_is_not_created_again(
+async def test_an_event_deleted_after_creation_is_not_created_again(
     server: CalendarServer,
 ) -> None:
     adapter = adapter_for(server)

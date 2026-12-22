@@ -1,4 +1,4 @@
-"""Review of the router with real bytes: raw mail through the parser and the signals."""
+"""The router with real bytes: raw mail through the parser and the signals."""
 
 from __future__ import annotations
 

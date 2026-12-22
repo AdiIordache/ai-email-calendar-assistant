@@ -1,6 +1,6 @@
-"""QA: hostile and boundary values give the same answer from both stores.
+"""Hostile and boundary values give the same answer from both stores.
 
-Later slices test the workflow against ``MemoryStore`` only, so a value the memory store
+Most workflow tests run against ``MemoryStore`` only, so a value the memory store
 accepts and PostgreSQL cannot store (or cannot read back) is a hole in those tests.
 """
 
@@ -47,7 +47,7 @@ ODD_TEXT = [
         pytest.param(BEFORE_YEAR_1_IN_UTC, id="before-year-1-in-utc"),
     ],
 )
-async def test_qa_an_audit_time_that_cannot_be_read_back_is_refused_and_breaks_no_listing(
+async def test_an_audit_time_that_cannot_be_read_back_is_refused_and_breaks_no_listing(
     store: Store, moment: datetime
 ) -> None:
     await store.upsert_audit(audit_entry("msg-ok"))
@@ -86,7 +86,7 @@ MOMENT_CALLS: dict[str, MomentCall] = {
     ],
 )
 @pytest.mark.parametrize("call", [pytest.param(c, id=n) for n, c in MOMENT_CALLS.items()])
-async def test_qa_every_stored_time_outside_the_readable_range_is_refused(
+async def test_every_stored_time_outside_the_readable_range_is_refused(
     store: Store, call: MomentCall, moment: datetime
 ) -> None:
     await store.save_approval(approval("req-1"))
@@ -99,7 +99,7 @@ async def test_qa_every_stored_time_outside_the_readable_range_is_refused(
     assert await store.last_auto_reply_at("dana@example.com") is None
 
 
-async def test_qa_the_extreme_readable_times_still_round_trip(store: Store) -> None:
+async def test_the_extreme_readable_times_still_round_trip(store: Store) -> None:
     earliest = datetime(1, 1, 2, tzinfo=UTC)
     latest = datetime(9999, 12, 30, tzinfo=UTC)
 
@@ -110,7 +110,7 @@ async def test_qa_the_extreme_readable_times_still_round_trip(store: Store) -> N
     assert (stored.received_at, stored.updated_at) == (earliest, latest)
 
 
-async def test_qa_stored_times_come_back_in_utc_from_both_stores(store: Store) -> None:
+async def test_stored_times_come_back_in_utc_from_both_stores(store: Store) -> None:
     # Both stores must hand back the same datetime, not merely an equal instant: code
     # that formats or takes .date() of a time would otherwise pass against the memory
     # store and print something else in production.
@@ -158,14 +158,14 @@ async def test_qa_stored_times_come_back_in_utc_from_both_stores(store: Store) -
         pytest.param(10, BIGINT_MAX + 1, id="offset-over-bigint"),
     ],
 )
-async def test_qa_a_page_bound_postgres_cannot_take_is_refused(
+async def test_a_page_bound_postgres_cannot_take_is_refused(
     store: Store, limit: int, offset: int
 ) -> None:
     with pytest.raises(PermanentError):
         await store.list_audit(limit=limit, offset=offset)
 
 
-async def test_qa_the_largest_page_bounds_are_accepted(store: Store) -> None:
+async def test_the_largest_page_bounds_are_accepted(store: Store) -> None:
     await store.upsert_audit(audit_entry())
 
     assert len(await store.list_audit(limit=BIGINT_MAX)) == 1
@@ -194,7 +194,7 @@ async def test_qa_the_largest_page_bounds_are_accepted(store: Store) -> None:
         pytest.param("500", "\uff11", "\uff11", id="fullwidth-digit-is-text"),
     ],
 )
-async def test_qa_cursor_edge_values_behave_the_same_in_both_stores(
+async def test_cursor_edge_values_behave_the_same_in_both_stores(
     store: Store, stored: str, new: str, expected: str
 ) -> None:
     await store.set_cursor(stored)
@@ -255,9 +255,7 @@ async def _snapshot(store: Store) -> list[Any]:
 
 
 @pytest.mark.parametrize("call", [pytest.param(c, id=n) for n, c in TEXT_CALLS.items()])
-async def test_qa_hostile_text_in_any_argument_is_only_ever_data(
-    store: Store, call: TextCall
-) -> None:
+async def test_hostile_text_in_any_argument_is_only_ever_data(store: Store, call: TextCall) -> None:
     await store.set_cursor("100")
     await store.ledger_begin("k-1", "send")
     await store.save_approval(approval("req-1"))
@@ -282,7 +280,7 @@ async def test_qa_hostile_text_in_any_argument_is_only_ever_data(
         assert after[5] == NOW
 
 
-async def test_qa_hostile_text_round_trips_exactly(store: Store) -> None:
+async def test_hostile_text_round_trips_exactly(store: Store) -> None:
     for text in INJECTIONS + ODD_TEXT:
         await store.save_approval(
             approval(text, token=text, approval_thread_id=text, summary=text, draft_body=text)
@@ -309,7 +307,7 @@ async def test_qa_hostile_text_round_trips_exactly(store: Store) -> None:
         assert await store.last_auto_reply_at(text) == NOW
 
 
-async def test_qa_a_large_audit_entry_and_ledger_result_round_trip(store: Store) -> None:
+async def test_a_large_audit_entry_and_ledger_result_round_trip(store: Store) -> None:
     body = "line of a long hostile email \u00e4\U0001f600\n" * 150_000  # about 5 MB
     await store.upsert_audit(audit_entry(summary=body, error=body))
     await store.ledger_begin("k-big", "send")

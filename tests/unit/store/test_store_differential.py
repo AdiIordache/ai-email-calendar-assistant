@@ -1,11 +1,11 @@
-"""QA: random sequences of store calls give the same answers from both stores.
+"""Random sequences of store calls give the same answers from both stores.
 
-Later slices test the whole workflow against ``MemoryStore`` only, so any behavioural
+Most workflow tests run against ``MemoryStore`` only, so any behavioural
 difference from ``PostgresStore`` is a hole in those tests. Each sequence is applied to
 both stores; every result is compared with its types, time offsets and float/int kinds
 kept, and every refused call must raise the same error class.
 
-Left out on purpose, because they are known, reported differences:
+Left out on purpose, because they are known differences:
 - the order of keys in a ledger result (jsonb sorts them), so dicts compare unordered;
 - numeric cursors over 131072 digits.
 """
@@ -177,7 +177,7 @@ async def outcome(store: Store, name: str, args: tuple[Any, ...]) -> tuple[str, 
         return "raised", type(exc).__name__
 
 
-async def test_qa_random_call_sequences_get_the_same_answers_from_both_stores(
+async def test_random_call_sequences_get_the_same_answers_from_both_stores(
     postgres_store: PostgresStore, migrated_dsn: str
 ) -> None:
     for sequence in range(SEQUENCES):

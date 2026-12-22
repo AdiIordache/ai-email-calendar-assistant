@@ -1,8 +1,8 @@
-"""QA: attacks the slice does not stop yet, each waiting for a design decision.
+"""Attacks that try to pass a forged sender, or to hide a link or a text from the signals.
 
-Every test states the behaviour the QA review recommends and is a strict xfail: it fails
-today, and it turns red as soon as the behaviour changes, so the marker gets removed
-together with the fix. See the slice 2 QA report for the reasoning.
+Two pieces of markup are a known limit, marked as strict expected failures: html.parser reads
+them differently from a browser. When a change of parser closes the gap those tests turn red,
+and the marker has to be removed.
 """
 
 from __future__ import annotations
@@ -17,8 +17,8 @@ from ._support import make_email, parse
 _IP = "http://198.51.100.7/login"
 
 
-def _decision(reason: str) -> pytest.MarkDecorator:
-    return pytest.mark.xfail(strict=True, reason=f"open decision: {reason}")
+def _known_limit(reason: str) -> pytest.MarkDecorator:
+    return pytest.mark.xfail(strict=True, reason=f"known limit: {reason}")
 
 
 def _html(markup: str) -> bytes:
@@ -78,7 +78,7 @@ def test_a_link_after_fifty_harmless_ones_is_still_checked() -> None:
     assert f"ip_host:{_IP}" in signals_of(email).suspicious_links
 
 
-_NOT_A_BROWSER = _decision("html.parser is not the browser's HTML parser (html5lib would be)")
+_NOT_A_BROWSER = _known_limit("html.parser is not the browser's HTML parser (html5lib would be)")
 
 
 @pytest.mark.parametrize(

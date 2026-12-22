@@ -1,4 +1,4 @@
-"""QA: the adapters as the factory builds them, with the real SDKs, over a mock HTTP transport.
+"""The adapters as the factory builds them, with the real SDKs, over a mock HTTP transport.
 
 Only the socket is replaced (httpx2.MockTransport): the SDKs build the real HTTP requests,
 parse real JSON bodies and raise their own exception classes. This checks what the fakes in

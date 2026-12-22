@@ -1,4 +1,4 @@
-"""QA: a stalled database, sender-chosen dates, invisible subjects, and what may be shown."""
+"""A stalled database, sender-chosen dates, invisible subjects, and what may be shown."""
 
 from __future__ import annotations
 

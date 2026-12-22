@@ -1,4 +1,4 @@
-"""QA: adversarial tests for the slot finder, checked against an independent oracle.
+"""The slot finder on random and extreme calendars, checked against an independent oracle.
 
 The oracle below does not use the module under test. It reads wall clocks with
 ``datetime.fromtimestamp`` on POSIX seconds, finds blocked instants by sampling, and
@@ -222,7 +222,7 @@ def scenarios(draw: st.DrawFn) -> Scenario:
 
 @settings(max_examples=400, deadline=None)
 @given(scenarios())
-def test_qa_every_slot_handed_back_is_free_by_the_independent_oracle(scenario: Scenario) -> None:
+def test_every_slot_handed_back_is_free_by_the_independent_oracle(scenario: Scenario) -> None:
     proposal = scenario.propose()
     now = seconds(scenario.now)
 
@@ -234,7 +234,7 @@ def test_qa_every_slot_handed_back_is_free_by_the_independent_oracle(scenario: S
 
 @settings(max_examples=300, deadline=None)
 @given(scenarios())
-def test_qa_the_chosen_candidate_is_the_first_one_the_oracle_accepts(scenario: Scenario) -> None:
+def test_the_chosen_candidate_is_the_first_one_the_oracle_accepts(scenario: Scenario) -> None:
     proposal = scenario.propose()
     now = seconds(scenario.now)
 
@@ -255,7 +255,7 @@ def test_qa_the_chosen_candidate_is_the_first_one_the_oracle_accepts(scenario: S
 
 @settings(max_examples=300, deadline=None)
 @given(scenarios())
-def test_qa_alternatives_take_the_earliest_free_grid_slot_of_each_day_and_skip_no_day(
+def test_alternatives_take_the_earliest_free_grid_slot_of_each_day_and_skip_no_day(
     scenario: Scenario,
 ) -> None:
     proposal = scenario.propose()
@@ -310,7 +310,7 @@ ROUND_THE_CLOCK = SchedulingConfig(
 )
 
 
-def test_qa_an_event_longer_than_a_day_blocks_the_whole_day_in_between() -> None:
+def test_an_event_longer_than_a_day_blocks_the_whole_day_in_between() -> None:
     event = BusyEvent(start=at(2, 15), end=at(4, 11))  # Monday 15:00 to Wednesday 11:00
 
     assert not is_free(slot(at(3, 9)), [event], SchedulingConfig())
@@ -319,7 +319,7 @@ def test_qa_an_event_longer_than_a_day_blocks_the_whole_day_in_between() -> None
     assert is_free(slot(at(4, 11)), [event], SchedulingConfig())
 
 
-def test_qa_a_chain_of_overlapping_events_pushes_the_first_alternative_past_all_of_them() -> None:
+def test_a_chain_of_overlapping_events_pushes_the_first_alternative_past_all_of_them() -> None:
     events = [
         BusyEvent(start=at(3, 9), end=at(3, 10)),
         BusyEvent(start=at(3, 9, 30), end=at(3, 11)),
@@ -334,7 +334,7 @@ def test_qa_a_chain_of_overlapping_events_pushes_the_first_alternative_past_all_
     assert [a.start for a in proposal.alternatives] == [at(3, 12)]
 
 
-def test_qa_a_transparent_event_does_not_hide_an_opaque_one_under_it() -> None:
+def test_a_transparent_event_does_not_hide_an_opaque_one_under_it() -> None:
     events = [
         BusyEvent(start=at(3, 9), end=at(3, 17), transparent=True),
         BusyEvent(start=at(3, 10), end=at(3, 11)),
@@ -343,7 +343,7 @@ def test_qa_a_transparent_event_does_not_hide_an_opaque_one_under_it() -> None:
     assert not is_free(slot(at(3, 10, 30)), events, SchedulingConfig())
 
 
-def test_qa_the_buffer_is_exact_on_both_sides() -> None:
+def test_the_buffer_is_exact_on_both_sides() -> None:
     config = SchedulingConfig(buffer_minutes=15)
     event = [BusyEvent(start=at(3, 10), end=at(3, 11))]
 
@@ -353,7 +353,7 @@ def test_qa_the_buffer_is_exact_on_both_sides() -> None:
     assert not is_free(slot(at(3, 11, 10)), event, config)
 
 
-def test_qa_a_slot_partly_inside_working_hours_is_not_free() -> None:
+def test_a_slot_partly_inside_working_hours_is_not_free() -> None:
     config = SchedulingConfig()
 
     assert not is_free(slot(at(3, 8, 45)), [], config)
@@ -361,7 +361,7 @@ def test_qa_a_slot_partly_inside_working_hours_is_not_free() -> None:
     assert is_free(slot(at(3, 16, 30)), [], config)  # ends exactly at 17:00
 
 
-def test_qa_an_all_day_event_on_the_short_and_long_clock_change_days() -> None:
+def test_an_all_day_event_on_the_short_and_long_clock_change_days() -> None:
     spring = BusyEvent(start=at(29, 0), end=at(30, 0), all_day=True)  # a 23-hour day
     autumn = BusyEvent(
         start=at(25, 0, month=10), end=at(26, 0, month=10), all_day=True
@@ -374,7 +374,7 @@ def test_qa_an_all_day_event_on_the_short_and_long_clock_change_days() -> None:
     assert is_free(slot(at(26, 0, month=10)), [autumn], ROUND_THE_CLOCK)
 
 
-def test_qa_a_new_york_time_in_the_three_weeks_the_offsets_differ_by_five_hours() -> None:
+def test_a_new_york_time_in_the_three_weeks_the_offsets_differ_by_five_hours() -> None:
     # 16 March: New York on EDT (-4), Berlin still on CET (+1). 10:00 EDT is 15:00 CET.
     morning_in_new_york = slot(datetime(2026, 3, 16, 10, 0, tzinfo=NEW_YORK))
     late_in_new_york = slot(datetime(2026, 3, 16, 11, 30, tzinfo=NEW_YORK))  # 16:30 CET
@@ -385,7 +385,7 @@ def test_qa_a_new_york_time_in_the_three_weeks_the_offsets_differ_by_five_hours(
     assert not is_free(later_in_new_york, [], SchedulingConfig())
 
 
-def test_qa_a_meeting_that_crosses_midnight_in_the_managers_zone_is_never_free() -> None:
+def test_a_meeting_that_crosses_midnight_in_the_managers_zone_is_never_free() -> None:
     # 18:30 to 19:30 in New York on 16 March is 23:30 to 00:30 in Berlin.
     crossing = slot(datetime(2026, 3, 16, 18, 30, tzinfo=NEW_YORK), minutes=60)
 
@@ -395,7 +395,7 @@ def test_qa_a_meeting_that_crosses_midnight_in_the_managers_zone_is_never_free()
     assert proposal.notes[0].endswith("is outside working hours")
 
 
-def test_qa_alternatives_never_start_at_or_before_now() -> None:
+def test_alternatives_never_start_at_or_before_now() -> None:
     now = datetime(2026, 3, 3, 10, 0, 1, tzinfo=BERLIN)
 
     proposal = propose_slot([], [], now=now, config=SchedulingConfig(alternatives=1))
@@ -403,7 +403,7 @@ def test_qa_alternatives_never_start_at_or_before_now() -> None:
     assert [a.start for a in proposal.alternatives] == [at(3, 10, 30)]
 
 
-def test_qa_notes_never_carry_event_titles() -> None:
+def test_notes_never_carry_event_titles() -> None:
     secret = "Board: acquisition of Example GmbH with ceo@example.com"
     events = [
         BusyEvent(start=at(3, 9), end=at(3, 17), summary=secret),
@@ -424,7 +424,7 @@ def test_qa_notes_never_carry_event_titles() -> None:
 # ------------------------------------------------------------- all-day events from other zones
 #
 # An all-day event is a set of calendar dates. Whatever zone the calendar that holds it is
-# in, it blocks those dates as whole days in the manager's zone (overseer decision 5).
+# in, it blocks those dates as whole days in the manager's zone.
 
 ALL_DAY_ZONES = [
     "Europe/Berlin",
@@ -438,7 +438,7 @@ ALL_DAY_ZONES = [
 
 
 @pytest.mark.parametrize("calendar_zone", ALL_DAY_ZONES)
-def test_qa_an_all_day_event_blocks_its_own_dates_in_the_managers_zone(calendar_zone: str) -> None:
+def test_an_all_day_event_blocks_its_own_dates_in_the_managers_zone(calendar_zone: str) -> None:
     zone = ZoneInfo(calendar_zone)
     event = BusyEvent(
         start=datetime(2026, 3, 3, tzinfo=zone), end=datetime(2026, 3, 4, tzinfo=zone), all_day=True
@@ -451,7 +451,7 @@ def test_qa_an_all_day_event_blocks_its_own_dates_in_the_managers_zone(calendar_
 
 
 @pytest.mark.parametrize("calendar_zone", ALL_DAY_ZONES)
-def test_qa_an_all_day_event_over_three_dates_blocks_exactly_those_three_days(
+def test_an_all_day_event_over_three_dates_blocks_exactly_those_three_days(
     calendar_zone: str,
 ) -> None:
     zone = ZoneInfo(calendar_zone)
@@ -464,8 +464,8 @@ def test_qa_an_all_day_event_over_three_dates_blocks_exactly_those_three_days(
     assert free == [1, 2, 6, 7, 8]
 
 
-def test_qa_a_los_angeles_holiday_on_monday_leaves_tuesday_afternoon_in_berlin_free() -> None:
-    # The reported case: the LA all-day Monday 2 March used to block Berlin until Tuesday 09:00.
+def test_a_los_angeles_holiday_on_monday_leaves_tuesday_afternoon_in_berlin_free() -> None:
+    # Read as instants, the LA all-day Monday 2 March would block Berlin until Tuesday 09:00.
     la = ZoneInfo("America/Los_Angeles")
     monday = BusyEvent(
         start=datetime(2026, 3, 2, tzinfo=la), end=datetime(2026, 3, 3, tzinfo=la), all_day=True
@@ -479,7 +479,7 @@ def test_qa_a_los_angeles_holiday_on_monday_leaves_tuesday_afternoon_in_berlin_f
     assert [a.start for a in proposal.alternatives] == [at(3, 9)]
 
 
-def test_qa_the_buffer_pads_an_all_day_event_by_the_managers_midnights() -> None:
+def test_the_buffer_pads_an_all_day_event_by_the_managers_midnights() -> None:
     config = SchedulingConfig(
         working_hours_start=time(0, 0),
         working_hours_end=time(23, 59),
@@ -517,7 +517,7 @@ FIRST_MORNING = datetime(1, 1, 1, 0, 30)
 
 @pytest.mark.parametrize("zone", EXTREME_ZONES, ids=str)
 @pytest.mark.parametrize("naive", [LAST_EVENING, FIRST_MORNING, datetime(9999, 12, 28, 10)])
-def test_qa_the_slot_finder_never_overflows_at_the_ends_of_the_calendar(
+def test_the_slot_finder_never_overflows_at_the_ends_of_the_calendar(
     zone: tzinfo, naive: datetime
 ) -> None:
     config = SchedulingConfig(search_days=60, alternatives=10, buffer_minutes=240)
@@ -538,7 +538,7 @@ def test_qa_the_slot_finder_never_overflows_at_the_ends_of_the_calendar(
         assert not is_free(candidate, events, config)
 
 
-def test_qa_an_event_spanning_all_of_time_blocks_every_alternative() -> None:
+def test_an_event_spanning_all_of_time_blocks_every_alternative() -> None:
     everything = BusyEvent(
         start=datetime.min.replace(tzinfo=timezone(timedelta(hours=14))),
         end=datetime.max.replace(tzinfo=timezone(timedelta(hours=-12))),
@@ -550,7 +550,7 @@ def test_qa_an_event_spanning_all_of_time_blocks_every_alternative() -> None:
     assert not is_free(slot(at(3, 10)), [everything], SchedulingConfig())
 
 
-def test_qa_an_out_of_range_candidate_is_noted_without_its_instant_being_converted() -> None:
+def test_an_out_of_range_candidate_is_noted_without_its_instant_being_converted() -> None:
     start = LAST_EVENING.replace(tzinfo=timezone(timedelta(hours=-5)))  # year 10000 in UTC
     candidate = TimeSlot(start=start, end=datetime.max.replace(tzinfo=start.tzinfo))
 
@@ -595,7 +595,7 @@ def cheap_blocked(slot: TimeSlot, busy: list[BusyEvent], config: SchedulingConfi
     all_day=st.lists(st.booleans(), min_size=4, max_size=4),
     now=any_time(EXTREME_ZONES),
 )
-def test_qa_any_datetime_reaching_the_slot_finder_gives_an_answer_and_only_free_slots(
+def test_any_datetime_reaching_the_slot_finder_gives_an_answer_and_only_free_slots(
     times: list[datetime], all_day: list[bool], now: datetime
 ) -> None:
     config = SchedulingConfig(search_days=5, alternatives=4, buffer_minutes=15)

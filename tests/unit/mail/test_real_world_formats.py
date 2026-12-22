@@ -1,4 +1,4 @@
-"""QA: real-world shapes of mail and replies, and fuzzing of the fixture mails."""
+"""Real-world shapes of mail and replies, and fuzzing of the fixture mails."""
 
 from __future__ import annotations
 
@@ -56,8 +56,7 @@ def test_an_inline_reply_below_a_quote_keeps_nothing_so_the_answer_is_unclear() 
 
 
 def test_outlook_header_block_is_not_recognised_but_the_first_line_still_decides() -> None:
-    # Not required by the brief. The approval reader uses the first non-empty line, which
-    # is still the manager's own text.
+    # The approval reader uses the first non-empty line, which is still the manager's own text.
     reply = (
         "APPROVE\r\n\r\n________________________________\r\nFrom: Assistant <a@example.com>\r\n"
         "Sent: Tuesday, December 3, 2024 9:00 AM\r\nSubject: [Approval]\r\n\r\nREJECT\r\n"

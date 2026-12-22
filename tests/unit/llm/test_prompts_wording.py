@@ -1,4 +1,4 @@
-"""Two wording rules added after the model-layer review."""
+"""Prompt wording: German clock times, financial documents and suspicious links."""
 
 import re
 from pathlib import Path

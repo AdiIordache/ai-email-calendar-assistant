@@ -1,4 +1,4 @@
-"""QA: the database, or the network to it, goes silent in the middle of a breaker operation."""
+"""The database, or the network to it, goes silent in the middle of a breaker operation."""
 
 from __future__ import annotations
 

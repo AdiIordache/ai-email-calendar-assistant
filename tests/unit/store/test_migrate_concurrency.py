@@ -1,4 +1,4 @@
-"""QA: the migration runner under real process concurrency and release mistakes."""
+"""The migration runner under real process concurrency and release mistakes."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ async def run(*args: str, env: dict[str, str] | None = None) -> tuple[int, str, 
     return process.returncode, stdout.decode(), stderr.decode()
 
 
-async def test_qa_eight_processes_starting_together_apply_the_schema_once(
+async def test_eight_processes_starting_together_apply_the_schema_once(
     fresh_schema: ScratchSchema,
 ) -> None:
     env = {**os.environ, "DATABASE_URL": fresh_schema.dsn()}
@@ -64,7 +64,7 @@ async def test_qa_eight_processes_starting_together_apply_the_schema_once(
     assert names == [(name,) for name in shipped]
 
 
-async def test_qa_eight_processes_apply_each_file_exactly_once(
+async def test_eight_processes_apply_each_file_exactly_once(
     fresh_schema: ScratchSchema,
 ) -> None:
     ordered = str(SETS / "ordered")
@@ -79,7 +79,7 @@ async def test_qa_eight_processes_apply_each_file_exactly_once(
     assert await fetch(fresh_schema.dsn(), "SELECT id, name FROM widgets") == [(1, "first")]
 
 
-async def test_qa_a_file_added_later_with_an_earlier_name_is_applied_after_the_rest(
+async def test_a_file_added_later_with_an_earlier_name_is_applied_after_the_rest(
     fresh_schema: ScratchSchema,
 ) -> None:
     # Documents the runner's choice: it applies any file it has not recorded, even one
@@ -94,7 +94,7 @@ async def test_qa_a_file_added_later_with_an_earlier_name_is_applied_after_the_r
     assert await fetch(dsn, "SELECT id, name FROM gizmos") == [(1, "added late")]
 
 
-async def test_qa_concurrent_failing_runs_all_fail_and_release_the_lock(
+async def test_concurrent_failing_runs_all_fail_and_release_the_lock(
     fresh_schema: ScratchSchema,
 ) -> None:
     dsn = fresh_schema.dsn()

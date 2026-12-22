@@ -1,4 +1,4 @@
-"""QA: what an operator's restart does to a circuit that waits for a repaired sign-in or key."""
+"""What an operator's restart does to a circuit that waits for a repaired sign-in or key."""
 
 from __future__ import annotations
 

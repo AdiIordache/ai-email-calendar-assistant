@@ -1,4 +1,4 @@
-"""Review of loop prevention: machines that answer whatever the assistant sends, without the
+"""Loop prevention: machines that answer whatever the assistant sends, without the
 headers that would give them away, in the same thread or in a new one each time."""
 
 from __future__ import annotations

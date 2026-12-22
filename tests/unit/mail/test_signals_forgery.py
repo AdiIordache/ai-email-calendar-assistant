@@ -1,4 +1,4 @@
-"""QA: signals a sender must not be able to forge or evade (independent review of slice 2)."""
+"""Signals a sender must not be able to forge or evade."""
 
 from __future__ import annotations
 

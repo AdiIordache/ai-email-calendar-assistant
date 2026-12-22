@@ -264,7 +264,7 @@ _TEXT = st.text(
     alphabet=st.characters(exclude_categories=["Cs"], exclude_characters="\x00"), max_size=300
 )
 # Ids without "%": Starlette's TestClient decodes paths twice (uvicorn once), so "%25"
-# would arrive as "%". Not "." or "..": no URL path segment can carry those (see report).
+# would arrive as "%". Not "." or "..": no URL path segment can carry those.
 _IDS = _TEXT.map(lambda s: s.replace("%", "pct")).filter(lambda s: s not in {".", ".."})
 
 

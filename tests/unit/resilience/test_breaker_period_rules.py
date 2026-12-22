@@ -1,4 +1,4 @@
-"""QA: documented rules that no other test held (found by changing the code and seeing it pass)."""
+"""Counts and open periods: a forced mode, stated waits and failed trials (rows 32 to 38)."""
 
 from __future__ import annotations
 

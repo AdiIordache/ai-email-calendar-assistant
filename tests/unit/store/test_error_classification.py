@@ -1,4 +1,4 @@
-"""QA: driver errors are classified for retrying, and no message carries a secret.
+"""Driver errors are classified for retrying, and no message carries a secret.
 
 Transient: connection loss, timeouts, serialization failures, deadlocks. Permanent:
 constraint violations and bad input. Messages never hold a token, mail text or the
@@ -44,7 +44,7 @@ async def wait_until_blocked(dsn: str, blocker_pid: int) -> int:
 
 
 @pytest.mark.usefixtures("postgres_store")  # for its truncated tables
-async def test_qa_a_statement_timeout_is_transient(
+async def test_a_statement_timeout_is_transient(
     session_schema: ScratchSchema, migrated_dsn: str
 ) -> None:
     await execute(migrated_dsn, "INSERT INTO kv VALUES ('gmail_history_cursor', '100')")
@@ -60,7 +60,7 @@ async def test_qa_a_statement_timeout_is_transient(
 
 
 @pytest.mark.usefixtures("postgres_store")
-async def test_qa_a_serialization_failure_is_transient(
+async def test_a_serialization_failure_is_transient(
     session_schema: ScratchSchema, migrated_dsn: str
 ) -> None:
     # A pool that does not pin READ COMMITTED (create_pool does), on a REPEATABLE READ
@@ -84,7 +84,7 @@ async def test_qa_a_serialization_failure_is_transient(
 
 
 @pytest.mark.usefixtures("postgres_store")
-async def test_qa_a_real_deadlock_is_classified_transient(migrated_dsn: str) -> None:
+async def test_a_real_deadlock_is_classified_transient(migrated_dsn: str) -> None:
     await execute(migrated_dsn, "INSERT INTO kv VALUES ('a', '1'), ('b', '1')")
     first = await psycopg.AsyncConnection.connect(migrated_dsn)
     second = await psycopg.AsyncConnection.connect(migrated_dsn)
@@ -108,7 +108,7 @@ async def test_qa_a_real_deadlock_is_classified_transient(migrated_dsn: str) -> 
 
 
 @pytest.mark.usefixtures("postgres_store")
-async def test_qa_a_connection_killed_mid_query_is_transient_and_the_pool_recovers(
+async def test_a_connection_killed_mid_query_is_transient_and_the_pool_recovers(
     migrated_dsn: str,
 ) -> None:
     await execute(migrated_dsn, "INSERT INTO kv VALUES ('gmail_history_cursor', '100')")
@@ -130,7 +130,7 @@ async def test_qa_a_connection_killed_mid_query_is_transient_and_the_pool_recove
         await pool.close()
 
 
-async def test_qa_a_unique_violation_is_permanent_and_quotes_no_token(
+async def test_a_unique_violation_is_permanent_and_quotes_no_token(
     postgres_store: PostgresStore,
 ) -> None:
     # The update path: an existing pending request saved again with another's token.
@@ -148,7 +148,7 @@ async def test_qa_a_unique_violation_is_permanent_and_quotes_no_token(
     assert stored.token == "tok-req-2-secret"
 
 
-async def test_qa_refused_text_never_quotes_the_mail(postgres_store: PostgresStore) -> None:
+async def test_refused_text_never_quotes_the_mail(postgres_store: PostgresStore) -> None:
     body = "Dear Dana, the wire code is 4411-SECRET\x00 please confirm"
 
     with pytest.raises(PermanentError) as audit_error:
@@ -170,7 +170,7 @@ def _free_port() -> int:
         return port
 
 
-async def test_qa_a_wrong_password_is_never_printed(
+async def test_a_wrong_password_is_never_printed(
     migrated_dsn: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     info = psycopg.conninfo.conninfo_to_dict(migrated_dsn)

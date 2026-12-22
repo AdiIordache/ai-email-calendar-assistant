@@ -1,4 +1,4 @@
-"""QA: FakeGmail must agree with GmailAdapter where workflow tests rely on it."""
+"""FakeGmail must agree with GmailAdapter where workflow tests rely on it."""
 
 from __future__ import annotations
 

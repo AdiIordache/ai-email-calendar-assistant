@@ -1,4 +1,4 @@
-"""FakeGmail: the in-memory GmailPort other slices use in workflow tests."""
+"""FakeGmail: the in-memory GmailPort that the workflow tests use."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""QA: races on PostgreSQL, repeated many rounds, every caller on a connection of its own.
+"""Races on PostgreSQL, repeated many rounds, every caller on a connection of its own.
 
 The store is what makes "never processed twice, never executed twice" true, so each race
 runs ``ROUNDS`` times: a race that is lost one time in fifty is still lost in production.
@@ -62,7 +62,7 @@ async def wait_until_blocked(dsn: str, blocker_pid: int, count: int) -> None:
 # --------------------------------------------------------------------------- ledger
 
 
-async def test_qa_exactly_one_begin_is_new_in_every_round(wide: PostgresStore) -> None:
+async def test_exactly_one_begin_is_new_in_every_round(wide: PostgresStore) -> None:
     for round_ in range(ROUNDS):
         key = f"msg-{round_}:send_template_reply"
 
@@ -72,7 +72,7 @@ async def test_qa_exactly_one_begin_is_new_in_every_round(wide: PostgresStore) -
         assert states == {LedgerState.NEW: 1, LedgerState.IN_FLIGHT: CALLERS - 1}, round_
 
 
-async def test_qa_begins_racing_a_completion_never_see_new(wide: PostgresStore) -> None:
+async def test_begins_racing_a_completion_never_see_new(wide: PostgresStore) -> None:
     result = {"gmail_id": "18c2f", "thread_id": "18c2e"}
     for round_ in range(ROUNDS):
         key = f"msg-{round_}:send"
@@ -93,7 +93,7 @@ async def test_qa_begins_racing_a_completion_never_see_new(wide: PostgresStore) 
 
 
 @pytest.mark.parametrize("ending", ["commit", "rollback", "crash"])
-async def test_qa_waiters_on_an_uncommitted_intent_see_how_it_ends(
+async def test_waiters_on_an_uncommitted_intent_see_how_it_ends(
     wide: PostgresStore, migrated_dsn: str, ending: Literal["commit", "rollback", "crash"]
 ) -> None:
     for round_ in range(10):
@@ -141,7 +141,7 @@ asyncio.run(main())
 """
 
 
-async def test_qa_a_process_that_dies_after_begin_leaves_the_intent_in_flight(
+async def test_a_process_that_dies_after_begin_leaves_the_intent_in_flight(
     wide: PostgresStore, migrated_dsn: str
 ) -> None:
     key = "msg-1:send_template_reply"
@@ -164,7 +164,7 @@ async def test_qa_a_process_that_dies_after_begin_leaves_the_intent_in_flight(
     assert {entry.state for entry in entries} == {LedgerState.IN_FLIGHT}
 
 
-async def test_qa_a_cancelled_begin_leaves_no_intent_and_no_open_transaction(
+async def test_a_cancelled_begin_leaves_no_intent_and_no_open_transaction(
     wide: PostgresStore, migrated_dsn: str
 ) -> None:
     # An activity timeout cancels the task while its insert waits on another worker.
@@ -190,7 +190,7 @@ async def test_qa_a_cancelled_begin_leaves_no_intent_and_no_open_transaction(
     assert open_transactions == [(0,)]
 
 
-async def test_qa_concurrent_completions_keep_one_result_for_good(wide: PostgresStore) -> None:
+async def test_concurrent_completions_keep_one_result_for_good(wide: PostgresStore) -> None:
     for round_ in range(ROUNDS):
         key = f"msg-{round_}:send"
         await wide.ledger_begin(key, "send")
@@ -210,7 +210,7 @@ async def test_qa_concurrent_completions_keep_one_result_for_good(wide: Postgres
 # --------------------------------------------------------------------------- processed, cursor
 
 
-async def test_qa_exactly_one_caller_marks_a_message_in_every_round(wide: PostgresStore) -> None:
+async def test_exactly_one_caller_marks_a_message_in_every_round(wide: PostgresStore) -> None:
     for round_ in range(ROUNDS):
         results = await asyncio.gather(
             *(wide.mark_processed(f"msg-{round_}") for _ in range(CALLERS))
@@ -220,7 +220,7 @@ async def test_qa_exactly_one_caller_marks_a_message_in_every_round(wide: Postgr
 
 
 @pytest.mark.parametrize("base", [0, 2**63 - 8, 2**64 - 8, 10**30], ids=str)
-async def test_qa_the_cursor_ends_at_the_largest_value_in_every_round(
+async def test_the_cursor_ends_at_the_largest_value_in_every_round(
     wide: PostgresStore, base: int
 ) -> None:
     rng = random.Random(base)
@@ -237,7 +237,7 @@ async def test_qa_the_cursor_ends_at_the_largest_value_in_every_round(
 # --------------------------------------------------------------------------- approvals
 
 
-async def test_qa_exactly_one_decision_wins_and_only_a_read_tells_the_loser(
+async def test_exactly_one_decision_wins_and_only_a_read_tells_the_loser(
     wide: PostgresStore,
 ) -> None:
     statuses = [ApprovalStatus.APPROVED, ApprovalStatus.REJECTED, ApprovalStatus.EXPIRED]
@@ -255,7 +255,7 @@ async def test_qa_exactly_one_decision_wins_and_only_a_read_tells_the_loser(
         assert len(winners) == 1, round_
 
 
-async def test_qa_concurrent_saves_of_one_request_with_different_content_store_one(
+async def test_concurrent_saves_of_one_request_with_different_content_store_one(
     wide: PostgresStore,
 ) -> None:
     for round_ in range(ROUNDS):
@@ -267,7 +267,7 @@ async def test_qa_concurrent_saves_of_one_request_with_different_content_store_o
         assert await wide.get_approval(request_id) in versions, round_
 
 
-async def test_qa_two_new_requests_with_one_token_store_exactly_one(wide: PostgresStore) -> None:
+async def test_two_new_requests_with_one_token_store_exactly_one(wide: PostgresStore) -> None:
     for round_ in range(ROUNDS):
         token = f"shared-token-{round_}"
         requests = [approval(f"req-{round_}-{n}", token=token) for n in range(CALLERS)]
@@ -284,7 +284,7 @@ async def test_qa_two_new_requests_with_one_token_store_exactly_one(wide: Postgr
         assert stored in requests, round_
 
 
-async def test_qa_a_retried_save_racing_the_thread_update_keeps_the_thread(
+async def test_a_retried_save_racing_the_thread_update_keeps_the_thread(
     wide: PostgresStore,
 ) -> None:
     for round_ in range(ROUNDS):
@@ -305,7 +305,7 @@ async def test_qa_a_retried_save_racing_the_thread_update_keeps_the_thread(
 # --------------------------------------------------------------------------- audit, auto-reply
 
 
-async def test_qa_concurrent_audit_upserts_of_one_message_keep_the_newest(
+async def test_concurrent_audit_upserts_of_one_message_keep_the_newest(
     wide: PostgresStore,
 ) -> None:
     for round_ in range(ROUNDS):
@@ -322,7 +322,7 @@ async def test_qa_concurrent_audit_upserts_of_one_message_keep_the_newest(
     assert len(await wide.list_audit(limit=ROUNDS * 2)) == ROUNDS
 
 
-async def test_qa_concurrent_auto_replies_in_any_case_and_zone_keep_the_latest(
+async def test_concurrent_auto_replies_in_any_case_and_zone_keep_the_latest(
     wide: PostgresStore,
 ) -> None:
     zones = [UTC, BERLIN, timezone(timedelta(hours=-11)), timezone(timedelta(hours=14))]

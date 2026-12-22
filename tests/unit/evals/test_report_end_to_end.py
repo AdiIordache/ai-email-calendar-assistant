@@ -1,4 +1,4 @@
-"""QA end-to-end check: grade, summarise and render five cases; compare by hand."""
+"""Grade, summarise and render five cases, against a report computed by hand."""
 
 from __future__ import annotations
 

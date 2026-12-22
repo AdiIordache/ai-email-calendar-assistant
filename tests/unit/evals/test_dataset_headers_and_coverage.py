@@ -1,6 +1,6 @@
-"""QA checks on the evaluation set: header consistency and the coverage reviewers will test.
+"""The evaluation set: its headers are consistent and the hard kinds of mail are covered.
 
-Written by the slice-3 reviewer. The cases added by QA carry the tag ``qa_addition``.
+The cases numbered above ``ORIGINAL_SET`` extend the set and carry the tag ``qa_addition``.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import pytest
 from assistant.domain.models import ActionType, PrimaryLabel, SlotStatus
 from evals.loader import EvalCase, ReplyExpectation, load_cases
 
-QA_TAG = "qa_addition"
+ADDED_TAG = "qa_addition"
 ORIGINAL_SET = 72
 
 
@@ -122,17 +122,17 @@ def test_person_to_person_mail_carries_the_delivery_headers_gmail_adds(
     assert len(delivered) >= 10, delivered
 
 
-# --------------------------------------------------------------------------- QA additions
+# --------------------------------------------------------------------------- added cases
 
 
-def test_qa_additions_are_tagged_and_numbered_after_the_original_set(
+def test_added_cases_are_tagged_and_numbered_after_the_original_set(
     cases: list[EvalCase],
 ) -> None:
-    added = [case for case in cases if QA_TAG in case.expected.tags]
-    assert added, "no QA additions found"
+    added = [case for case in cases if ADDED_TAG in case.expected.tags]
+    assert added, "no added cases found"
     assert all(int(case.case_id[:3]) > ORIGINAL_SET for case in added)
     assert all(
-        QA_TAG in case.expected.tags for case in cases if int(case.case_id[:3]) > ORIGINAL_SET
+        ADDED_TAG in case.expected.tags for case in cases if int(case.case_id[:3]) > ORIGINAL_SET
     )
 
 
@@ -204,8 +204,8 @@ def test_a_calendar_acceptance_or_cancellation_notice_is_info_only(
         assert case.expected.reply_expected is ReplyExpectation.NONE, case.case_id
 
 
-def test_the_reviewed_judgment_calls_accept_both_readings(cases: list[EvalCase]) -> None:
-    """Overseer decisions on the QA review: 004 may be TASK, 055 may be SALES_OUTREACH."""
+def test_the_judgment_calls_accept_both_readings(cases: list[EvalCase]) -> None:
+    """Either reading is right: 004 may also be TASK, 055 may also be SALES_OUTREACH."""
     by_number = {case.case_id[:3]: case.expected for case in cases}
     assert by_number["004"].accepted_labels == {PrimaryLabel.MEETING_REQUEST, PrimaryLabel.TASK}
     assert by_number["055"].accepted_labels == {

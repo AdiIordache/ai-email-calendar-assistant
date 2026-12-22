@@ -1,4 +1,4 @@
-"""QA: identifiers under hostile or unusual input."""
+"""Identifiers under hostile or unusual input."""
 
 from __future__ import annotations
 

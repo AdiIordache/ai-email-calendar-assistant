@@ -1,4 +1,4 @@
-"""QA review of slice 9: two meeting requests for the same time."""
+"""Two meeting requests for the same time."""
 
 from __future__ import annotations
 

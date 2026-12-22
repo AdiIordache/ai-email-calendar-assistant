@@ -1,4 +1,4 @@
-"""QA round 2 of slice 9: how a run ends when an offer is stale, a step runs out of time, the
+"""How a run ends when an offer is stale, a step runs out of time, the
 message is deleted, or the approval request cannot be completed."""
 
 from __future__ import annotations

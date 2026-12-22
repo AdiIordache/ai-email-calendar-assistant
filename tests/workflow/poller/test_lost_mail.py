@@ -1,4 +1,4 @@
-"""Review of lost mail: whatever goes wrong, a delivered email is listed again."""
+"""No mail is lost: whatever goes wrong, a delivered email is listed again."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""QA: cancellation at awkward moments, what is logged, stale trials, wrong clocks,
+"""Cancellation at awkward moments, what is logged, stale trials, wrong clocks,
 short stated waits and why a circuit is open (rows 49 to 52 of docs/resilience.md)."""
 
 from __future__ import annotations
@@ -175,7 +175,7 @@ async def test_a_raising_on_change_does_not_log_the_dependencys_error(
     assert "confidential words" not in caplog.text
 
 
-# ------------------------------------------------------------- the review's decisions
+# ------------------------------------------------------------- stale trials, waits and clocks
 
 
 async def test_49_a_stale_trials_late_result_does_not_decide_for_the_current_trial(

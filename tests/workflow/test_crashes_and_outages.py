@@ -1,4 +1,4 @@
-"""QA review of slice 9: outages, crashes at every step, and hostile mail, end to end."""
+"""Outages, crashes at every step, and hostile mail, end to end."""
 
 from __future__ import annotations
 

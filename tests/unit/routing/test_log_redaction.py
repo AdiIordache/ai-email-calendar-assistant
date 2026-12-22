@@ -1,4 +1,4 @@
-"""Review of the log redaction: shapes a secret or an address takes inside other text."""
+"""Log redaction: the shapes a secret or an address takes inside other text."""
 
 from __future__ import annotations
 

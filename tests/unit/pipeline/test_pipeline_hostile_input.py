@@ -1,4 +1,4 @@
-"""Adversarial checks of the pipeline by the slice's reviewer."""
+"""The pipeline under hostile and extreme input: dates, trimming, forged lines, never-events."""
 
 from __future__ import annotations
 
@@ -220,7 +220,9 @@ def test_a_failed_dmarc_behind_many_signatures_survives_trimming() -> None:
     assert signals == signals_for(email, SETTINGS)
 
 
-@pytest.mark.xfail(strict=True, reason="compute signals before trimming: cuts can hide a link")
+@pytest.mark.xfail(
+    strict=True, reason="known limit: trimming can hide a link, so signals are computed before it"
+)
 def test_a_cut_link_stays_suspicious() -> None:
     # A browser goes to 192.0.2.1; the cut address looks like a page of paypal.coma...
     link = Link(url=f"https://paypal.com{'a' * 1_100}@192.0.2.1/", text="pay")
@@ -230,7 +232,9 @@ def test_a_cut_link_stays_suspicious() -> None:
     assert signals_for(trim_email(email), SETTINGS).suspicious_links
 
 
-@pytest.mark.xfail(strict=True, reason="new text below 20,000 characters of quotes is cut away")
+@pytest.mark.xfail(
+    strict=True, reason="known limit: new text below 20,000 characters of quotes is cut away"
+)
 async def test_new_text_below_a_long_quote_reaches_the_model() -> None:
     email = trim_email(make_email(body_text="> old\n" * 5_000 + "The new question."))
     llm = ScriptedLLM(answer(make_classification(), "classify"))
@@ -286,7 +290,7 @@ async def test_code_written_lines_cannot_be_forged_by_the_model_or_the_sender() 
     assert len([line for line in lines if line.startswith("- Create")]) == 1
 
 
-# --------------------------------------------------------------------------- gaps in the tests
+# --------------------------------------------------------------------------- ids and requests
 
 
 async def test_ids_do_not_depend_on_the_process() -> None:

@@ -1,4 +1,4 @@
-"""QA: the OAuth bootstrap fails cleanly and never puts a secret in an error."""
+"""The OAuth bootstrap fails cleanly and never puts a secret in an error."""
 
 from __future__ import annotations
 

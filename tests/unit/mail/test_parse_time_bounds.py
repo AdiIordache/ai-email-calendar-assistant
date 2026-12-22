@@ -1,7 +1,7 @@
-"""QA: hostile input that must neither raise nor take long (independent review of slice 2).
+"""Hostile input that must neither raise nor take long.
 
 Each time bound is far above what a linear implementation needs and far below what the
-quadratic one took on the same input when this file was written (noted per test).
+quadratic one takes on input of that kind (noted per test).
 """
 
 from __future__ import annotations
@@ -35,14 +35,14 @@ def test_deeply_nested_comment_in_an_address_header_does_not_raise(header: str) 
 
 
 def test_url_followed_by_a_megabyte_of_full_stops_is_trimmed_quickly() -> None:
-    # Was 7.7 s for 1 MB (quadratic slicing in the URL trimmer).
+    # Quadratic slicing in the URL trimmer takes 7.7 s for 1 MB.
     raw = b"From: a@example.com\nContent-Type: text/plain\n\nhttps://a.example/x" + b"." * 1_000_000
     assert _seconds(lambda: parse(raw)) < _BOUND_SECONDS
     assert parse(raw).links == [Link(url="https://a.example/x")]
 
 
 def test_url_followed_by_many_closing_brackets_is_trimmed_quickly() -> None:
-    # Was 5.6 s for 100,000 brackets (a full count per trimmed character).
+    # A full count per trimmed character takes 5.6 s for 100,000 brackets.
     raw = b"From: a@example.com\nContent-Type: text/plain\n\nhttps://a.example/x" + b")" * 200_000
     assert _seconds(lambda: parse(raw)) < _BOUND_SECONDS
     assert parse(raw).links == [Link(url="https://a.example/x")]
@@ -54,7 +54,7 @@ def test_balanced_brackets_survive_the_linear_trimmer() -> None:
 
 
 def test_german_attribution_lookalike_is_checked_quickly() -> None:
-    # Was 59 s for 800 kB: "Am ... schrieb ...:" backtracked over every "schrieb".
+    # Backtracking over every "schrieb" of "Am ... schrieb ...:" takes 59 s for 800 kB.
     text = "Am " + " schrieb" * 100_000
     assert _seconds(lambda: strip_quoted_reply(text)) < _BOUND_SECONDS
     assert strip_quoted_reply(text) == text
@@ -73,7 +73,7 @@ def test_german_attribution_still_starts_the_quote(line: str) -> None:
 
 
 def test_punycode_declared_as_body_charset_is_decoded_quickly() -> None:
-    # Was 19.6 s for 1 MB: Python's punycode codec is quadratic and is no mail charset.
+    # Python's punycode codec is quadratic (19.6 s for 1 MB) and is no mail charset.
     body = b"a" * 500_000 + b"-" + b"b" * 500_000
     raw = b"From: a@example.com\nContent-Type: text/plain; charset=punycode\n\n" + body
     assert _seconds(lambda: parse(raw)) < _BOUND_SECONDS
@@ -102,18 +102,18 @@ def test_an_address_the_parser_rejects_is_no_address_on_any_python_patch_release
 
 
 def test_nul_characters_are_removed_from_html_text_and_links_too() -> None:
-    # Found by the fixture fuzzer. PostgreSQL text and jsonb reject NUL.
+    # PostgreSQL text and jsonb reject NUL.
     markup = b'<p>a\x00b</p><a href="https://a.example/\x00x">li\x00nk</a>'
     email = parse(b"From: a@example.com\nContent-Type: text/html\n\n" + markup)
     assert email.body_text == "ab\nlink"
     assert email.links == [Link(url="https://a.example/x", text="link")]
 
 
-# --------------------------------------------------------------------------- round 2
+# --------------------------------------------------------------------------- broken MIME headers
 
 
 def test_an_eight_bit_body_with_a_python_only_charset_is_still_read() -> None:
-    # Found by the fixture fuzzer: get_payload() decodes 8-bit text with the declared
+    # get_payload() decodes 8-bit text with the declared
     # charset, and Python's punycode codec raises even when told to replace.
     raw = b"From: a@example.com\nContent-Type: text/plain; charset=punycode\n\nPay \x80 now"
     assert parse(raw).body_text == "Pay \ufffd now"

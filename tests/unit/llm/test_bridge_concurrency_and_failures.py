@@ -1,4 +1,4 @@
-"""QA: the development bridge under concurrency, failures and hostile input."""
+"""The development bridge under concurrency, failures and hostile input."""
 
 from __future__ import annotations
 
@@ -402,7 +402,7 @@ async def test_cli_missing_answer_file_exits_non_zero(
     assert "cannot read" in capsys.readouterr().err
 
 
-# --------------------------------------------------------------------------- follow-ups
+# --------------------------------------------------------------------------- error messages
 
 
 @pytest.fixture

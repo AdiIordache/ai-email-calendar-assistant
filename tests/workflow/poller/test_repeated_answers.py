@@ -1,4 +1,4 @@
-"""Review of the approval path: an answer that is routed twice."""
+"""Repeated answers to an approval request: the first one counts, and only once."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""QA: defects found in the prompt builders (each test failed before its fix)."""
+"""Prompts: look-alike block tags, lone surrogates and URLs that disguise their host."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ def test_look_alike_angle_brackets_cannot_forge_a_block_tag(left: str, right: st
 )
 def test_lone_surrogates_are_removed_so_the_request_can_be_sent(surrogate: str) -> None:
     """A parser using errors="surrogateescape" leaves lone surrogates; UTF-8 cannot encode them,
-    so every adapter (and the bridge id) failed with a raw UnicodeEncodeError."""
+    so left in place they would break every adapter (and the bridge id)."""
     email = make_email(
         body_text=f"Hi{surrogate} there",
         subject=f"Sub{surrogate}ject",
@@ -98,7 +98,7 @@ def test_lone_surrogates_are_removed_so_the_request_can_be_sent(surrogate: str) 
 )
 def test_backslash_urls_show_the_host_a_browser_would_open(url: str) -> None:
     """Browsers read a backslash in an http(s) URL as a slash, so the target is evil.example;
-    urlsplit put the text after the @ in the host and the prompt claimed paypal.com."""
+    urlsplit alone takes the text after the @ as the host, here paypal.com."""
     request = build_classify_request(
         make_email(
             body_text=f"Log in at {url} today",

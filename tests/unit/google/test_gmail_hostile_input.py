@@ -1,4 +1,4 @@
-"""QA: adversarial tests for GmailAdapter (header injection, recipients, the idempotency key
+"""GmailAdapter under hostile input and failures (header injection, recipients, the idempotency key
 sent as X-Assistant-Key, cancellation, error mapping, labels, the refresh-token path
 through the real client)."""
 
@@ -35,7 +35,7 @@ from tests.unit.google.test_gmail import (
 )
 
 DIGEST = hashlib.sha256(b"qa").hexdigest()
-REAL_ID = f"<assistant.{DIGEST}@example.com>"  # the shape slice 1's outgoing_message_id makes
+REAL_ID = f"<assistant.{DIGEST}@example.com>"  # the shape outgoing_message_id makes
 
 
 def _mail(**overrides: Any) -> OutgoingEmail:

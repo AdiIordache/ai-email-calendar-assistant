@@ -1,4 +1,4 @@
-"""QA review of slice 9: secrets, parallel workers, and behaviour left open for a decision."""
+"""Secrets in the records, parallel workers, and the limit on automatic replies."""
 
 from __future__ import annotations
 

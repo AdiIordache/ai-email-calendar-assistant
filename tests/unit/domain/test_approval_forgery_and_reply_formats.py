@@ -1,4 +1,4 @@
-"""QA: the approval email under hostile content, and real mail-client reply formats."""
+"""The approval email under hostile content, and real mail-client reply formats."""
 
 from __future__ import annotations
 
@@ -179,7 +179,7 @@ def test_times_before_and_after_the_spring_change_use_the_right_offset() -> None
     )
     _, body = render_approval_request(request(event=change), email(), decision(), None, timezone=TZ)
 
-    # Changed on purpose: each end now shows its own UTC offset across a clock change.
+    # Each end shows its own UTC offset across a clock change.
     assert (
         "  When: Sunday, 28 March 2027, 01:30 (UTC+01:00) to 03:30 (UTC+02:00), Europe/Berlin"
     ) in body.splitlines()
@@ -304,7 +304,7 @@ def test_look_alike_verdicts_are_unclear(body: str) -> None:
 
 
 def test_a_bidi_isolate_left_in_by_a_client_is_ignored() -> None:
-    # Changed on purpose: every invisible format character (category Cf) is now removed.
+    # Every invisible format character (category Cf) is removed.
     assert parse_verdict("\u2068APPROVE\u2069") is APPROVE
 
 

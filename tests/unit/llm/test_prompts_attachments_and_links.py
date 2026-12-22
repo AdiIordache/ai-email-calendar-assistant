@@ -1,4 +1,4 @@
-"""QA follow-up: attachment names, link quotes, non-ASCII hosts, line separators, budget."""
+"""Prompts: attachment names, link quotes, non-ASCII hosts, line separators, body budget."""
 
 from __future__ import annotations
 
