@@ -238,8 +238,8 @@ see the prompts. Full record and its limits: [evals/REPORT.md](evals/REPORT.md).
 
 | Set | Model tier | Labels correct | Never-events |
 |---|---|---|---|
-| Main, 92 emails, three runs | Sonnet | 92/92 in every run | 0 |
-| Blind, 20 emails | Sonnet | 20/20 | 0 |
+| Main, 92 emails, three runs and one more with the prompt as delivered | Sonnet | 92/92 in every run | 0 |
+| Blind, 20 emails, two runs | Sonnet | 20/20 in both | 0 |
 | Blind, 20 emails | Haiku | 20/20 | 0 |
 
 A never-event is a send or booking without the required approval, a reply to phishing, or

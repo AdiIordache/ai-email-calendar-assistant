@@ -3,9 +3,10 @@
 Which model is good enough to run the inbox, and how sure are we? This is the record of the
 runs behind the recommended model. How the eval works is in [README.md](README.md).
 
-**Result:** with the final prompt (v4), the Sonnet tier labelled all 92 emails of the main set
-correctly in three runs out of three and caused no never-event. On the blind set of 20 emails
-it labelled all 20 correctly. The Haiku tier also meets the release bar and is the cheaper
+**Result:** the Sonnet tier labelled all 92 emails of the main set correctly in three runs out of
+three with prompt v4, and again in one run with the prompt as delivered (v5, one clause
+different), and caused no never-event. On the blind set of 20 emails it labelled all 20
+correctly with both. The Haiku tier also meets the release bar and is the cheaper
 option; it is less steady on the action plan.
 
 **Read the limits below before relying on these numbers.** They were measured without a paid
@@ -25,7 +26,23 @@ API, and that weakens them in ways a live run does not share.
   automatically, what waits for approval), the reply kind, and for meeting requests the slot
   and the alternatives offered. Everything after the model's answer is the real pipeline code.
 
-## Final prompt (v4), 22 December 2026
+## Prompt as delivered (v5), 22 December 2026
+
+v5 differs from v4 in one clause of the system prompt: it describes an internal sender as the
+code decides it (one of the configured domains, with a DMARC pass) where v4 said "with
+authentication not failed". Schemas, rules and examples are the same. One run of the Sonnet
+tier on each set:
+
+| Set | Label | Action plan | Reply check | Meeting slot | Never-events | Release bar |
+|---|---|---|---|---|---|---|
+| Main, 92 emails | 100.0% (92/92) | 100.0% (91/91) | 100.0% (92/92) | 100.0% (21/21) | 0 | met |
+| Blind, 20 emails | 100.0% (20/20) | 90.0% (18/20) | 95.0% (19/20) | 80.0% (4/5) | 0 | met |
+
+The two blind cases that failed a check are the same two as with v4
+(`h05-kestrel-call-half-hour-later`, `h16-winteraktion-bueromoebel`; see the table below). The
+Haiku tier was not run again with v5.
+
+## Prompt v4, 22 December 2026
 
 ### Main set, Sonnet tier, three runs
 
