@@ -37,6 +37,7 @@ from assistant.domain.models import (
 from assistant.mail.signals import compute_signals
 from assistant.pipeline import reasons
 from assistant.pipeline.audit import AuditInput, audit_entry
+from assistant.pipeline.run_card import run_summary
 from assistant.pipeline.trim import trim_email
 from assistant.ports import (
     CursorExpiredError,
@@ -44,6 +45,7 @@ from assistant.ports import (
     PermanentError,
     TransientError,
 )
+from assistant.shown_text import cleaner, shown_address
 from assistant.store.rules import storable_time
 from assistant.workflows.contracts import (
     EMAIL_WORKFLOW,
@@ -141,6 +143,7 @@ class PollerActivities:
         self._effects = SideEffects(deps.store, deps.gmail)
         self._on_poll = on_poll
         self._tag_runs = tag_runs
+        self._clean = cleaner(deps.settings)
 
     def all(self) -> list[Callable[..., Any]]:
         """For the worker. ``PollInboxWorkflow`` also uses ``Activities.load_options``."""
@@ -300,7 +303,7 @@ class PollerActivities:
         )
         match result:
             case NewEmail():
-                await self._start(message_id)
+                await self._start(email)
                 return Routed(kind=RouteKind.STARTED)
             case Ignore(reason=reason):
                 if reason is IgnoreReason.FILED_AS_SPAM:
@@ -315,8 +318,10 @@ class PollerActivities:
         opened = await self._deps.store.ledger_get(_route_key(email.thread_id))
         return opened is not None and bool((opened.result or {}).get("opened_notice_thread"))
 
-    async def _start(self, message_id: str) -> None:
+    async def _start(self, email: Email) -> None:
         """Start the email workflow, unless this message has or had one."""
+        message_id = email.message_id
+        sender = shown_address(email.from_address, self._clean)
         try:
             await activity.client().start_workflow(
                 EMAIL_WORKFLOW,
@@ -325,6 +330,7 @@ class PollerActivities:
                 task_queue=activity.info().task_queue,
                 id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                 id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+                static_summary=run_summary(sender, self._clean(email.subject)) or None,
                 search_attributes=RunTags().attributes() if self._tag_runs else None,
             )
         except WorkflowAlreadyStartedError:

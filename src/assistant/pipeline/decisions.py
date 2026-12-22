@@ -49,6 +49,7 @@ class Classified(BaseModel):
 
     classification: Classification
     usage: ModelUsage
+    shown_summary: str = ""  # the summary, cleaned for the run's card (``workflows.activities``)
 
 
 class Decided(BaseModel):
