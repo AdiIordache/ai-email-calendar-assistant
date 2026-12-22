@@ -12,6 +12,7 @@ from typing import Any
 
 from temporalio import activity
 from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.service import RPCError
 
 from assistant.config import Settings
 from assistant.ports import (
@@ -153,3 +154,9 @@ def failure_reason(error: ActivityError) -> str:
     cause = application_error(error)
     detail = str(error.cause or error) if cause is None else f"{cause.type}: {cause.message}"
     return f"{error.activity_type} failed: {detail}"
+
+
+def temporal_error(operation: str, error: RPCError) -> TransientError:
+    """The error of a step's own call to Temporal. Only the status goes on: the message may
+    quote anything."""
+    return TransientError(f"Temporal {operation} failed: {error.status.name}")

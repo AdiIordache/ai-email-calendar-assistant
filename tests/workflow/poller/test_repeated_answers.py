@@ -8,7 +8,8 @@ import pytest
 from temporalio.testing import WorkflowEnvironment
 
 from assistant.domain.models import ApprovalRequest, ApprovalStatus, Outcome
-from assistant.workflows.poller import RouteKind
+from assistant.workflows.manager_answers import ManagerAnswers
+from assistant.workflows.routing import RouteKind
 from tests.workflow.support import MANAGER, OWN
 
 from .test_poll_approvals import asked_inbox, notices
@@ -79,7 +80,7 @@ async def test_an_answer_its_run_acted_on_just_before_it_ended_is_not_called_lat
             return False
 
         monkeypatch.setattr(inbox.store, "get_approval_by_thread", as_it_was)
-        monkeypatch.setattr(inbox.poller, "_signal", run_is_over)
+        monkeypatch.setattr(ManagerAnswers, "_signal", run_is_over)
         again = await inbox.world.env.run(inbox.poller.route_message, reply)
 
     assert again.kind is RouteKind.SIGNALLED
