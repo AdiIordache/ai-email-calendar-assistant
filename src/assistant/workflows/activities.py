@@ -47,6 +47,7 @@ from assistant.domain.models import (
     TemplateId,
     TimeSlot,
 )
+from assistant.llm.bridge import ANSWER_TIMEOUT_SECONDS as BRIDGE_ANSWER_TIMEOUT_SECONDS
 from assistant.mail.signals import compute_signals
 from assistant.pipeline import Classified, Decided, Drafted, NoticeKind
 from assistant.ports import (
@@ -73,9 +74,8 @@ logger = logging.getLogger(__name__)
 # The rest of an attempt beside its network calls: the store, and the wait for the calendar
 # lock (ports.LOCK_WAIT_SECONDS).
 _TIMEOUT_MARGIN_SECONDS = 30
-# The development bridge waits this long for a hand-written answer (llm.bridge) and
-# heartbeats at every poll; a missing heartbeat means the worker is gone.
-_BRIDGE_WAIT_SECONDS = 1800
+# The development bridge heartbeats at every poll while it waits for a hand-written answer; a
+# missing heartbeat means the worker is gone.
 _BRIDGE_HEARTBEAT = timedelta(minutes=2)
 _ERROR_CHARS = 500  # of one error message, in history and in the log line
 _LIMIT_WINDOW = timedelta(days=1)  # over which the limits per sender count
@@ -776,7 +776,7 @@ def storable_time(moment: datetime, fallback: datetime) -> datetime:
 def _run_options(settings: Settings) -> RunOptions:
     bridge = settings.llm_provider is LLMProvider.BRIDGE
     # One attempt may ask the primary endpoint and then the fallback.
-    model_seconds = _BRIDGE_WAIT_SECONDS if bridge else 2 * settings.llm_timeout_seconds
+    model_seconds = BRIDGE_ANSWER_TIMEOUT_SECONDS if bridge else 2 * settings.llm_timeout_seconds
     return RunOptions(
         retry=activity_retry_policy(settings),
         budget=activity_retry_budget(settings),
