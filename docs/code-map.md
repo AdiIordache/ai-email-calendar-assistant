@@ -111,6 +111,7 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/http_errors.py` | reads how long a server asks to wait |
 | `src/assistant/logging_setup.py` | JSON log lines without private data |
 | `src/assistant/monitoring/totals.py` | totals over the latest audit entries |
+| `src/assistant/monitoring/service_levels.py` | error rate, handling time, approval wait and model latency of the latest emails |
 | `src/assistant/monitoring/metrics.py` | the Prometheus metrics from the database |
 | `src/assistant/monitoring/hosts.py` | refuses requests for an unknown host name |
 | `src/assistant/dashboard/app.py` | the read-only pages |

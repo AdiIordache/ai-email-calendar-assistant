@@ -12,8 +12,8 @@ from assistant.mcp_server.tools import MAX_SCAN
 from assistant.pipeline.outgoing import NoticeKind
 from assistant.resilience.rules import CIRCUITS, BreakerPolicy, FailureKind
 from assistant.store.breakers import MemoryBreakerStore
-from tests.unit.dashboard.builders import NOW, approval, audit_entry, settings
 from tests.unit.mcp_server.support import call, error_text, make_tools, seeded
+from tests.unit.monitoring.builders import NOW, approval, audit_entry, settings
 
 # --------------------------------------------------------------------------- list_emails
 

@@ -285,6 +285,11 @@ class AuditReader(Protocol):
         """Most recently updated first."""
         ...
 
+    async def unfinished_since(self, since: datetime, limit: int) -> list[datetime]:
+        """When each email was taken on, after ``since``, that has a run but no entry yet: the
+        oldest first, at most ``limit``."""
+        ...
+
 
 class AuditTrail(AuditReader, Protocol):
     """What was done with each message: one entry per message."""

@@ -15,9 +15,9 @@ from assistant.ports import PermanentError, TransientError
 from assistant.resilience.rules import BreakerMode, BreakerPolicy, BreakerStatus, FailureKind
 from assistant.store.breakers import MemoryBreakerStore
 from assistant.store.memory import MemoryStore
-from tests.unit.dashboard.builders import NOW, FixedClock, settings
 from tests.unit.dashboard.client import html
 from tests.unit.dashboard.pages import body_rows, find, text
+from tests.unit.monitoring.builders import NOW, FixedClock, settings
 
 POLICY = BreakerPolicy(
     failure_threshold=1,

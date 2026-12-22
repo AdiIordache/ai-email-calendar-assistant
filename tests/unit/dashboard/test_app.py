@@ -11,8 +11,8 @@ from prometheus_client.parser import text_string_to_metric_families
 from assistant.dashboard.app import create_app
 from assistant.ports import PermanentError, TransientError
 from assistant.store.memory import MemoryStore
-from tests.unit.dashboard.builders import FixedClock, approval, audit_entry, settings
 from tests.unit.dashboard.client import CountingStore, FailingStore, html, make_client, seed
+from tests.unit.monitoring.builders import FixedClock, approval, audit_entry, settings
 
 CSP = (
     "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; "

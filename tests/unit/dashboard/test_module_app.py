@@ -17,7 +17,7 @@ from assistant.config import Settings
 from assistant.ports import TransientError
 from assistant.store.breakers import MemoryBreakerStore
 from assistant.store.memory import MemoryStore
-from tests.unit.dashboard.builders import UNREACHABLE_DATABASE, settings
+from tests.unit.monitoring.builders import UNREACHABLE_DATABASE, settings
 
 REPO = Path(__file__).resolve().parents[3]
 

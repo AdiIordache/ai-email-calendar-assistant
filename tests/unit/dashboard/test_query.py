@@ -14,7 +14,7 @@ from assistant.dashboard.query import (
     parse_list_query,
 )
 from assistant.domain.models import URGENT_LABEL, Outcome, PrimaryLabel
-from tests.unit.dashboard.builders import audit_entry
+from tests.unit.monitoring.builders import audit_entry
 
 
 def test_no_parameters_mean_the_first_page_without_filters() -> None:

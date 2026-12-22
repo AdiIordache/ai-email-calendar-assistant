@@ -25,7 +25,7 @@ from assistant.resilience.rules import BreakerStore
 from assistant.store.breakers import MemoryBreakerStore
 from assistant.store.memory import MemoryStore
 from tests.builders import make_settings
-from tests.unit.dashboard.builders import NOW
+from tests.unit.monitoring.builders import NOW
 
 
 class ReadOnlyStore(MemoryStore):

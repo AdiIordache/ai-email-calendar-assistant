@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from temporalio.testing import WorkflowEnvironment
@@ -394,3 +394,20 @@ async def test_the_routed_message_is_remembered(temporal: WorkflowEnvironment) -
     assert not await inbox.store.mark_processed(message_id)
     handle = temporal.client.get_workflow_handle(workflow_id(message_id))
     assert (await handle.describe()).task_queue == inbox.task_queue
+
+
+async def test_an_email_counts_as_unfinished_until_its_run_has_written_its_entry(
+    temporal: WorkflowEnvironment,
+) -> None:
+    """The store reads this from the row that routing leaves behind."""
+    inbox = await started_inbox(temporal, llm=task_llm())
+    message_id = inbox.deliver()
+    inbox.deliver(from_address=inbox.settings.gmail_address, labels=["SENT"])  # ignored
+    async with inbox.worker():
+        await inbox.poll()
+        await inbox.finished(message_id)
+
+    since = datetime.now(UTC) - timedelta(hours=1)
+    assert await inbox.store.unfinished_since(since, 10) == []
+    del inbox.store._audit[message_id]  # as before the run wrote it
+    assert len(await inbox.store.unfinished_since(since, 10)) == 1

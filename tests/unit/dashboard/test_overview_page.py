@@ -11,9 +11,9 @@ from assistant.domain.models import (
     Outcome,
 )
 from assistant.store.memory import MemoryStore
-from tests.unit.dashboard.builders import NOW, approval, audit_entry, usage
 from tests.unit.dashboard.client import html, make_client, seed
 from tests.unit.dashboard.pages import body_rows, detail_links, find, row_counts, text, tile
+from tests.unit.monitoring.builders import NOW, approval, audit_entry, usage
 
 
 def test_a_fresh_database_shows_a_friendly_empty_overview() -> None:

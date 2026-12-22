@@ -19,7 +19,7 @@ from assistant.monitoring.totals import (
     primary_label,
     summarize,
 )
-from tests.unit.dashboard.builders import NOW, audit_entry, usage
+from tests.unit.monitoring.builders import NOW, audit_entry, usage
 
 
 def test_primary_label_is_the_label_from_the_fixed_set() -> None:

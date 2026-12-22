@@ -16,9 +16,9 @@ from assistant.domain.models import (
     Outcome,
 )
 from assistant.store.memory import MemoryStore
-from tests.unit.dashboard.builders import NOW, approval, audit_entry, usage
 from tests.unit.dashboard.client import html, make_client, seed
 from tests.unit.dashboard.pages import body_rows, field, find, text
+from tests.unit.monitoring.builders import NOW, approval, audit_entry, usage
 
 
 def test_the_page_says_why_a_reply_was_held_back() -> None:

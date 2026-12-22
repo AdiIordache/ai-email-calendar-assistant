@@ -7,9 +7,9 @@ from datetime import UTC, datetime, timedelta
 from assistant.dashboard.app import APPROVALS_READ
 from assistant.domain.models import ApprovalRequest, ApprovalStatus
 from assistant.store.memory import MemoryStore
-from tests.unit.dashboard.builders import NOW, approval, audit_entry
 from tests.unit.dashboard.client import html, make_client, seed
 from tests.unit.dashboard.pages import body_rows, find, text
+from tests.unit.monitoring.builders import NOW, approval, audit_entry
 
 
 def test_a_fresh_database_shows_friendly_empty_sections() -> None:

@@ -13,7 +13,7 @@ from assistant.dashboard.app import create_app
 from assistant.domain.models import ApprovalRequest, ApprovalStatus, AuditEntry
 from assistant.ports import Store
 from assistant.store.memory import MemoryStore
-from tests.unit.dashboard.builders import FixedClock, settings
+from tests.unit.monitoring.builders import FixedClock, settings
 
 
 def make_client(

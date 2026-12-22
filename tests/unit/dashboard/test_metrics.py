@@ -12,7 +12,7 @@ from assistant.domain.models import Outcome, PrimaryLabel
 from assistant.monitoring.metrics import CACHE_SECONDS, MetricsCache, render_metrics
 from assistant.monitoring.totals import NO_LABEL, summarize
 from assistant.ports import TransientError
-from tests.unit.dashboard.builders import NOW, FixedClock, audit_entry, usage
+from tests.unit.monitoring.builders import NOW, FixedClock, audit_entry, usage
 
 
 def _samples(text: bytes) -> dict[str, list[Sample]]:

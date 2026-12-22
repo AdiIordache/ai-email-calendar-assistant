@@ -9,9 +9,9 @@ import pytest
 from assistant.dashboard.query import MAX_PAGE, PAGE_SIZE
 from assistant.domain.models import URGENT_LABEL, AuditEntry, Outcome
 from assistant.store.memory import MemoryStore
-from tests.unit.dashboard.builders import NOW, audit_entry
 from tests.unit.dashboard.client import html, make_client, seed
 from tests.unit.dashboard.pages import detail_links, email_rows, find, link, text
+from tests.unit.monitoring.builders import NOW, audit_entry
 
 
 def _store_with(count: int, **changes: object) -> MemoryStore:

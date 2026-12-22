@@ -24,9 +24,9 @@ from assistant.domain.models import (
     Outcome,
 )
 from assistant.store.memory import MemoryStore
-from tests.unit.dashboard.builders import NOW, approval, audit_entry, usage
 from tests.unit.dashboard.client import html, make_client, seed
 from tests.unit.dashboard.pages import email_rows, field, find, text
+from tests.unit.monitoring.builders import NOW, approval, audit_entry, usage
 
 TEMPORAL = "http://localhost:8080"
 TRACE_PREFIX = f"{TEMPORAL}/namespaces/default/workflows/"
