@@ -53,7 +53,11 @@ MAX_UNION_PROPERTIES = 16
 
 
 def strict_json_schema(model: type[BaseModel]) -> dict[str, Any]:
-    """The strict-mode JSON schema for ``model``; PermanentError if the subset cannot express it."""
+    """The strict-mode JSON schema for ``model``; PermanentError if the subset cannot express it.
+
+    Descriptions are kept, and Pydantic takes them from docstrings: the docstring of ``model``,
+    or of a model or enum it uses, is text the language model reads.
+    """
     raw = model.model_json_schema(mode="validation")
     converter = _Converter(raw.get("$defs", {}))
     schema = converter.convert(raw, path=model.__name__, depth=1, seen=())
@@ -65,6 +69,8 @@ def strict_json_schema(model: type[BaseModel]) -> dict[str, Any]:
 
 
 class _Converter:
+    """Converts one Pydantic schema, counting its properties and union types on the way."""
+
     def __init__(self, defs: dict[str, Any]) -> None:
         self._defs = defs
         self.properties = 0
@@ -176,13 +182,14 @@ def _matches_type(value: Any, kind: Any) -> bool:
 # On reasoning models the output limit also covers the reasoning, so a structured answer of
 # ``max_output_tokens`` needs headroom. The cap stays below the Anthropic SDK's limit for
 # non-streaming calls.
+_REASONING_HEADROOM = 4  # times the answer's own limit
 MIN_OUTPUT_CEILING = 4096
 MAX_OUTPUT_CEILING = 16384
 
 
 def output_token_ceiling(max_output_tokens: int) -> int:
     """The output limit sent to the provider for an answer of ``max_output_tokens``."""
-    return min(max(4 * max_output_tokens, MIN_OUTPUT_CEILING), MAX_OUTPUT_CEILING)
+    return min(max(_REASONING_HEADROOM * max_output_tokens, MIN_OUTPUT_CEILING), MAX_OUTPUT_CEILING)
 
 
 MAX_PROVIDER_TEXT = 300

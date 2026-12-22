@@ -23,7 +23,7 @@ from assistant.ports import (
     TransientError,
 )
 
-MAX_RETRY_AFTER_SECONDS = 86400.0
+MAX_RETRY_AFTER_SECONDS = 86400.0  # one day
 
 KEY_REJECTED = "API key rejected"
 BILLING = "billing problem on the account"

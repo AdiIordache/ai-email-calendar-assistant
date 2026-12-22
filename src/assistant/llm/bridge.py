@@ -42,7 +42,11 @@ def request_id(request: LLMRequest) -> str:
 
 
 class BridgeLLMClient:
-    """Answers come from the queue table; ``on_wait`` runs at every poll (an activity heartbeat)."""
+    """Answers come from the queue table; ``on_wait`` runs at every poll (an activity heartbeat).
+
+    ``poll_interval`` and ``timeout`` are in seconds. A request that times out stays queued, so
+    a retry finds an answer given meanwhile.
+    """
 
     def __init__(
         self,
@@ -97,6 +101,7 @@ class PendingRequest:
     error: str | None
 
     def to_json(self) -> dict[str, Any]:
+        """The content of the file ``scripts/llm_bridge.py`` writes for this request."""
         exported: dict[str, Any] = {
             "id": self.id,
             "purpose": self.request.purpose,
@@ -173,7 +178,8 @@ async def _enqueue(conn: Connection, rid: str, request: LLMRequest) -> None:
 async def _take_answer(
     conn: Connection, rid: str, schema_name: str
 ) -> tuple[dict[str, Any], str] | None:
-    """(answer, model name) once answered and valid; an invalid answer reopens the request."""
+    """The answer and the model that gave it, or None while there is no valid one. An invalid
+    answer is removed and the request reopened with the reason."""
     cursor = await conn.execute(
         "SELECT status, response, model FROM llm_bridge_requests WHERE id = %s", (rid,)
     )

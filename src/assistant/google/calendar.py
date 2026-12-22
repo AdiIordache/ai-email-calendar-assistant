@@ -24,7 +24,7 @@ from datetime import UTC, date, datetime, time, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import httplib2  # type: ignore[import-untyped]
+import httplib2  # type: ignore[import-untyped]  # ships no type information
 from google.auth import exceptions as auth_exceptions
 from googleapiclient.errors import HttpError
 
@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 SEND_UPDATES_VALUES = ("all", "externalOnly", "none")
 _EVENT_ID = re.compile(r"[a-v0-9]{5,1024}")
-MAX_PAGES = 100
+MAX_PAGES = 100  # of one listing; Google puts 250 events on a page by default
 _RATE_LIMIT_REASONS = frozenset(
     {"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"}
 )
@@ -115,6 +115,7 @@ class CalendarAdapter(CalendarPort):
         return await self._run("read time zone", self._calendar_timezone)
 
     async def _run[T](self, operation: str, work: Callable[[], T]) -> T:
+        """Run ``work`` in a worker thread, alone, and map its failure to a port error."""
         async with self._lock:
             call = asyncio.ensure_future(asyncio.to_thread(work))
             try:
@@ -186,6 +187,7 @@ class CalendarAdapter(CalendarPort):
             if _status(exc) != 409:
                 raise
             id_taken = True
+        # Outside the handler, so that the Google error is not chained to the one raised here.
         if id_taken:
             if not self._event_exists(event.event_id):
                 raise deleted_event_error(event.event_id)
@@ -250,7 +252,8 @@ def _busy_event(item: Any, zone: tzinfo) -> BusyEvent | None:
 
 
 def _declined_by_owner(item: dict[str, Any]) -> bool:
-    """Unreadable attendees count as not declined: the event stays busy."""
+    """Whether the calendar's owner declined. Unreadable attendees count as not declined: the
+    event stays busy."""
     attendees = item.get("attendees")
     return isinstance(attendees, list) and any(
         isinstance(attendee, dict)

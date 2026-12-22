@@ -22,7 +22,8 @@ from assistant.llm.schema import output_token_ceiling, parse_json_object, provid
 from assistant.ports import ContentRefusedError, PermanentError, TransientError
 
 PROVIDER = "anthropic"
-# The monthly spend cap (429) and a spend limit the organization set itself (400).
+# The monthly spend cap has an error code (429). A spend limit the organization set itself
+# (400) has none, so it is recognised by the wording of the message.
 SPEND_CAP_CODE = "enforced_spend_limit_reached"
 _SPEND_LIMIT = re.compile(
     r"(?i)\byou have reached your (?:specified )?(?:workspace )?api usage limit"
@@ -77,6 +78,7 @@ class AnthropicLLMClient:
 
         data = _answer(message)
         usage = message.usage
+        # Anthropic counts tokens written to and read from the prompt cache apart from the rest.
         input_tokens = (
             usage.input_tokens
             + (usage.cache_creation_input_tokens or 0)

@@ -115,6 +115,7 @@ def _problem(exc: openai.APIStatusError) -> str | None:
 
 
 def _filtered(exc: openai.APIStatusError) -> bool:
+    """Whether Azure's content filter blocked the prompt."""
     if exc.status_code != 400:
         return False
     inner = exc.body.get("innererror") if isinstance(exc.body, dict) else None

@@ -36,6 +36,8 @@ from assistant.domain.models import (
 from assistant.llm.schema import normalize_enum_case, strict_json_schema
 from assistant.ports import PermanentError
 
+# Recorded with every model call and every eval run. Raise it with any change to what is sent to
+# the model: the prompts and reminders, the wording built around the email, the output schema.
 PROMPT_VERSION = "v4"
 
 _WEEKDAYS_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -56,9 +58,11 @@ _LINE_BREAKS = re.compile("\r\n|[\r\u0085\u2028\u2029]")
 _VARIATION_SELECTORS = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 NON_LATIN_HOST_NOTE = "(the host name uses non-Latin or look-alike letters)"
 
+# How much of an email the model is shown; what is left out is said in the prompt.
 MAX_LINKS = 20
 MAX_LIST_ITEMS = 10
 MAX_LINE_CHARS = 300
+_MAX_LINK_TEXT_CHARS = 100
 DRAFT_BODY_CHAR_BUDGET = 6000
 
 CLASSIFY_SYSTEM_PROMPT = """\
@@ -327,6 +331,7 @@ _ASK_WITH_TIMES = (
     "and offer these times at which the manager is free:"
 )
 
+# By the reason that ``mail.signals`` puts before the link in ``Signals.suspicious_links``.
 _LINK_REASONS = {
     "ip_host": "link to a bare IP address",
     "punycode": "punycode (look-alike) domain",
@@ -338,6 +343,8 @@ _LINK_REASONS = {
 _HOSTLESS_REASONS = frozenset({"dangerous_scheme"})  # javascript:, data:, file: have no host
 
 _URL = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>\"']+")
+# What mail programs put above a quoted message, in English and German: "On ... wrote:", a
+# separator line, or Outlook's block of headers (From, then Sent, Date or To).
 _QUOTE_HEADERS = (
     re.compile(r"(?i)^\s*on\b.{0,300}\bwrote:\s*$"),
     re.compile(r"(?i)^\s*am\b.{0,300}\bschrieb\b.{0,300}:\s*$"),
@@ -509,7 +516,8 @@ def _draft_instruction(
 
 
 def _format_slot(slot: TimeSlot, zone: ZoneInfo, *, german: bool) -> str:
-    """'Tuesday, 19 January 2027, 14:00-14:30 (Europe/Berlin)'; names written out in code."""
+    """The slot as the draft must state it: "Tuesday, 19 January 2027, 14:00-14:30
+    (Europe/Berlin)". Day and month names come from this module, not from the system locale."""
     start, end = slot.start.astimezone(zone), slot.end.astimezone(zone)
     if start.date() == end.date():
         return f"{_format_day(start, german=german)}, {start:%H:%M}-{end:%H:%M} ({zone.key})"
@@ -591,7 +599,7 @@ def _links_lines(links: list[Link]) -> list[str]:
         return []
     lines = ["Links (visible text, then the host the link points to):"]
     for link in links[:MAX_LINKS]:
-        text = _line(_replace_urls(link.text), limit=100)
+        text = _line(_replace_urls(link.text), limit=_MAX_LINK_TEXT_CHARS)
         shown = _quoted(text) if text else "(no visible text)"
         lines.append(f"- {shown} links to {_host(link.url)}")
     if len(links) > MAX_LINKS:
@@ -710,6 +718,7 @@ def _list_line(items: list[str]) -> str:
 
 
 def _host(url: str) -> str:
+    """The host a browser would open for ``url``, the only part of a link the model sees."""
     # Browsers read a backslash in a web URL as a slash: "https://evil.example\@paypal.com"
     # opens evil.example, while urlsplit would report paypal.com.
     candidate = url.strip().replace("\\", "/")
