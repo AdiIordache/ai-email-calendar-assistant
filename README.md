@@ -180,6 +180,30 @@ test request.
 | `NOTIFY_DAILY_LIMIT` | urgent notifications per sender in 24 hours |
 | `APPROVAL_REMINDER_HOURS`, `APPROVAL_EXPIRY_HOURS` | the approval wait |
 
+## Deploy to Google Cloud
+
+The same stack runs on one Compute Engine VM. With a Google Cloud project that has billing, the
+`gcloud` CLI signed in and Terraform installed, set `GCP_PROJECT_ID` and your own database
+passwords in `.env`, then:
+
+```bash
+make deploy     # creates everything, or rolls out the last commit; the database is kept
+make tunnel     # the dashboard and the Temporal UI on localhost, until Ctrl-C
+make destroy    # removes everything, the database included (asks first)
+```
+
+- **Nothing is reachable from the internet.** The only firewall rule lets Google's Identity-Aware
+  Proxy open SSH; the two pages are reached through that tunnel.
+- **Secrets stay out of Terraform and the image.** `.env` is stored in Secret Manager and read by
+  the VM at start.
+- **Logs and an alert.** Container logs go to Cloud Logging, and an alert fires when the worker
+  has not read the inbox for 15 minutes (`ALERT_EMAIL`).
+- **One VM is a deliberate limit**, enough for one inbox. The growth path (managed PostgreSQL,
+  Temporal Cloud, a worker pool) is in the guide.
+
+The guide, with what is created, the cost and troubleshooting, is
+[deploy/gcp/README.md](deploy/gcp/README.md).
+
 ## How well it classifies
 
 Measured on 92 hand-written emails and on a blind set of 20 written by a tester who could not
@@ -276,6 +300,7 @@ task.
 | `src/assistant/worker.py` | the worker process |
 | `evals/` | the labelled sets, the grader, the runner, the report |
 | `tests/` | unit, workflow, integration and stack tests |
+| `deploy/gcp/` | the Google Cloud deployment: Terraform, start-up and deploy scripts, guide |
 | `docs/` | running, operations, workflow, resilience |
 
 Privacy note: [PRIVACY.md](PRIVACY.md).
