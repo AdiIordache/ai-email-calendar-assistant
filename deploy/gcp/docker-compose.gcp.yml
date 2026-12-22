@@ -1,0 +1,17 @@
+# Used on the VM together with docker-compose.yml: container logs go to Cloud Logging, without an
+# agent. Docker also keeps a local copy, so `docker compose logs` and stack_check.sh still work.
+# !override replaces the base file's options, which gcplogs would refuse.
+
+x-cloud-logging: &cloud-logging
+  logging: !override
+    driver: gcplogs
+
+services:
+  postgresql: *cloud-logging
+  temporal-schema: *cloud-logging
+  temporal: *cloud-logging
+  temporal-namespace: *cloud-logging
+  temporal-ui: *cloud-logging
+  migrate: *cloud-logging
+  worker: *cloud-logging
+  dashboard: *cloud-logging
