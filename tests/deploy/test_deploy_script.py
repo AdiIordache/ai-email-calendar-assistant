@@ -45,6 +45,13 @@ case "$*" in
   "secrets versions destroy"*) [ -z "${FAKE_NO_DESTROY:-}" ] ;;
   "compute instances get-serial-port-output"*)
     echo "Dec 22 startup-script: ${FAKE_MARKER-assistant-startup: ok release=abc}" ;;
+  "compute disks list"*)
+    [ -z "${FAKE_NO_DISK_LIST:-}" ] || exit 1
+    # FAKE_DISK_GOES: Google shows the disk once more after it was deleted.
+    if [ -n "${FAKE_DISK_GOES:-}" ] && [ ! -f "$CALLS.disk" ]; then
+      touch "$CALLS.disk"; echo email-assistant
+    fi
+    printf '%s' "${FAKE_DISKS:-}" ;;
   "compute snapshots list"*)
     [ -z "${FAKE_NO_SNAPSHOT_LIST:-}" ] || exit 1
     printf '%s' "${FAKE_SNAPSHOTS:-}" ;;

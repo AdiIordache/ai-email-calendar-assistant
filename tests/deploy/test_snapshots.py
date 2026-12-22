@@ -128,7 +128,8 @@ def test_destroy_asks_only_for_snapshots_with_the_label_of_the_schedule(
     """Snapshots that a person made have no such label, so they stay."""
     script("destroy.sh", "--yes")
     (listed,) = [call for call in calls() if "snapshots list" in call]
-    label = re.search(r"--filter=labels\.([\w-]+)=([\w-]+) ", listed)
+    # Anchored: "=" also matches a longer label in some versions of gcloud.
+    label = re.search(r"--filter=labels\.([\w-]+)~\^([\w-]+)\$ ", listed)
     assert label is not None
     (policy,) = _blocks("google_compute_resource_policy")
     assert re.search(rf'{label[1]}\s*=\s*"{label[2]}"', policy)
@@ -156,9 +157,45 @@ def test_a_destroy_that_failed_keeps_the_backup(script: Script, calls: Calls) ->
     assert not [call for call in calls() if "snapshots delete" in call]
 
 
-def test_destroy_without_a_state_says_how_to_find_snapshots(script: Script) -> None:
-    result = script("destroy.sh", "--yes", FAKE_NO_STATE="1", FAKE_NO_OUTPUTS="1")
-    assert "gcloud compute snapshots list --project=my-project" in result.stderr
+def test_destroy_without_a_state_says_how_to_find_snapshots(script: Script, calls: Calls) -> None:
+    """Also the second run after an interrupted one. It deletes none by itself: without a state it
+    cannot know whether they are the backup of a VM that still runs."""
+    result = script("destroy.sh", "--yes", FAKE_NO_STATE="1", FAKE_SNAPSHOTS=SNAPSHOTS)
+    assert result.returncode != 0
+    assert "gcloud compute snapshots list --project=my-project --filter=" in result.stderr
+    assert "gcloud compute snapshots delete" in result.stderr
+    assert not [call for call in calls() if "snapshots delete" in call]
+
+
+def test_the_backup_of_a_disk_that_still_exists_is_never_deleted(
+    script: Script, calls: Calls
+) -> None:
+    """A half-made deployment has no outputs, so .env may name a project where another folder's
+    deployment runs. And after a restore the disk may have stayed behind, which costs money."""
+    result = script(
+        "destroy.sh",
+        "--yes",
+        FAKE_SNAPSHOTS=SNAPSHOTS,
+        FAKE_DISKS="email-assistant",
+        FAKE_NO_OUTPUTS="1",
+    )
+    assert result.returncode != 0
+    assert not [call for call in calls() if "snapshots delete" in call]
+    assert "is gone" not in result.stdout
+    assert "gcloud compute disks list --project=my-project" in result.stderr
+
+
+def test_a_disk_that_cannot_be_looked_for_keeps_its_backup(script: Script, calls: Calls) -> None:
+    result = script("destroy.sh", "--yes", FAKE_SNAPSHOTS=SNAPSHOTS, FAKE_NO_DISK_LIST="1")
+    assert result.returncode != 0
+    assert not [call for call in calls() if "snapshots delete" in call]
+    assert "gcloud compute snapshots list" in result.stderr
+
+
+def test_a_disk_that_google_is_still_deleting_is_waited_for(script: Script) -> None:
+    result = script("destroy.sh", "--yes", FAKE_SNAPSHOTS=SNAPSHOTS, FAKE_DISK_GOES="1")
+    assert result.returncode == 0, result.stderr
+    assert "Daily snapshots deleted: 2." in result.stdout
 
 
 # ------------------------------------------------------------------------------ the guide
@@ -180,3 +217,15 @@ def test_the_restore_commands_name_the_project_and_keep_the_name_of_the_disk() -
     assert kind is not None
     assert f"--size={size[1]}GB" in create
     assert f"--type={kind[1]}" in create
+
+
+def test_the_restore_guide_warns_before_the_first_command() -> None:
+    restore = README.split("## Restore")[1].split("\n## ")[0]
+    before = " ".join(restore.split("```")[0].split())
+    assert "may answer it a second time" in before
+    assert "have not been run" in before
+
+
+def test_the_guide_says_that_snapshots_hold_the_secrets_too() -> None:
+    security = " ".join(README.split("## Security")[1].split("\n## ")[0].split())
+    assert "snapshots" in security
