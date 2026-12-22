@@ -65,7 +65,7 @@ from assistant.domain.models import (
     TemplateId,
     TimeSlot,
 )
-from assistant.domain.policy import build_plan, is_automatic_mail, label_names, refine_meeting_plan
+from assistant.domain.policy import build_plan, causes_notice, label_names, refine_meeting_plan
 from assistant.domain.templates import render_template, reply_subject, single_line
 from assistant.llm.prompts import (
     build_classify_request,
@@ -241,7 +241,7 @@ async def decide(
     )
     plan = build_plan(decision, signals, settings.policy())
     held_back = _held_back(decision, plan, signals, auto_reply_block, settings)
-    if decision.urgent and is_automatic_mail(signals):
+    if decision.urgent and not causes_notice(signals):
         held_back.append(NO_NOTICE_FOR_AUTOMATIC_MAIL)
     if not _books_a_meeting(plan):
         return Decided(decision=decision, plan=plan, held_back=held_back)

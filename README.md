@@ -56,7 +56,7 @@ The full guide, including the Google Cloud setup, ports, scaling and troubleshoo
 | Task or question | `TASK` | stays in the inbox | |
 | Information, no action | `INFO_ONLY` | invoices and receipts get the `Finance` label and are archived; a template thank-you only when warranted | |
 | Phishing, junk | Gmail's Spam | moved to Spam and logged; never answered. Mail that Gmail filed there itself is only logged | |
-| Anything urgent (not spam) | adds `URGENT` | starred; the manager is notified at once, except about automatic mail and at most 10 times per sender a day | from an internal sender: a drafted acknowledgement to the sender |
+| Anything urgent (not spam) | adds `URGENT` | starred; the manager is notified at once, except about automatic mail from outside, and at most 10 times per sender a day | from an internal sender: a drafted acknowledgement to the sender |
 | The assistant is unsure, or something failed | adds `NeedsReview` | stays in the inbox; nothing is sent | |
 
 Every email also gets one structured audit entry: label, actions, outcome, the reasons a reply

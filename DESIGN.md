@@ -145,7 +145,7 @@ Each action has a mode, `auto` or `approval`, taken from configuration. Defaults
 | `TASK` | apply label; stays in inbox |
 | `INFO_ONLY` | apply label; if `is_financial_document`: add `Finance` label and archive (auto); template thank-you if `reply_kind=thank_you` and replies are not blocked (auto) |
 | `SPAM` | move to Spam (system label, removes from inbox); log; nothing else. Mail Gmail filed there itself gets the audit entry only, without a model call |
-| any non-spam with `urgent` | add `URGENT` label; star; notify manager (auto), except for bulk, auto-submitted and no-reply mail, and at most `NOTIFY_DAILY_LIMIT` (10) times per sender in 24 hours |
+| any non-spam with `urgent` | add `URGENT` label; star; notify manager (auto), except for bulk, auto-submitted and no-reply mail from a sender that is not internal, and at most `NOTIFY_DAILY_LIMIT` (10) times per sender in 24 hours |
 | `urgent` and internal sender | a drafted acknowledgement in an approval request of its own; the notification points to it; sent to the sender only after `APPROVE` (approval) |
 | `needs_review` | add `NeedsReview` label; no automatic sends |
 

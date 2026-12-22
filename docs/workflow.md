@@ -144,10 +144,10 @@ stays in the thread meets rule 1; one that opens a new thread each time meets ru
 ## Urgent notifications
 
 At most `NOTIFY_DAILY_LIMIT` (10) per sender address in any 24 hours, one row each in `notice_log`,
-taken atomically right before the send. None for bulk, auto-submitted or no-reply mail. In both cases
-the email is still labelled and starred, and `block_reasons` says why no notice went out. Without the
-limit, a machine that answers every notification from an address we cannot prove would get the next
-one for ever.
+taken atomically right before the send. None for bulk, auto-submitted or no-reply mail from outside;
+the same mail from an internal sender (DMARC pass), such as our own monitoring, does cause one. When
+no notice goes out the email is still labelled and starred, and `block_reasons` says why. Without the
+limit, a machine that answers every notification would get the next one for ever.
 
 ## Timeouts and retries
 
