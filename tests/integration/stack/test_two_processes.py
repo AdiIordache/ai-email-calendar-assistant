@@ -149,7 +149,10 @@ class Office:
         headers = dmarc_pass("northwind.example")
         self.gmail.reply_from(MANAGER, request.approval_thread_id, body, headers=headers)
 
-    async def until(self, reached: Callable[[], Awaitable[bool]], seconds: float = 90) -> None:
+    # A step whose process was killed is repeated only after its time limit, which for the routing
+    # of a message is longer than a minute, and 90 s was once too short. A passing test never
+    # comes near this limit.
+    async def until(self, reached: Callable[[], Awaitable[bool]], seconds: float = 240) -> None:
         async with asyncio.timeout(seconds):
             while not await reached():  # noqa: ASYNC110 (the state is in other processes)
                 await asyncio.sleep(0.1)
