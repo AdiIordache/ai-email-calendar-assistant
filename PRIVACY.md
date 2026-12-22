@@ -11,25 +11,40 @@ With the consent of the inbox owner (Google OAuth, scopes `gmail.modify` and
 
 - reads incoming mail in that one inbox and changes its labels;
 - sends replies from that inbox, either fixed templates or drafts approved by the manager;
-- reads the owner's primary calendar and creates events after approval.
+- sends the manager approval requests, reminders and notices about urgent email. They quote the
+  sender, the subject and a summary, and an approval request also holds the draft;
+- reads one calendar (`GOOGLE_CALENDAR_ID`, by default the owner's primary one) and creates events
+  in it after approval.
 
 ## Where data goes
 
-- **Your own database.** An audit entry per processed email (sender, subject, label, actions,
-  outcome), pending approvals and bookkeeping are stored in the PostgreSQL instance you deploy.
-- **Your configured model provider.** The text of an email is sent to the language model you
+- **Your own database.** The PostgreSQL instance you deploy stores an audit entry per processed email
+  (sender, subject, a one-sentence summary written by the model, label, actions, outcome), every
+  approval request, also a decided one (summary, draft, proposed event), and bookkeeping. The Temporal
+  server keeps the record of each run there too.
+- **Your configured model provider.** The text of an email, its sender, recipients and subject, and
+  the names of its attachments are sent to the language model you
   configure (Anthropic, OpenAI or Azure OpenAI) to classify it and, where needed, to draft a
   reply. That provider's terms apply to this processing.
   When a failover model provider is configured (`LLM_FALLBACK_PROVIDER`), the same text may be
   sent to that second provider while the first one is failing. Leave it empty to use one provider.
+- **The sender of a meeting request.** After approval, Google Calendar sends them an invitation to the
+  event.
+- **Google Cloud, if you deploy there** (`deploy/gcp`). The database is on the VM's disk and in its
+  daily snapshots, the log lines go to Cloud Logging, and `.env` is in Secret Manager, all in your
+  own project.
 - **Nowhere else.** The project has no analytics, no telemetry and no third-party sharing.
-  Links in emails are never opened and attachments are never downloaded.
+
+Links in emails are never opened. Gmail delivers an email together with its attachments, so they pass
+through the worker's memory. They are never opened or stored; only their file names are used.
 
 ## Retention and removal
 
 The record of each processing run, which holds the email text and the draft, is deleted
-`TEMPORAL_RETENTION_DAYS` (30) after the run finished. All other data stays until you delete it:
-drop the database volume to remove everything the assistant stored. Access can be withdrawn at any
+`TEMPORAL_RETENTION_DAYS` (30) after the run finished. All other data, the drafts in the approval
+requests included, stays until you delete it: drop the database volume (`make reset`) to remove
+everything the assistant stored there. Mail it sent, labels and calendar events stay in the Google
+account. Access can be withdrawn at any
 time at <https://myaccount.google.com/permissions>.
 
 ## Contact

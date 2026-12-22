@@ -33,7 +33,10 @@ What to do with an email, and the wording of what is sent, is decided in the pac
 | 12 | `book_event`, `send_approved_reply` | The approved actions. Each checks in the store that the request is approved |
 | 13 | `write_audit` | The final entry |
 
-Steps 6 to 12 run only when the plan has actions that need approval.
+Steps 6 to 12 run only when the plan has actions that need approval. Two more activities run when they
+are needed: `send_notice` mails the manager in the approval thread (reminder, expiry, or why something
+approved was not done), and `mark_needs_review` applies the `NeedsReview` label when the run could not
+finish.
 
 **The token** comes from an activity (`secrets.token_urlsafe`) and not from
 `workflow.random()`. That generator is seeded for replay, not for secrecy. The result of an
@@ -81,8 +84,8 @@ approval looks at the calendar only, so a request never blocks itself.
 
 The notices (reminder, expired, slot taken, offer outdated, withdrawn, not carried out) are replies in the thread of the
 approval request, because an answer is only recognised there. Their text is written by code:
-no text from the email's body or from the model. They are never retried past the budget and
-their failure does not change the outcome.
+no text from the email's body or from the model. They are retried like
+every other step, and their failure does not change the outcome.
 
 ## Nothing happens twice
 
@@ -142,7 +145,6 @@ fails still counts, which can only mean fewer replies. A reply the manager appro
 This cannot become a mail loop: a well-behaved autoresponder does not answer mail marked
 `Auto-Submitted`, and its own mail is recognised by the same header; one that ignores the header but
 stays in the thread meets rule 1; one that opens a new thread each time meets rule 2.
-`AUTO_REPLY_WINDOW_DAYS` (one reply per sender in 7 days) is gone; if it is still set, it is ignored.
 
 ## Urgent notifications
 
@@ -177,10 +179,12 @@ An attempt that runs into its time limit is cancelled inside the worker about 5 
 | Error type in Temporal | From | Retried |
 |---|---|---|
 | `PermanentError` | bad request, missing permission, invalid data | no |
+| `MessageDeleted` | the message was deleted before its labels were changed | no |
 | `ContentRefused` | the model provider(s) refused the content | no |
 | `CircuitOpen` | a circuit breaker refused the call | yes, when the circuit allows the next trial |
 | `EndpointUnavailable` | rejected key, missing model, no quota | yes |
 | `Transient` | timeout, 429, 5xx, and any unexpected exception (only its type is reported) | yes |
+| `Unexpected` | steps of a poll only: an unexpected exception for the fifth time | no |
 
 When the error states a wait (an open circuit, a server's `Retry-After`), the next attempt runs
 after that wait plus 0 to 10 s of jitter, but never sooner than the normal wait for that attempt (a
@@ -204,7 +208,7 @@ cancels it.
 
 | Outcome | When |
 |---|---|
-| `completed` | everything in the plan was done, or the manager rejected it, or it expired. Also when the message was deleted before its labels were applied (noted in the summary) |
+| `completed` | everything in the plan was done, or the manager rejected it, or it expired (unless the policy asked for a review). Also when the message was deleted before its labels were applied (noted in the summary) |
 | `needs_review` | the policy asked for a review, or a step failed for good and the `NeedsReview` label was applied |
 | `failed` | a step failed for good and the label could not be applied either, or the final audit entry could not be written |
 

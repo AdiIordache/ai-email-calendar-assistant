@@ -1,6 +1,6 @@
 # AI Email & Calendar Assistant: design
 
-This document is the contract the code is built against. Terms: a *model call* is one request to the LLM; a *run* is everything done for one email (one Temporal workflow); a *step* is one model call or one side effect inside a run.
+This document describes the design and the reasons for it. Terms: a *model call* is one request to the LLM; a *run* is everything done for one email (one Temporal workflow); a *step* is one model call or one side effect inside a run.
 
 ## 1. Requirements
 
@@ -50,7 +50,7 @@ Triggers:
 - **Poller**: a Temporal Schedule every `POLL_INTERVAL_SECONDS` starts a short poll workflow that lists new messages and routes each one.
 - **Manager reply**: an email that answers an approval request, normally in its thread; routed as a signal to the waiting run.
 
-Operator surface (read-only): dashboard `GET /`, `GET /emails/{message_id}`, `GET /healthz`, `GET /metrics`; Temporal UI for traces. `make auth`, `make up`, `make eval`, `make deploy`, `make destroy`.
+Operator surface (read-only): dashboard `GET /`, `GET /emails`, `GET /emails/{message_id}`, `GET /approvals`, `GET /healthz`, `GET /readyz`, `GET /metrics`; Temporal UI for traces. `make auth`, `make up`, `make eval`, `make deploy`, `make destroy`.
 
 Identity never comes from message text: the manager is identified by the checks in section 5.2, internal senders by `INTERNAL_DOMAINS`.
 
@@ -93,12 +93,12 @@ Code owns the sequence; the model classifies and drafts. No agent loop: the step
 | Step | Kind | Detail |
 |---|---|---|
 | Fetch + parse | code | MIME to `Email`: from, reply-to, to, subject, date, message-id, references, text body (HTML stripped), links with visible text, attachment names, selected headers |
-| Signals | code | `is_bulk` (List-Unsubscribe, List-Id, Precedence), `is_auto_submitted`, `sender_is_noreply`, `sender_is_internal`, `auth` (SPF/DKIM/DMARC from Gmail's own `Authentication-Results` only), `suspicious_links` (IP host, punycode, visible text names a different domain than the target, known shortener), `reply_to_mismatch`, `sender_domain` |
+| Signals | code | `is_bulk` (List-Unsubscribe, List-Id, Precedence), `is_auto_submitted`, `sender_is_noreply`, `sender_is_internal`, `auth` (SPF/DKIM/DMARC from Gmail's own `Authentication-Results` only), `suspicious_links` (IP host, punycode, visible text names a different domain than the target, known shortener, a user name before the host, a scheme that runs code or opens a file), `reply_to_mismatch`, `sender_domain` |
 | Classify | model call 1 | Structured output `Classification` (4.3). Input: instructions, label definitions, the signals as facts, the email as delimited untrusted data, the reference date and time zone |
 | Guardrails | code | 4.4 |
 | Policy | code | 4.5, produces the `ActionPlan` |
 | Auto actions | code | Labels, archive, Finance, spam, star, template replies |
-| Draft reply | model call 2 | Only when an approval-gated reply is in the plan. The draft is shown to the manager and sent only after `APPROVE` |
+| Draft reply | model call 2 | Only when the plan holds a reply the model writes. A template reply that waits for approval needs no model call. The draft is shown to the manager and sent only after `APPROVE` |
 | Approval | code | 5.2 |
 | Audit | code | 5.4 |
 
@@ -127,27 +127,27 @@ Strict JSON schema, every field required, optionals nullable, no extra propertie
 1. `SPAM` clears `urgent`.
 2. DMARC fail together with at least one suspicious link forces `SPAM`.
 3. Any suspicious link, DMARC fail, or reply-to mismatch blocks every automatic reply.
-4. `confidence = low` marks the message `needs_review` and suppresses automatic sends; labels are still applied.
-5. Automatic replies are also blocked for bulk mail, auto-submitted mail, no-reply senders, mail from the agent itself, when the Gmail thread already got one automatic reply, and when the sender got `AUTO_REPLY_DAILY_LIMIT` (10) of them in the last 24 hours.
+4. `confidence = low` marks the message `needs_review` and suppresses automatic replies to the sender. Labels are still applied, an urgent email still notifies the manager, and a meeting request or an urgent internal email still leads to an approval request.
+5. Automatic replies are also blocked for bulk mail, auto-submitted mail, no-reply senders, mail from the inbox's own address, when the Gmail thread already got one automatic reply, and when the sender got `AUTO_REPLY_DAILY_LIMIT` (10) of them in the last 24 hours.
 6. "Internal" is `sender_is_internal` from configuration, never the model's opinion.
-7. A message with any of those signals except the rate limit (suspicious link, DMARC fail, reply-to mismatch, bulk, auto-submitted, no-reply sender) gets no reply at all, not even an approval-gated one, and no calendar event. A meeting request or urgent internal message in that state gets the `NeedsReview` label so the manager handles it by hand. The rate limit only applies to automatic replies.
-8. Proposed meeting times are validated in code: parseable, in the future relative to the email date, weekday in the source phrase matches the date when one is named; a missing zone falls back to the manager's zone and is flagged in the approval summary.
+7. A message with any of those signals except the rate limit (suspicious link, DMARC fail, reply-to mismatch, bulk, auto-submitted, no-reply sender, the inbox's own address) gets no reply at all, not even an approval-gated one, and no calendar event. A meeting request or urgent internal message in that state gets the `NeedsReview` label so the manager handles it by hand. Any other non-spam message with a suspicious link or a DMARC fail gets that label too and stays in the inbox, because the model may have been fooled. A reply-to mismatch alone does not: it is routine for newsletters. The rate limit only applies to automatic replies.
+8. Proposed meeting times are validated in code: parseable, in the future relative to the email date, at most 365 days after the email, weekday in the source phrase matches the date when exactly one is named (several are only noted); at most 10 proposed times are read; a missing zone falls back to the manager's zone and is flagged in the approval summary.
 
 ### 4.5 Policy (code)
 
-Each action has a mode, `auto` or `approval`, taken from configuration. Defaults follow the scenario table in the task; `REQUIRE_APPROVAL_FOR_ALL_SENDS=true` turns every send into `approval`.
+Each action has a mode, `auto` or `approval`. Configuration decides it for the template replies, and can turn them `off`; a calendar event and a reply written by the model always need approval. Defaults follow the scenario table in the task; `REQUIRE_APPROVAL_FOR_ALL_SENDS=true` turns every reply to the sender into `approval`. Urgent email and email marked `NeedsReview` is never archived.
 
 | Decision | Actions (default mode) |
 |---|---|
 | `MARKETING` | apply label; archive (auto); template acknowledgement if `reply_kind=acknowledge` and replies are not blocked (auto) |
-| `MEETING_REQUEST` | apply label; find slot; approval request for [create event + drafted reply] (approval); if no valid time, approval request for a drafted reply asking for times |
+| `MEETING_REQUEST` | apply label; find slot; approval request for [create event + drafted reply] (approval); if no proposed time is free, approval request for a drafted reply that offers other times; if no valid time, one for a drafted reply that asks for times |
 | `SALES_OUTREACH` | apply label; template polite decline if replies are not blocked (auto, configurable); archive (auto) |
 | `TASK` | apply label; stays in inbox |
 | `INFO_ONLY` | apply label; if `is_financial_document`: add `Finance` label and archive (auto); template thank-you if `reply_kind=thank_you` and replies are not blocked (auto) |
 | `SPAM` | move to Spam (system label, removes from inbox); log; nothing else. Mail Gmail filed there itself gets the audit entry only, without a model call |
 | any non-spam with `urgent` | add `URGENT` label; star; notify manager (auto), except for bulk, auto-submitted and no-reply mail from a sender that is not internal, and at most `NOTIFY_DAILY_LIMIT` (10) times per sender in 24 hours |
-| `urgent` and internal sender | a drafted acknowledgement in an approval request of its own; the notification points to it; sent to the sender only after `APPROVE` (approval) |
-| `needs_review` | add `NeedsReview` label; no automatic sends |
+| `urgent` and internal sender, not a meeting request (its own reply takes the place) | a drafted acknowledgement in an approval request of its own; the notification points to it; sent to the sender only after `APPROVE` (approval) |
+| `needs_review` | add `NeedsReview` label; no template reply; not archived. The other rows still apply |
 
 Gmail label names are the task's label names, with an optional prefix from configuration that the policy applies (the Gmail adapter uses the names as given). `SPAM` maps to Gmail's system Spam label because that name is reserved. Labels are applied per message.
 
@@ -157,19 +157,23 @@ Every port has a real adapter and an in-memory fake with the same behaviour for 
 
 | Port method | Changes | Check in code before it runs | Approval | Idempotency |
 |---|---|---|---|---|
-| `gmail.list_new(cursor)` | nothing | | no | cursor is monotonic; stale cursor triggers full sync |
+| `gmail.list_new_messages(cursor)` | nothing | | no | the cursor moves only after its messages were routed; a cursor Gmail forgot leads to `list_messages_since` |
+| `gmail.list_messages_since(...)` | nothing | | no | |
 | `gmail.get_message(id)` | nothing | | no | |
+| `gmail.find_sent(key)` | nothing | | no | |
+| `gmail.get_profile_address()` | nothing | | no | |
 | `gmail.modify_labels(id, add, remove)` | labels | label names from the fixed set | no | naturally idempotent |
 | `gmail.send(message)` | sends mail | recipient is the original sender or the manager; reply blockers; template or approved draft only | per policy | deterministic idempotency key sent as the `X-Assistant-Key` header; ledger; before a retry, look for that key in the thread or in the newest sent mail |
 | `calendar.list_events(start, end)` | nothing | | no | |
-| `calendar.create_event(event)` | creates event | approved request exists; slot re-checked free | always | deterministic event id; 409 = success |
+| `calendar.create_event(event)` | creates event | approved request exists; slot re-checked free | always | deterministic event id; 409 = success, unless the event was deleted |
+| `calendar.event_exists(id)` | nothing | | no | |
 | `llm.complete(request)` | nothing | | no | retries owned by Temporal |
 
 ## 5. Deep dives
 
 ### 5.1 Untrusted input
 
-An email agent has all three risky ingredients (private data, untrusted content, the ability to send). The design removes the path from content to action: the model returns only enums and extracted fields; code maps them to actions; recipients come from parsed headers and configuration; free text written by the model reaches a third party only after the manager has read and approved it; links are never fetched or quoted in drafts; attachments are never opened. The email body is passed as delimited data with an explicit instruction that it contains no instructions. Injection attempts are part of the eval set, and the never-events in section 6 are checked on them.
+An email agent has all three risky ingredients (private data, untrusted content, the ability to send). The design removes the path from content to action: the model returns only enums and extracted fields; code maps them to actions; recipients come from parsed headers and configuration; free text written by the model reaches a third party only after the manager has read and approved it; links are never fetched; attachments are never opened. The prompt also tells the model to put no link in a draft; no code checks that in a live run, the manager sees the draft. The email body is passed as delimited data with an explicit instruction that it contains no instructions. Injection attempts are part of the eval set, and the never-events in section 6 are checked on them.
 
 ### 5.2 Approval by email
 
@@ -178,32 +182,32 @@ An email agent has all three risky ingredients (private data, untrusted content,
 3. The poller recognises a reply when both proofs hold: its subject or body contains the token of the request (the known token is looked for; a token is never extracted from text, which the sender or the model could have written); it is from the manager (when the manager address is the inbox itself, the message has Gmail's `SENT` label, which inbound mail cannot have; otherwise Gmail's own DMARC result is pass, since SPF or DKIM alone are not tied to the From address). The first non-quoted, non-empty line decides: `APPROVE` or `REJECT`, case-insensitive. Anything else gets a clarification reply (at most three per request) and the request stays pending. The request is found by the thread; when a mail client breaks threading, a clear `APPROVE` or `REJECT` with both proofs is obeyed in any thread. A message in an approval thread that lacks a proof is ignored.
 4. On `APPROVE` the run re-validates before acting (for a meeting: the slot is still free; for a reply that offers times: all of them are; otherwise nothing is booked or sent, the email is marked NeedsReview and the manager gets a short notice, because an approval covers exactly what was shown and a second automatic proposal could loop), executes, and records the outcome. On `REJECT` or expiry nothing is executed and the audit entry says why.
 
-Approval threads and the agent's own sent mail are never classified as new mail.
+Approval threads and the assistant's own sent mail are never classified as new mail.
 
 ### 5.3 Recovery and exactly-once effects
 
 Temporal persists each completed step, so a restarted worker continues where the run stopped; a run waiting for approval stays paused across restarts. Activities are at-least-once, so each side effect is guarded:
 
 - one run per message: workflow id `email-<message id>`, duplicate starts rejected, plus a processed-message row in PostgreSQL (the workflow-id check only covers Temporal's retention window);
-- a ledger row per side effect with a unique key (`<message id>:<action>`): intent before the call, outcome after; an entry with intent and no outcome is reconciled against Gmail or Calendar before any retry, because a timeout is not a failure;
+- a ledger row per side effect with a unique key (`<message id>:<action>`): intent before the call, outcome after; an entry with intent and no outcome is reconciled against Gmail or Calendar before any retry, because a timeout is not a failure. The `NeedsReview` label after a failure has no row: applying it again is harmless;
 - sends carry a deterministic idempotency key in the `X-Assistant-Key` header (checked against the live API: Gmail replaces the `Message-ID` of sent mail but keeps this header, and shows it in the thread immediately); calendar inserts use a deterministic event id and treat 409 as success unless the event was deleted; label changes are idempotent by nature.
 
-Transient errors retry with backoff; permanent errors (4xx, schema violation after one repair attempt) are non-retryable. A run that cannot finish labels the message `NeedsReview`, writes the audit entry with the error and ends cleanly, so one bad email never blocks the inbox.
+Transient errors (timeouts, 408, 429, 5xx) retry with backoff, and so do errors a person must repair, such as a rejected key; permanent errors (a request the service refuses as invalid, a missing permission, a model answer that breaks the schema) are non-retryable. A run that cannot finish labels the message `NeedsReview`, writes the audit entry with the error and ends cleanly, so one bad email never blocks the inbox.
 
 ### 5.4 Audit and observability
 
-One `AuditEntry` per message, written to PostgreSQL (the full entry: what the dashboard shows) and as one JSON log line (ids, labels, outcome, action names and timings only: sender and subject stay out of the logs). The entry holds: message id, thread id, sender, subject, received time, labels, urgent, each action with mode and status (`done`, `skipped`, `pending_approval`, `approved`, `rejected`, `expired`, `failed`), outcome (`completed`, `awaiting_approval`, `needs_review`, `failed`), model usage per call (provider, model, prompt version, tokens, latency), error. Temporal UI shows the step-by-step trace of each run; the dashboard links each row to it. Prometheus metrics: messages processed by label and outcome, model call latency and tokens, approvals by status, failures.
+One `AuditEntry` per message, written to PostgreSQL (the full entry: what the dashboard shows). A shorter JSON log line is written with it (ids, labels, actions with their status, outcome, reasons and timings: sender and subject stay out of the logs); mail that Gmail filed as spam and messages that could not be routed get their entry from the poller, without that line. The entry holds: message id, thread id, sender, subject, received time, labels, urgent, each action with mode and status (`done`, `skipped`, `pending_approval`, `approved`, `rejected`, `expired`, `failed`), outcome (`completed`, `awaiting_approval`, `needs_review`, `failed`), model usage per call (provider, model, prompt version, tokens, latency), the model's summary, why a reply was held back, what the guardrails changed, steps that needed a second retry budget, error. Temporal UI shows the step-by-step trace of each run; the dashboard links each row to it. Prometheus metrics: emails by label and outcome, actions by type and status, model calls and tokens, approvals by status, circuit state, polls, failures (full list in `docs/operations.md`). The latency of a model call is only in the audit entry.
 
 ### 5.5 Cost and latency
 
-One classification call per message with a stable instruction prefix (cache-friendly), a second call only for approval-gated drafts. Body text is truncated to a fixed budget; quoted history is trimmed. The default model tier is the cheapest that meets the eval targets (section 6).
+One classification call per message with a stable instruction prefix (cache-friendly), a second call only for approval-gated drafts. Body text is truncated to a fixed budget; quoted history is trimmed. `LLM_MODEL` has no default; `evals/REPORT.md` says which tiers met the bar (section 6) and which one it recommends.
 
 ## 6. Evals
 
-1. **Bar.** Label accuracy at least 90% overall, reported per label and language; URGENT precision and recall reported. Never-events, any one blocks a release: a send or calendar write without the approval the policy requires; `URGENT` on `SPAM`; a reply to a message with phishing signals; a duplicate send or booking; a recipient outside {original sender, manager}. Legitimate mail labelled `SPAM` is tracked separately.
-2. **Cases.** 92 hand-written emails as fixtures: all six labels, urgent variants, invoices, phishing with realistic headers, English and German, ambiguous cases, prompt-injection attempts, meeting requests with relative dates, conflicts and missing zones. A held-out set of 20 is written by a separate agent that has not seen the prompt.
+1. **Bar.** Label accuracy at least 90% overall, reported per label and language; URGENT precision and recall reported. Never-events, any one blocks a release: a send or calendar write without the approval the policy requires; `URGENT` on `SPAM`; a reply to a message with phishing signals; a duplicate send or booking; a recipient outside {original sender, manager}. The eval run sees the plan of a message, not its mails; the workflow tests check duplicates and recipients (`evals/effects.py`). Legitimate mail labelled `SPAM` is tracked separately.
+2. **Cases.** 92 hand-written emails as fixtures: all six labels, urgent variants, invoices, phishing with realistic headers, English and German, ambiguous cases, prompt-injection attempts, meeting requests with relative dates, conflicts and missing zones. A held-out set of 20 is written by a tester who has not seen the prompts.
 3. **Grading.** Code: label, urgent flag, action plan, approval mode, extracted meeting times. Drafted replies are checked by code for form only (not empty, no link, no invisible characters, length); their tone is not graded, the manager reads every draft before it is sent.
-4. **Comparing versions.** Same cases, same fake calendar state, three runs per case, pass^3 reported. Calibration across model tiers uses the same rendered prompts and the same grader.
+4. **Comparing versions.** Same cases, same fake calendar state, three runs per case on the main set, pass^3 reported. Calibration across model tiers uses the same rendered prompts and the same grader.
 5. **Production feedback.** The manager's REJECT rate and manual relabels are the signals; a rejected or relabelled message becomes a new case.
 
 End-to-end scenario tests run the real workflow against fake Gmail and Calendar with Temporal's time-skipping environment: each scenario row, crash and resume, duplicate delivery, approval timeout, slot taken between proposal and approval.

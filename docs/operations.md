@@ -49,8 +49,9 @@ default is 10). A normal stop takes a few seconds.
 A mail that went out in step 2 is not recorded, only its intent is. The repeated step therefore
 looks for it in the sent mail before it sends anything (`docs/workflow.md`, "Nothing happens twice").
 The same holds when the process is killed too early, but then Temporal hears nothing, and the step
-is repeated only after its time limit (150 seconds for mail and calendar). A booking killed in the
-middle of its insert also gives back the calendar lock while Google may still be working on it.
+is repeated only after its time limit (for mail and calendar 150 seconds, and 210 in a poll). A
+booking killed in the middle of its insert also gives back the calendar lock while Google may still be
+working on it.
 
 **Several workers:** `make up SCALE=3` (plain `docker compose up --scale` skips the check of the
 configuration). They share the work, and one schedule serves them all. Each worker runs at most 4
@@ -90,6 +91,10 @@ from WARNING on whatever it says, because at DEBUG they write whole prompts.
 | `list_new`, `route_message`, `save_cursor`, `give_up_on`, `record_failure` | one attempt of a step of the poll |
 | the names in `docs/workflow.md`, "Steps" | one attempt of a step of an email workflow |
 | `full_sync` (WARNING) | Gmail no longer knew the position in the inbox, so recent mail was listed instead: `window_days`, `since` (the time it reached back to), `listed`, `truncated`. See "The worker was stopped for a long time" |
+| `approval_signal_ignored` (WARNING) | a workflow got an answer that does not count: another request, not a clear verdict, or a second one |
+| `auto_reply_lookup_refused` (WARNING) | the store refused the sender's address as too long, so the sender gets no automatic reply |
+| `step_retry_budget_renewed` (WARNING) | a step ran out of its retry time or attempts and got its second budget |
+| `step_given_up` (WARNING) | a step the run can do without (a notice, the `NeedsReview` label, the audit entry) failed for good |
 | `already_handled` | the message had a workflow before, so none was started |
 | `failure_not_recorded` (ERROR) | a message could not be routed and the store refused its id: look for it in Gmail |
 | `circuit_changed` | a circuit breaker opened, half-opened or closed: `dependency`, `old`, `new`, `reason`. ERROR when the reason is `endpoint_error`, because only a person can repair that |
@@ -196,12 +201,13 @@ Look for the `full_sync` line: `since` says how far back it reached. With `"trun
 were more than 2,000 messages, and the oldest were left out. The line repeats with every poll until
 all of that mail is routed, 100 messages at a time, and `since` stays the same meanwhile.
 Then search Gmail for inbox mail from the time of the stop that has none of the assistant's labels,
-and handle it by hand. An installation made before the first start was remembered takes the first
-poll after its update as the first start: update it while it is running, not after a long stop.
+and handle it by hand. If the database has a position but no first-start time, the next poll counts
+as the first start.
 
 **A message was routed wrongly or its routing failed.** It has an audit entry with the error. A
-message that cannot be routed is given up on after 5 unexpected errors, or after failing in 10
-polls. A poll spends at most 2 minutes on one message and then goes on with the others.
+message that cannot be routed is given up on after 5 unexpected errors in one poll. A message that
+made 10 polls stop early, or that 10 polls could not finish, is given up on the next time it fails. A
+poll spends at most 2 minutes on one message and then goes on with the others.
 
 ## Private data
 

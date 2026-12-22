@@ -20,6 +20,7 @@ phishing mail, or a calendar entry without approval).
 | `results_file.py` | The stored results of a run, and what `--resume` may add |
 | `combine.py` | Several runs of one model taken together |
 | `results/` | One JSON file per run, exports, reports (not in git) |
+| `loader.py`, `errors.py` | Reads the cases and the scenario; the error that every command reports |
 
 Exit codes: `0` the bar is met (or an export succeeded), `1` it is not met or the run stopped
 early, `2` the command could not be carried out as given.
@@ -46,8 +47,8 @@ to `evals/results/tier-1.index.json`, beside the folder. The import needs that f
 answers must not see it.
 
 Answer files are untrusted: whoever wrote them has read emails that try to trick it. Each is
-read only if it is a regular file of at most 1 MB, and must match the answer schema exactly. A
-missing or unusable answer fails its case and counts as wrong. If the prompts or cases have
+read only if it is a regular file of at most 1 MB, and must match the answer schema (only the
+letter case of a listed value may differ). A missing or unusable answer fails its case and counts as wrong. If the prompts or cases have
 changed since the export, the import is refused.
 
 Drafted replies are an optional second stage for the cases whose plan holds one:

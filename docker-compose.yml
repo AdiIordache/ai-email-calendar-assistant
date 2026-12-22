@@ -1,4 +1,4 @@
-# The whole system: the agent (worker), the dashboard, Temporal (server + UI) and PostgreSQL.
+# The whole system: the assistant (worker), the dashboard, Temporal (server + UI) and PostgreSQL.
 # Start it with `make up` (docs/running.md). The cloud deployment runs this same file on one VM.
 # The Temporal part follows Temporal's official compose setup (temporalio/samples-server, MIT):
 # the server image plus a one-shot schema job, not the development-only single binary.

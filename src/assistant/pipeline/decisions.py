@@ -235,8 +235,9 @@ async def draft(
 
 @contextmanager
 def _dates_in_range() -> Iterator[None]:
-    """A date at the edge of what datetime can hold (the sender writes the Date header and
-    the proposed times) fails for good: retrying the step would never help."""
+    """A date at the edge of what datetime can hold (the sender writes the
+    proposed times, and the Date header, which counts when Gmail gave no time) fails for good:
+    retrying the step would never help."""
     try:
         yield
     except OverflowError as err:

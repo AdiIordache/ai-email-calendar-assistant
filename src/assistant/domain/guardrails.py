@@ -2,7 +2,7 @@
 
 The model only proposes a classification. Everything that decides whether the system may
 answer the sender is derived here from deterministic signals, so a manipulated email can
-change at most its own label, never what the system is allowed to do.
+change its own label, and with it which of the fixed actions run, but never what is allowed.
 """
 
 from __future__ import annotations

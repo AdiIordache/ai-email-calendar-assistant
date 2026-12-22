@@ -23,7 +23,7 @@ from assistant.ports import (
 from assistant.resilience.circuit import CircuitOpenError
 from assistant.resilience.retries import retry_schedule
 
-# The name is part of every line, so it stays the one operators know.
+# Part of every log line, which alerts may match: fixed, whatever this module is called.
 logger = logging.getLogger("assistant.workflows.activities")
 
 ERROR_CHARS = 500  # of one error message, in history and in the log line

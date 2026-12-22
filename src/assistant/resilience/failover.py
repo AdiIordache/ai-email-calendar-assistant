@@ -11,7 +11,7 @@ from assistant.ports import ContentRefusedError, LLMClient, PermanentError
 from assistant.resilience.circuit import DEPENDENCY_FAILURES, CircuitOpenError, failure_kind
 from assistant.resilience.rules import FailureKind
 
-# The name is part of every line, so it stays the one operators know.
+# Part of every log line, which alerts may match: fixed, whatever this module is called.
 logger = logging.getLogger("assistant.resilience")
 
 _FAILOVER_ERRORS: tuple[type[Exception], ...] = (ContentRefusedError, *DEPENDENCY_FAILURES)
