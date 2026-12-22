@@ -153,14 +153,26 @@ async def test_a_connection_the_server_dropped_is_replaced(migrated_dsn: str) ->
 
 @pytest.mark.usefixtures("postgres_store")  # for its truncated tables
 @pytest.mark.parametrize(
-    ("where", "value", "index"),
+    ("query", "value", "index"),
     [
-        pytest.param("status = %s", "pending", "approvals_pending_newest_idx", id="pending"),
-        pytest.param("message_id = %s", "msg-7", "approvals_message_idx", id="of-one-message"),
+        pytest.param(
+            "EXPLAIN SELECT * FROM approvals WHERE status = %s"
+            " ORDER BY created_at DESC, request_id DESC",
+            "pending",
+            "approvals_pending_newest_idx",
+            id="pending",
+        ),
+        pytest.param(
+            "EXPLAIN SELECT * FROM approvals WHERE message_id = %s"
+            " ORDER BY created_at DESC, request_id DESC",
+            "msg-7",
+            "approvals_message_idx",
+            id="of-one-message",
+        ),
     ],
 )
 async def test_listing_a_few_requests_reads_only_their_index(
-    postgres_store: PostgresStore, migrated_dsn: str, where: str, value: str, index: str
+    postgres_store: PostgresStore, migrated_dsn: str, query: str, value: str, index: str
 ) -> None:
     del postgres_store  # it empties the tables
     await execute(
@@ -173,11 +185,7 @@ async def test_listing_a_few_requests_reads_only_their_index(
         " ANALYZE approvals",
     )
 
-    plan = await fetch(
-        migrated_dsn,
-        f"EXPLAIN SELECT * FROM approvals WHERE {where} ORDER BY created_at DESC, request_id DESC",
-        (value,),
-    )
+    plan = await fetch(migrated_dsn, query, (value,))
 
     lines = [line for (line,) in plan]
     assert any(index in line for line in lines), lines
