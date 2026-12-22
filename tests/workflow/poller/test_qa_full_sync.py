@@ -13,7 +13,7 @@ from assistant.ports import TransientError
 from tests.unit.pipeline.support import RECEIVED_AT
 from tests.workflow.support import ManualClock, ObservedStore
 
-from .harness import new_inbox, started_inbox
+from .harness import new_inbox
 
 pytestmark = [pytest.mark.workflow, pytest.mark.asyncio(loop_scope="session")]
 
@@ -76,10 +76,11 @@ async def test_the_log_line_says_when_mail_was_cut_off(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setattr(fake_gmail, "FULL_SYNC_MAX", 2)
-    inbox = await started_inbox(temporal)
+    inbox = await new_inbox(temporal)
+    inbox.rebuild(clock=ManualClock(RECEIVED_AT))
+    await inbox.world.env.run(inbox.poller.list_new)
     inbox.gmail.expire_cursor()
-    later = await temporal.get_current_time() + timedelta(minutes=1)
-    ids = [inbox.deliver(date=later) for _ in range(3)]
+    ids = [inbox.deliver(date=RECEIVED_AT + timedelta(minutes=n)) for n in range(3)]
 
     listed = await inbox.world.env.run(inbox.poller.list_new)
 
