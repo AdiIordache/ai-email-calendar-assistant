@@ -9,9 +9,9 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from assistant.mcp_server.tools import DATABASE_UNAVAILABLE
 
 from assistant.domain.models import ActionRecord, CalendarEvent
+from assistant.mcp_server.tools import DATABASE_UNAVAILABLE
 from assistant.ports import PermanentError, TransientError
 from tests.builders import make_settings
 from tests.unit.dashboard.builders import NOW, approval, audit_entry

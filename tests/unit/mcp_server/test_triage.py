@@ -11,11 +11,11 @@ import json
 from pathlib import Path
 
 import pytest
-from assistant.mcp_server.triage import MODEL_FAILED, NEEDS_A_MODEL, model_seconds
 
 from assistant.domain.models import Classification, LLMRequest, LLMResponse
 from assistant.google.fake_calendar import FakeCalendar
 from assistant.mail.parse import parse_rfc822
+from assistant.mcp_server.triage import MODEL_FAILED, NEEDS_A_MODEL, model_seconds
 from assistant.pipeline.decisions import decide
 from assistant.ports import ContentRefusedError, LLMClient, TransientError
 from tests.builders import (

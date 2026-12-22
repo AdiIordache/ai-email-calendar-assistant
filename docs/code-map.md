@@ -119,6 +119,10 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/dashboard/connections.py` | the breaker table on the overview |
 | `src/assistant/dashboard/present.py` | how values are shown |
 | `src/assistant/dashboard/security.py` | the security headers |
+| `src/assistant/mcp_server/tools.py` | the five read-only tools of the optional MCP server |
+| `src/assistant/mcp_server/triage.py` | its dry run: what the assistant would do with an email |
+| `src/assistant/mcp_server/results.py` | what the tools return, and how text from an email is cleaned |
+| `src/assistant/mcp_server/server.py` | registers the tools with the MCP SDK; the log line, the host check |
 
 ## 5. Measuring the model: the evals
 

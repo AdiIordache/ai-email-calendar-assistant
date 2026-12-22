@@ -8,8 +8,8 @@ from typing import Any
 
 import httpx
 import pytest
-from assistant.mcp_server.server import http_app
 
+from assistant.mcp_server.server import http_app
 from assistant.ports import TransientError
 from assistant.store.memory import MemoryStore
 from tests.builders import make_settings
@@ -78,6 +78,15 @@ async def test_the_line_of_a_failed_call_names_the_cause_the_client_is_not_told(
         await error_text(make_tools(store), "get_status")
     (line,) = _lines(caplog)
     assert (line["outcome"], line["error"]) == ("TransientError", "no connection")
+
+
+async def test_the_line_never_quotes_an_error_nobody_expected(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO, logger="assistant"):
+        await error_text(make_tools(FailingStore(RuntimeError("PRIVATE"))), "get_status")
+    (line,) = _lines(caplog)
+    assert (line["outcome"], line["error"]) == ("RuntimeError", "unexpected RuntimeError")
 
 
 # --------------------------------------------------------------------------- over HTTP

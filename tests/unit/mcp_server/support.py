@@ -8,8 +8,6 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
-from assistant.mcp_server.server import build_server
-from assistant.mcp_server.tools import Tools
 from mcp import Client
 from mcp.types import CallToolResult, TextContent
 
@@ -20,6 +18,8 @@ from assistant.domain.models import (
     LLMRequest,
     LLMResponse,
 )
+from assistant.mcp_server.server import build_server
+from assistant.mcp_server.tools import Tools
 from assistant.ports import LLMClient
 from assistant.resilience.rules import BreakerStore
 from assistant.store.breakers import MemoryBreakerStore

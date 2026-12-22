@@ -206,7 +206,7 @@ async def test_status_counts_the_latest_emails_and_shows_every_circuit() -> None
         now=NOW,
         policy=BreakerPolicy.from_settings(settings(), call_timeout_seconds=60),
         trial_started_at=None,
-        kind=FailureKind.ENDPOINT,
+        kind=FailureKind.ENDPOINT_ERROR,
         reason="authentication",
     )
     store = await seeded(
