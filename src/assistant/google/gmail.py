@@ -7,7 +7,6 @@ names; no prefix is added here.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import email
 import email.policy
@@ -21,6 +20,7 @@ from typing import Any, Final
 
 from assistant.domain.models import SYS_SENT, Email, NewMessages, OutgoingEmail, SentMessage
 from assistant.google.errors import GoogleClientError, port_error
+from assistant.google.serial import SerialCalls
 from assistant.ports import (
     KEY_HEADER,
     CursorExpiredError,
@@ -334,8 +334,7 @@ class GmailAdapter(GmailPort):
         self._user_id = user_id
         self._full_sync_max = full_sync_max
         self._clock = clock or _utc_now
-        # Held while a request runs, also after its caller was cancelled (see _execute).
-        self._lock = asyncio.Lock()
+        self._calls = SerialCalls()
         self._label_cache: dict[str, str] | None = None  # case-folded name -> label id
 
     # ----------------------------------------------------------------------- plumbing
@@ -346,28 +345,18 @@ class GmailAdapter(GmailPort):
     async def _execute(self, request: Any, operation: str) -> dict[str, Any]:
         """Run one prepared request in a worker thread and map its failure to a port error.
 
-        A caller cancelled (an activity timeout) while its request runs gets CancelledError
-        at once, but the lock is released only when the thread is done. So requests never
-        overlap on the connection and run in call order, and a call cancelled while still
-        waiting for the lock never sends its request: a retry's find_sent cannot be
-        overtaken by an earlier send that was already given up on.
+        Requests never overlap and run in call order, and a cancelled one has ended or was
+        never sent (see ``SerialCalls``): a retry's find_sent cannot be overtaken by an
+        earlier send that was already given up on.
         """
-        await self._lock.acquire()
-        thread = asyncio.ensure_future(asyncio.to_thread(request.execute))
-        thread.add_done_callback(self._release)
         try:
-            response: dict[str, Any] = await asyncio.shield(thread)
+            response: dict[str, Any] = await self._calls.run(request.execute)
         except Exception as exc:
             mapped = _map_error(exc, operation)
             if mapped is None:
                 raise
             raise mapped from exc
         return response
-
-    def _release(self, thread: asyncio.Future[Any]) -> None:
-        self._lock.release()
-        if not thread.cancelled():
-            thread.exception()  # a cancelled caller's failure is not reported as unhandled
 
     async def _profile(self) -> dict[str, Any]:
         return await self._execute(self._users().getProfile(userId=self._user_id), "getProfile")

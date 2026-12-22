@@ -1,8 +1,6 @@
 """Google Calendar adapter (Calendar API v3, events resource) behind ``CalendarPort``.
 
-The googleapiclient resource is synchronous and not thread-safe, so each operation runs
-whole in one worker thread while holding one lock: two calls never use it at once, even
-when the caller of one of them is cancelled.
+Each operation runs whole in one worker thread, one at a time (see ``serial``).
 
 Google errors become the port's errors (see ``errors``). Their messages carry the status and
 reason only, never the calendar id or the request URL, and the Google error is not chained,
@@ -11,8 +9,6 @@ because it holds that URL.
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import logging
 import re
 from collections.abc import Callable
@@ -24,6 +20,7 @@ from googleapiclient.errors import HttpError
 
 from assistant.domain.models import BusyEvent, CalendarEvent
 from assistant.google.errors import port_error
+from assistant.google.serial import SerialCalls
 from assistant.ports import CalendarPort, PermanentError, TransientError
 
 logger = logging.getLogger(__name__)
@@ -58,7 +55,7 @@ class CalendarAdapter(CalendarPort):
         self._service = service
         self._calendar_id = calendar_id
         self._send_updates = send_updates
-        self._lock = asyncio.Lock()
+        self._calls = SerialCalls()
 
     async def list_events(self, start: datetime, end: datetime) -> list[BusyEvent]:
         """Events overlapping the window; recurring expanded, cancelled and declined left out."""
@@ -90,20 +87,15 @@ class CalendarAdapter(CalendarPort):
         return await self._run("read time zone", self._calendar_timezone)
 
     async def _run[T](self, operation: str, work: Callable[[], T]) -> T:
-        """Run ``work`` in a worker thread, alone, and map its failure to a port error."""
-        async with self._lock:
-            call = asyncio.ensure_future(asyncio.to_thread(work))
-            try:
-                return await asyncio.shield(call)
-            except asyncio.CancelledError:
-                await _wait_for_thread(call)
+        """Run ``work`` in a worker thread and map its failure to a port error."""
+        try:
+            return await self._calls.run(work)
+        except Exception as exc:
+            mapped = _map_error(operation, exc)
+            if mapped is None:
                 raise
-            except Exception as exc:
-                mapped = _map_error(operation, exc)
-                if mapped is None:
-                    raise
-            # Raised outside the handler, so the Google error is neither cause nor context.
-            raise mapped
+        # Raised outside the handler, so the Google error is neither cause nor context.
+        raise mapped
 
     # ----------------------------------------------------------------- in the worker thread
 
@@ -189,15 +181,6 @@ class CalendarAdapter(CalendarPort):
         )
         name = response.get("timeZone")
         return name if isinstance(name, str) and name else None
-
-
-async def _wait_for_thread(call: asyncio.Future[Any]) -> None:
-    """Hold on until a cancelled call's thread is done, so the service is never shared."""
-    while not call.done():
-        with contextlib.suppress(asyncio.CancelledError):
-            await asyncio.wait([call])
-    if not call.cancelled():
-        call.exception()  # retrieved here: the caller was cancelled and will not see it
 
 
 # --------------------------------------------------------------------------- mapping events

@@ -360,14 +360,15 @@ async def test_a_call_cancelled_while_waiting_for_another_request_never_sends_it
     slow = asyncio.create_task(adapter.get_profile_address())
     await asyncio.to_thread(gate.started.wait, 5)
     slow.cancel()  # the first activity times out; its request keeps running
-    with pytest.raises(asyncio.CancelledError):
-        await slow
     queued_send = asyncio.create_task(adapter.send(_mail()))
     await _let_other_tasks_run()
     queued_send.cancel()  # the second one times out while still queued
     with pytest.raises(asyncio.CancelledError):
         await queued_send
+    assert not slow.done()
     gate.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await slow
     for _ in range(50):  # give a leftover worker thread every chance to run
         await asyncio.sleep(0.01)
 
@@ -394,14 +395,14 @@ async def test_requests_run_in_call_order_after_a_caller_was_cancelled(
     slow = asyncio.create_task(adapter.get_profile_address())
     await asyncio.to_thread(gate.started.wait, 5)
     slow.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await slow
     send = asyncio.create_task(adapter.send(_mail()))
     await _let_other_tasks_run()
     lookup = asyncio.create_task(adapter.find_sent(REAL_ID))
     await _let_other_tasks_run()
     gate.release.set()
     await asyncio.gather(send, lookup)
+    with pytest.raises(asyncio.CancelledError):
+        await slow
 
     assert gate.peak == 1
     assert service.methods == ["getProfile", "messages.send", "messages.list", "messages.get"]
