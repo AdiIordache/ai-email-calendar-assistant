@@ -92,6 +92,7 @@ def test_the_override_only_changes_where_the_logs_go() -> None:
         r"(?m)^  ([\w-]+):$", base.split("\nservices:\n")[1].split("\nvolumes:")[0]
     )
     services.remove("mcp")  # optional, and not started in the cloud
+    services.remove("report")  # keeps no log: it prints senders and subjects
     assert len(services) == 7
     assert re.findall(r"(?m)^  ([\w-]+):", text.split("\nservices:\n")[1]) == services
 

@@ -172,8 +172,9 @@ would show is in the log lines above: polls in `poll_completed`, failed steps in
 ## Service levels
 
 `make report` prints them from the audit trail and the approvals, for the last 24 hours and the last
-7 days. It runs in the worker's image, changes nothing, and works while the worker is down. On the
-VM of `deploy/gcp`: `sudo docker compose -p email-assistant exec worker python -m assistant.report`.
+7 days. It runs in a container of its own that gets only the database and the time zone, changes
+nothing, and works while the worker is down. On the VM of `deploy/gcp`:
+`sudo make -C /opt/assistant/current report`.
 
 An email belongs to a window by the time it was received. Every figure stands beside the number of
 samples it is made of. p50 and p95 are nearest-rank percentiles: a value that was measured, which at

@@ -119,7 +119,7 @@ ps: ## Show the state of every container
 	$(COMPOSE_WITH_MCP) ps -a
 
 report: stack-env ## Recent emails, service levels, connections: make report [ARGS="--limit 50"]
-	@$(COMPOSE) run --rm --no-deps -T worker python -m assistant.report $(ARGS)
+	@$(COMPOSE) run --rm --no-deps -T report $(ARGS)
 
 stack-check: stack-env ## Test the running stack from end to end (read-only)
 	@COMPOSE="$(COMPOSE)" scripts/stack_check.sh

@@ -93,14 +93,36 @@ def test_only_the_worker_gets_the_whole_env_file() -> None:
     assert "env_file:" in _service("worker")
 
 
-def test_only_the_mcp_server_is_optional() -> None:
-    assert COMPOSE.count("profiles:") == 1
+def test_only_the_mcp_server_and_the_report_are_left_out_of_a_normal_start() -> None:
+    assert COMPOSE.count("profiles:") == 2
     assert "profiles: [mcp]" in _service("mcp")
+    assert "profiles: [report]" in _service("report")
+
+
+def _variables(name: str) -> set[str]:
+    return set(re.findall(r"^      ([A-Z_]+):", _service(name), re.MULTILINE))
+
+
+def test_the_report_gets_the_database_and_the_time_zone_and_no_credential() -> None:
+    assert _variables("report") == {"DATABASE_URL", "MANAGER_TIMEZONE"}
+
+
+def test_the_report_runs_once_in_a_container_that_can_change_nothing() -> None:
+    report = _service("report")
+    assert "<<: *app\n" in report
+    assert 'restart: "no"\n' in report
+    assert "ports:" not in report
+    assert "volumes:" not in report
+    assert "mem_limit:" in report
+
+
+def test_the_senders_and_subjects_of_the_report_are_not_kept_as_container_logs() -> None:
+    assert "    logging:\n      driver: none\n" in _service("report")
 
 
 def test_the_mcp_server_gets_every_setting_it_uses_and_no_google_credential() -> None:
     """Its dry run decides with the policy settings of the worker, so none may be forgotten."""
-    given = {name.lower() for name in re.findall(r"^      ([A-Z_]+):", _service("mcp"), re.M)}
+    given = {name.lower() for name in _variables("mcp")}
     assert given == set(Settings.model_fields) - NOT_FOR_THE_MCP_SERVER
 
 

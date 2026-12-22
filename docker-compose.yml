@@ -249,5 +249,19 @@ services:
     restart: unless-stopped
     mem_limit: 256m
 
+  # `make report` runs it once and removes it. It reads the database and gets no credential of Google or
+  # a model. What it prints names senders and subjects, so Docker keeps no log of it.
+  report:
+    <<: *app
+    profiles: [report]
+    environment:
+      DATABASE_URL: *database-url
+      MANAGER_TIMEZONE:
+    entrypoint: ["python", "-m", "assistant.report"]
+    logging:
+      driver: none
+    restart: "no"
+    mem_limit: 256m
+
 volumes:
   pgdata:
