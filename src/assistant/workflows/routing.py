@@ -22,8 +22,8 @@ from assistant.domain.models import (
     Email,
     Signals,
 )
-from assistant.google.gmail import KEY_HEADER
 from assistant.mail.parse import strip_quoted_reply
+from assistant.ports import KEY_HEADER
 
 _DRAFT, _CHAT = "DRAFT", "CHAT"  # Gmail system labels
 # How the subjects of the assistant's own mail to the manager start (domain.approval), casefolded.

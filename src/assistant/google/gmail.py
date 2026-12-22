@@ -30,6 +30,7 @@ from httplib2.error import ServerNotFoundError  # type: ignore[import-untyped]  
 from assistant.domain.models import SYS_SENT, Email, NewMessages, OutgoingEmail, SentMessage
 from assistant.google.transport import RequestNotRepeated
 from assistant.ports import (
+    KEY_HEADER,
     CursorExpiredError,
     EndpointUnavailableError,
     GmailPort,
@@ -122,7 +123,7 @@ _RESERVED_HEADERS: Final = frozenset(
         "references",
         "auto-submitted",
         "mime-version",
-        "x-assistant-key",
+        KEY_HEADER.lower(),
         "disposition-notification-to",
         "return-receipt-to",
     }
@@ -130,9 +131,7 @@ _RESERVED_HEADERS: Final = frozenset(
 _RESERVED_PREFIXES: Final = ("resent-", "content-")
 _FIELD_NAME: Final = re.compile(r"[!-9;-~]+")  # RFC 5322 ftext: printable ASCII except ":"
 # The idempotency key: OutgoingEmail.message_id, "<id@domain>", goes out without its angle
-# brackets as this header. Gmail replaces the Message-ID of every mail sent through
-# messages.send (measured live), but keeps a custom header unchanged.
-KEY_HEADER: Final = "X-Assistant-Key"
+# brackets in the KEY_HEADER header.
 # RFC 5322 dot-atom-text on both sides of the "@", without the atext characters that
 # mean something in a Gmail search (' { } |): no whitespace, quotes or specials, so the
 # value is one token that every mail system keeps as it is.

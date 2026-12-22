@@ -31,6 +31,12 @@ from assistant.domain.models import (
 # several calendar round trips, and well inside the time limit of one attempt.
 LOCK_WAIT_SECONDS = 15.0
 
+# The header that carries the idempotency key of a sent mail (``GmailPort.send`` and
+# ``find_sent``). It is also how the router knows the assistant's own mail, so trimming an email
+# must keep it. Gmail replaces the Message-ID of every mail sent through messages.send (measured
+# live), but keeps a custom header unchanged.
+KEY_HEADER = "X-Assistant-Key"
+
 
 class PermanentError(Exception):
     """An error that retrying cannot fix (bad request, invalid schema, missing permission)."""
@@ -106,7 +112,7 @@ class GmailPort(Protocol):
         ...
 
     async def send(self, mail: OutgoingEmail) -> SentMessage:
-        """Send the mail with its idempotency key in the X-Assistant-Key header.
+        """Send the mail with its idempotency key in the ``KEY_HEADER`` header.
 
         Not safe to repeat: after a TransientError the mail may have gone out, so ask
         ``find_sent`` first.
@@ -114,8 +120,8 @@ class GmailPort(Protocol):
         ...
 
     async def find_sent(self, key: str, *, thread_id: str | None = None) -> SentMessage | None:
-        """A message this account already sent with this idempotency key (the X-Assistant-Key
-        header), if any. Used before re-sending."""
+        """A message this account already sent with this idempotency key (in
+        ``KEY_HEADER``), if any. Used before re-sending."""
         ...
 
 

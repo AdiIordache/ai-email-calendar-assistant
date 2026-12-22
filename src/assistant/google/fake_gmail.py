@@ -28,7 +28,6 @@ from assistant.domain.models import (
 )
 from assistant.google.gmail import (
     FULL_SYNC_MAX,
-    KEY_HEADER,
     SYSTEM_LABELS,
     compose_message,
     idempotency_key,
@@ -36,6 +35,7 @@ from assistant.google.gmail import (
     recipient_address,
 )
 from assistant.ports import (
+    KEY_HEADER,
     CursorExpiredError,
     GmailPort,
     NotFoundError,
