@@ -1,4 +1,4 @@
-"""One contract for every API adapter: reviewers swap providers, the behaviour must not change.
+"""One contract for every API adapter: the provider may be swapped, the behaviour may not change.
 
 Each adapter runs against a fake of its SDK client that returns real SDK response objects
 and raises real SDK exceptions.

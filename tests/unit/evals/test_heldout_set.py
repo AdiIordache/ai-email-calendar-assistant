@@ -36,7 +36,7 @@ CASES = load_cases(HELDOUT_DIR)
 CASE_IDS = [case.case_id for case in CASES]
 MOVED_MEETING = "h05-kestrel-call-half-hour-later"
 MOVED_MEETING_REASON = (
-    "product finding: the meeting to be moved counts as a conflict with its own new time, "
+    "known limit (README: cannot move an event): the old event conflicts with its own new time, "
     "so the reply offers other times instead of proposing the free 13:30"
 )
 

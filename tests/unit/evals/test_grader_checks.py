@@ -1,8 +1,8 @@
 """The action-plan, meeting-alternative and effect checks of the grader.
 
-Written by the slice-3 reviewer for the overseer's follow-up decisions: the plan's action
-types are graded per mode, every alternative offered must really be free, a blocked meeting
-needs no slot, and the never-events a plan cannot show are found on the effects.
+The plan's action types are graded per mode, every alternative offered must really be free,
+a blocked meeting needs no slot, and the never-events a plan cannot show are found on the
+effects.
 """
 
 from __future__ import annotations
