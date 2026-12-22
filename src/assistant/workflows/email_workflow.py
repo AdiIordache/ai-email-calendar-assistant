@@ -107,9 +107,9 @@ class EmailWorkflow:
     @workflow.signal(name=APPROVAL_SIGNAL)
     def approval_decision(self, decision: ApprovalDecision) -> None:
         """Keep the answer; it may arrive before the run waits for it."""
-        already_answered = self._answer() is not None
+        already_answered = self._first_decision() is not None
         self._decisions.append(decision)
-        if self._request is not None and (already_answered or self._answer() is None):
+        if self._request is not None and (already_answered or self._first_decision() is None):
             self._log("approval_signal_ignored", reply_message_id=decision.reply_message_id)
 
     @workflow.query(name=STATUS_QUERY)
@@ -252,7 +252,7 @@ class EmailWorkflow:
 
     # ----------------------------------------------------------------- waiting
 
-    def _answer(self) -> ApprovalDecision | None:
+    def _first_decision(self) -> ApprovalDecision | None:
         """The first signal that approves or rejects this run's request."""
         if self._request is None:
             return None
@@ -268,8 +268,8 @@ class EmailWorkflow:
         """The answer, or None at the expiry. It may have arrived before the wait began."""
         left = max(expires_at - workflow.now(), timedelta(0))
         with suppress(TimeoutError):
-            await workflow.wait_condition(lambda: self._answer() is not None, timeout=left)
-        return self._answer()
+            await workflow.wait_condition(lambda: self._first_decision() is not None, timeout=left)
+        return self._first_decision()
 
     async def _remind(self, request: ApprovalRequest, due: datetime, expires_at: datetime) -> None:
         """One reminder, beside the wait, so an answer never waits for a mail to go out."""

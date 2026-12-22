@@ -477,7 +477,7 @@ class Activities:
         async with self._steps.attempt("send_notice", email.message_id, action=kind.value):
             request = await self._request(request_id)
             asked = await self._approval_mail(request)
-            mail = outgoing.approval_notice(
+            mail = outgoing.approval_notice_mail(
                 request, email, kind, actions, asked=asked, settings=self._settings
             )
             action = action_names.approval_notice(kind.value, request_id)

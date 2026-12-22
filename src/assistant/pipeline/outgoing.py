@@ -111,7 +111,7 @@ def approval_request_mail(
     return _to_manager(email, subject, body, action, settings=settings)
 
 
-def approval_notice(
+def approval_notice_mail(
     request: ApprovalRequest,
     email: Email,
     kind: NoticeKind,

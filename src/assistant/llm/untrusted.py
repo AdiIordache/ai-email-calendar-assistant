@@ -45,7 +45,7 @@ def untrusted_block(text: str) -> str:
     return _neutralise(replace_urls(text))
 
 
-def one_line(text: str, *, limit: int = MAX_LINE_CHARS) -> str:
+def prompt_line(text: str, *, limit: int = MAX_LINE_CHARS) -> str:
     """One line of untrusted text: no line breaks, no invisible characters, bounded length."""
     flat = " ".join(_strip_invisible(text).split())
     clipped = flat if len(flat) <= limit else flat[: limit - 1] + "…"
@@ -53,7 +53,7 @@ def one_line(text: str, *, limit: int = MAX_LINE_CHARS) -> str:
 
 
 def in_quotes(text: str) -> str:
-    """``text``, a line from ``one_line``, in double quotes; quote marks inside it become ' so
+    """``text``, a line from ``prompt_line``, in double quotes; quote marks inside it become ' so
     it cannot close them."""
     return f'"{text.translate(_QUOTES)}"'
 
@@ -78,8 +78,8 @@ def host_of(url: str) -> str:
         return "(unreadable link)"
     shown = host if host.isascii() else _punycode(host)
     if not host.isascii() or any(label.startswith("xn--") for label in shown.split(".")):
-        return f"{one_line(shown)} {NON_LATIN_HOST_NOTE}"
-    return one_line(shown)
+        return f"{prompt_line(shown)} {NON_LATIN_HOST_NOTE}"
+    return prompt_line(shown)
 
 
 def _punycode(host: str) -> str:

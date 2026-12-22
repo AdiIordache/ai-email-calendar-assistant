@@ -455,7 +455,7 @@ class PollerActivities:
         else None. Each number is a ledger row holding the reply it belongs to."""
         store = self._deps.store
         for number in range(1, MAX_CLARIFICATIONS + 1):
-            action = action_names.approval_clarification_for(request.request_id, number)
+            action = action_names.clarification_owner(number, request.request_id)
             key = ids.ledger_key(request.message_id, action)
             await store.ledger_begin(key, "clarification")
             await store.ledger_complete(key, {"reply": reply.message_id})  # the first one stays

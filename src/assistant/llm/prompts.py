@@ -31,7 +31,7 @@ from assistant.llm.untrusted import (
     clean_text,
     host_of,
     in_quotes,
-    one_line,
+    prompt_line,
     replace_urls,
     untrusted_block,
 )
@@ -367,10 +367,10 @@ def _classify_facts(
     start, end = working_hours
     lines = [
         *_sent_lines(email.date, zone),
-        f"Manager: {one_line(manager_name)}",
+        f"Manager: {prompt_line(manager_name)}",
         f"Manager's time zone: {zone.key}",
         f"Manager's working hours: {start:%H:%M} to {end:%H:%M}",
-        f"Sender domain: {one_line(signals.sender_domain)}",
+        f"Sender domain: {prompt_line(signals.sender_domain)}",
         f"Sender is internal: {_yes_no(signals.sender_is_internal)}",
         f"Sent from this mailbox itself: {_yes_no(signals.is_from_self)}",
         f"No-reply or notification sender address: {_yes_no(signals.sender_is_noreply)}",
@@ -400,7 +400,7 @@ def _sent_lines(sent: datetime, zone: ZoneInfo) -> list[str]:
 
 def _suspicious_link(finding: str) -> str:
     reason, _, url = finding.partition(":")
-    wording = _LINK_REASONS.get(reason, one_line(reason))
+    wording = _LINK_REASONS.get(reason, prompt_line(reason))
     return wording if reason in _HOSTLESS_REASONS else f"{wording}: {host_of(url)}"
 
 
@@ -425,7 +425,7 @@ def build_draft_request(
         f"What to write: {instruction}",
         *(f"- {_format_slot(slot, zone, german=german)}" for slot in slots),
         f"Reply language: {'German' if german else 'English'}",
-        f"Manager (sign with this name): {one_line(manager_name)}",
+        f"Manager (sign with this name): {prompt_line(manager_name)}",
         f"Manager's time zone: {zone.key}",
         *_sent_lines(email.date, zone),
     ]
@@ -493,15 +493,15 @@ def _format_day(moment: datetime, *, german: bool) -> str:
 
 
 def _email_block(email: Email, body_char_budget: int) -> str:
-    sender = one_line(email.from_address)
-    name = one_line(email.from_name or "")
+    sender = prompt_line(email.from_address)
+    name = prompt_line(email.from_name or "")
     lines = [f"From: {name} ({sender})" if name else f"From: {sender}"]
     if email.reply_to:
-        lines.append(f"Reply-To: {one_line(email.reply_to)}")
+        lines.append(f"Reply-To: {prompt_line(email.reply_to)}")
     lines.append(f"To: {_list_line(email.to) or '(none)'}")
     if email.cc:
         lines.append(f"Cc: {_list_line(email.cc)}")
-    lines.append(f"Subject: {one_line(email.subject)}")
+    lines.append(f"Subject: {prompt_line(email.subject)}")
     lines.extend(_links_lines(email.links))
     lines.extend(_attachment_lines(email.attachment_names))
     lines.append("Body:")
@@ -514,7 +514,7 @@ def _links_lines(links: list[Link]) -> list[str]:
         return []
     lines = ["Links (visible text, then the host the link points to):"]
     for link in links[:MAX_LINKS]:
-        text = one_line(replace_urls(link.text), limit=_MAX_LINK_TEXT_CHARS)
+        text = prompt_line(replace_urls(link.text), limit=_MAX_LINK_TEXT_CHARS)
         shown = in_quotes(text) if text else "(no visible text)"
         lines.append(f"- {shown} links to {host_of(link.url)}")
     if len(links) > MAX_LINKS:
@@ -527,7 +527,7 @@ def _attachment_lines(names: list[str]) -> list[str]:
     if not names:
         return ["Attachments: none"]
     lines = ["Attachments (file names only; the files are not opened):"]
-    lines.extend(f"- {in_quotes(one_line(name))}" for name in names[:MAX_LIST_ITEMS])
+    lines.extend(f"- {in_quotes(prompt_line(name))}" for name in names[:MAX_LIST_ITEMS])
     if len(names) > MAX_LIST_ITEMS:
         lines.append(f"- {len(names) - MAX_LIST_ITEMS} more attachments not shown")
     return lines
@@ -555,7 +555,7 @@ def _body(body_text: str, budget: int) -> str:
 
 
 def _list_line(items: list[str]) -> str:
-    shown = ", ".join(one_line(item) for item in items[:MAX_LIST_ITEMS])
+    shown = ", ".join(prompt_line(item) for item in items[:MAX_LIST_ITEMS])
     if len(items) > MAX_LIST_ITEMS:
         shown += f" and {len(items) - MAX_LIST_ITEMS} more"
     return shown
