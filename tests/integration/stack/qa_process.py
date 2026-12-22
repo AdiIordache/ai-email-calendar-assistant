@@ -23,6 +23,7 @@ METHODS = {
     "gmail": (
         "get_profile_address",
         "list_new_messages",
+        "list_messages_since",
         "get_message",
         "modify_labels",
         "send",
