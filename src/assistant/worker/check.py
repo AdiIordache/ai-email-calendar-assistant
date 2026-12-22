@@ -13,7 +13,7 @@ from assistant.domain.models import LLMRequest
 from assistant.google.auth import build_calendar_service
 from assistant.google.calendar import CalendarAdapter
 from assistant.llm.factory import build_llm_client
-from assistant.logging_setup import WEAK_VALUE_HINT, JsonFormatter, secret_values, weak_secrets
+from assistant.logging_setup import JsonFormatter, secret_values, weak_secrets
 from assistant.ports import PermanentError, TransientError
 from assistant.resilience.circuit import Breakers
 from assistant.resilience.guarded import GuardedLLM
@@ -25,6 +25,7 @@ from assistant.worker.connections import (
     connections,
     pending_migrations,
 )
+from assistant.worker.settings import WEAK_VALUE_HINT
 from assistant.workflows.deps import Deps
 
 _RPC_TIMEOUT = timedelta(seconds=10)

@@ -21,7 +21,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from assistant.config import LLMProvider, Settings
-from assistant.logging_setup import WEAK_VALUE_HINT, configure_logging, weak_secrets
+from assistant.logging_setup import configure_logging, weak_secrets
 from assistant.ports import PermanentError, TransientError
 from assistant.resilience.rules import BreakerStore
 from assistant.worker.check import check
@@ -34,7 +34,7 @@ from assistant.worker.connections import (
 from assistant.worker.metrics import Counters, CountFailures, Metrics
 from assistant.worker.metrics_server import http_server, metrics_app
 from assistant.worker.schedule import ensure_schedule
-from assistant.worker.settings import load_settings
+from assistant.worker.settings import WEAK_VALUE_HINT, load_settings
 from assistant.workflows.activities import Activities
 from assistant.workflows.deps import Deps
 from assistant.workflows.email_workflow import EmailWorkflow
