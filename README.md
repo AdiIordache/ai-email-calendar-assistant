@@ -257,7 +257,8 @@ make test-db-down   # remove the throwaway PostgreSQL again
 
 A few tests are reported as skipped: they need a running Temporal server, named by
 `TEST_TEMPORAL_ADDRESS`, or a tool that is not installed, such as Terraform. A few are expected
-failures; each marks a known limit listed below. `make test-db-up` replaces any container named `assistant-test-db`.
+failures; each marks a known limit. `make test-db-up` replaces any container named
+`assistant-test-db`.
 
 The suite covers the decision rules, the parser against hostile input, both model adapters
 against faked provider responses, the workflows on Temporal's test server (including crash, duplicate
@@ -302,8 +303,7 @@ setting where one is named:
 - **Very long email is cut.** To choose the label, the model reads at most 6,000 characters of the
   body: the new text first, then the quoted text. For a drafted reply the same limit applies to the
   copy kept in the history, which ends after 20,000 characters: new text below a longer quote is
-  missing there. The
-  phishing and sender checks run on the whole email.
+  missing there. The phishing and sender checks run on the whole email.
 - **Mail from a very long stop can be missed.** After a stop of more than about a week, only
   the mail of the last `FULL_SYNC_DAYS` is handled, at most 2,000 messages; a `full_sync` log
   line says how far back it reached ([docs/operations.md](docs/operations.md)).

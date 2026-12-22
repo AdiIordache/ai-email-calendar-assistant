@@ -84,8 +84,8 @@ approval looks at the calendar only, so a request never blocks itself.
 
 The notices (reminder, expired, slot taken, offer outdated, withdrawn, not carried out) are replies in the thread of the
 approval request, because an answer is only recognised there. Their text is written by code:
-no text from the email's body or from the model. They are retried like
-every other step, and their failure does not change the outcome.
+no text from the email's body or from the model. They are retried like every other
+step, and their failure does not change the outcome.
 
 ## Nothing happens twice
 
