@@ -29,7 +29,7 @@ from google.auth import exceptions as auth_exceptions
 from googleapiclient.errors import HttpError
 
 from assistant.domain.models import BusyEvent, CalendarEvent
-from assistant.llm.errors import retry_after_seconds
+from assistant.http_errors import retry_after_seconds
 from assistant.ports import (
     CalendarPort,
     EndpointUnavailableError,

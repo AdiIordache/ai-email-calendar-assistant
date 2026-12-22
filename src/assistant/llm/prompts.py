@@ -33,14 +33,13 @@ from assistant.domain.models import (
     SlotProposal,
     TimeSlot,
 )
+from assistant.domain.weekdays import WEEKDAY_NAMES
 from assistant.llm.schema import normalize_enum_case, strict_json_schema
 from assistant.ports import PermanentError
 
 # Recorded with every model call and every eval run. Raise it with any change to what is sent to
 # the model: the prompts and reminders, the wording built around the email, the output schema.
 PROMPT_VERSION = "v4"
-
-_WEEKDAYS_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 # Angle brackets in untrusted text become single guillemets, and so do the characters that
 # read as one (fullwidth and small forms, CJK, technical and mathematical angle brackets,
@@ -438,9 +437,9 @@ def _classify_facts(
 def _sent_lines(sent: datetime, zone: ZoneInfo) -> list[str]:
     local = sent.astimezone(zone)
     return [
-        f"Sent: {sent.isoformat(timespec='seconds')} ({_WEEKDAYS_EN[sent.weekday()]})",
+        f"Sent: {sent.isoformat(timespec='seconds')} ({WEEKDAY_NAMES[sent.weekday()]})",
         f"Sent, in the manager's time zone ({zone.key}): "
-        f"{local.strftime('%Y-%m-%dT%H:%M')} ({_WEEKDAYS_EN[local.weekday()]})",
+        f"{local.strftime('%Y-%m-%dT%H:%M')} ({WEEKDAY_NAMES[local.weekday()]})",
     ]
 
 
@@ -531,7 +530,7 @@ def _format_day(moment: datetime, *, german: bool) -> str:
     if german:
         weekday, month = _WEEKDAYS_DE[moment.weekday()], _MONTHS_DE[moment.month - 1]
         return f"{weekday}, {moment.day}. {month} {moment.year}"
-    weekday, month = _WEEKDAYS_EN[moment.weekday()], _MONTHS_EN[moment.month - 1]
+    weekday, month = WEEKDAY_NAMES[moment.weekday()], _MONTHS_EN[moment.month - 1]
     return f"{weekday}, {moment.day} {month} {moment.year}"
 
 

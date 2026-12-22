@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo, available_timezones
 
 from assistant.config import SchedulingConfig
 from assistant.domain.models import MeetingDetails, ProposedTime, TimeSlot
+from assistant.domain.weekdays import WEEKDAY_NAMES
 
 # The bounds SchedulingConfig also sets for the default meeting length.
 MIN_DURATION_MINUTES = 5
@@ -52,9 +53,6 @@ _ABBREVIATIONS: dict[str, tuple[int, str]] = {
     "PST": (-8, "America/Los_Angeles"),
     "PDT": (-7, "America/Los_Angeles"),
 }
-
-# Written out so that notes never depend on the host's locale.
-WEEKDAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 # Full names count on word boundaries, with a plural or adverbial "s" and the German
 # time-of-day compounds ("Mondays", "montags", "Dienstagvormittag"), but not as the start of

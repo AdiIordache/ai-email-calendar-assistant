@@ -11,7 +11,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from assistant.domain.approval import contains_token, is_authentic_manager_reply, parse_verdict
+from assistant.domain.approval import (
+    VERDICT_STATUS,
+    contains_token,
+    is_authentic_manager_reply,
+    parse_verdict,
+)
 from assistant.domain.models import (
     SYS_INBOX,
     SYS_SENT,
@@ -22,17 +27,13 @@ from assistant.domain.models import (
     Email,
     Signals,
 )
-from assistant.google.gmail import KEY_HEADER
 from assistant.mail.parse import strip_quoted_reply
+from assistant.ports import KEY_HEADER
 
 _DRAFT, _CHAT = "DRAFT", "CHAT"  # Gmail system labels
 # How the subjects of the assistant's own mail to the manager start (domain.approval), casefolded.
 _NOTICE_TAG = "[assistant] urgent:"
 APPROVAL_TAG = "[assistant approval "
-_VERDICT_STATUS = {
-    ApprovalVerdict.APPROVE: ApprovalStatus.APPROVED,
-    ApprovalVerdict.REJECT: ApprovalStatus.REJECTED,
-}
 
 
 class IgnoreReason(StrEnum):
@@ -157,7 +158,7 @@ def decided_by(request: ApprovalRequest, email: Email) -> bool:
     """Whether ``email`` is the answer that closed the request: the run records the time of
     that answer with the decision."""
     verdict = parse_verdict(strip_quoted_reply(email.body_text))
-    return request.decided_at == email.date and _VERDICT_STATUS.get(verdict) is request.status
+    return request.decided_at == email.date and VERDICT_STATUS.get(verdict) is request.status
 
 
 def not_incoming_reason(email: Email) -> IgnoreReason | None:

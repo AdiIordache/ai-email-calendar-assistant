@@ -63,7 +63,7 @@ from temporalio.worker import (
 
 from assistant.breakers import (
     CALENDAR,
-    GMAIL,
+    CIRCUITS,
     LLM,
     LLM_FALLBACK,
     BreakerMode,
@@ -106,7 +106,6 @@ _CATCHUP_WINDOW = timedelta(minutes=1)  # after an outage one poll is enough
 _RPC_TIMEOUT = timedelta(seconds=10)
 _MAX_POLL_INTERVAL_SECONDS = 24 * 3600
 _MAX_APPROVAL_HOURS = 365 * 24
-_CIRCUITS = (GMAIL, CALENDAR, LLM, LLM_FALLBACK)
 _MIGRATE_HINT = "run python -m assistant.store.migrate"
 _WEAK_HINT = (
     "shorter than 8 characters or the template's own password, so log lines cannot hide it "
@@ -426,7 +425,7 @@ class Metrics:
             ["dependency", "state"],
             registry=registry,
         )
-        for name in _CIRCUITS:
+        for name in CIRCUITS:
             current = _effective_state(circuits.get(name))
             for state in CircuitState:
                 states.labels(dependency=name, state=state.value).set(state is current)

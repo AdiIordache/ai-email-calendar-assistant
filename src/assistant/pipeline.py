@@ -74,7 +74,7 @@ from assistant.llm.prompts import (
     parse_draft,
 )
 from assistant.mail.signals import compute_signals
-from assistant.ports import CalendarPort, LLMClient, PermanentError
+from assistant.ports import KEY_HEADER, CalendarPort, LLMClient, PermanentError
 from assistant.scheduling.slots import propose_slot, search_window
 from assistant.scheduling.times import resolve_proposed_times
 
@@ -108,7 +108,7 @@ _BLOCK_PHRASES = {
 }
 
 # The only headers any step reads. mail.signals needs Gmail's authentication results, the
-# bulk-mail and the auto-reply headers; workflows.routing needs X-Assistant-Key.
+# bulk-mail and the auto-reply headers; workflows.routing needs the idempotency key.
 KEPT_HEADERS = frozenset(
     {
         "authentication-results",
@@ -119,7 +119,7 @@ KEPT_HEADERS = frozenset(
         "x-auto-response-suppress",
         "x-autoreply",
         "x-autorespond",
-        "x-assistant-key",
+        KEY_HEADER.lower(),
     }
 )
 _ACTION_WORDS = {

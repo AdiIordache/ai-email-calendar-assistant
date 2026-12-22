@@ -56,10 +56,10 @@ with workflow.unsafe.imports_passed_through():
         Signals,
     )
     from assistant.domain.templates import single_line
-    from assistant.google.transport import DEFAULT_TIMEOUT_SECONDS as GOOGLE_CALL_TIMEOUT_SECONDS
     from assistant.mail.parse import strip_quoted_reply
     from assistant.mail.signals import compute_signals
     from assistant.ports import (
+        GOOGLE_CALL_TIMEOUT_SECONDS,
         CursorExpiredError,
         NotFoundError,
         PermanentError,

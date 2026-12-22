@@ -12,7 +12,8 @@ from zoneinfo import ZoneInfo
 
 from assistant.config import SchedulingConfig
 from assistant.domain.models import BusyEvent, SlotProposal, SlotStatus, TimeSlot
-from assistant.scheduling.times import WEEKDAY_NAMES, require_aware
+from assistant.domain.weekdays import WEEKDAY_NAMES
+from assistant.scheduling.times import require_aware
 
 _Interval = tuple[datetime, datetime]  # UTC, end exclusive
 

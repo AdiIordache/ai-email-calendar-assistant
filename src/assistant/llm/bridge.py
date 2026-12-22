@@ -29,6 +29,9 @@ from assistant.ports import PermanentError, TransientError
 PROVIDER = "bridge"
 STATUS_PENDING = "pending"
 STATUS_ANSWERED = "answered"
+# How long one call waits for a hand-written answer. The time limit of a model step
+# (``workflows.activities``) is computed from it.
+ANSWER_TIMEOUT_SECONDS = 1800.0
 
 type Connection = psycopg.AsyncConnection[Any]
 
@@ -53,7 +56,7 @@ class BridgeLLMClient:
         dsn: str,
         *,
         poll_interval: float = 2.0,
-        timeout: float = 1800.0,
+        timeout: float = ANSWER_TIMEOUT_SECONDS,
         on_wait: Callable[[], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,

@@ -30,7 +30,7 @@ from assistant.domain.models import (
     TimeSlot,
 )
 from assistant.ports import LOCK_WAIT_SECONDS, PermanentError, Store
-from assistant.store.postgres import (
+from assistant.store.rules import (
     as_utc,
     auto_reply_key,
     encode_json,

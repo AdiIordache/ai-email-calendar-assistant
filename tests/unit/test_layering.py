@@ -1,0 +1,177 @@
+"""Which part of ``src/assistant`` may import which: the architecture as a table.
+
+Rules are at the bottom and I/O is at the edge. The logic knows the outside world only through
+the interfaces in ``ports``; the adapters implement them; only the composition roots
+(``workflows.deps``, ``worker``, ``dashboard.app``) choose an adapter and connect it.
+
+The imports are read from the source with ``ast``, nothing is imported, and an import inside a
+function or under ``TYPE_CHECKING`` counts like any other. Names are relative to ``assistant``;
+a package name covers everything in it, and the most specific row wins.
+"""
+
+from __future__ import annotations
+
+import ast
+from collections.abc import Iterator
+from pathlib import Path
+
+PACKAGE = Path(__file__).parents[2] / "src" / "assistant"
+
+ANYTHING = {"*"}  # for a composition root
+
+MAY_IMPORT: dict[str, set[str]] = {
+    "__init__": set(),
+    # Shared by everything: settings, interfaces and their errors, one helper for HTTP headers.
+    # The interfaces are written in domain types and the domain raises the errors of ``ports``:
+    # no circle, because ``domain.models`` imports nothing.
+    "config": set(),
+    "domain.models": set(),
+    "ports": {"domain.models"},
+    "http_errors": set(),
+    "logging_setup": {"config", "ports"},
+    # The rules. No I/O, no adapter.
+    "domain": {"config", "domain", "ports"},
+    "mail": {"domain", "mail", "ports"},
+    "scheduling": {"config", "domain", "scheduling"},
+    "pipeline": {"config", "domain", "llm.prompts", "mail", "ports", "scheduling"},
+    # The adapters. None of them knows another one.
+    "google": {"config", "domain", "google", "http_errors", "ports"},
+    "llm": {"config", "domain", "http_errors", "llm", "ports"},
+    "store": {"config", "domain", "ports", "store"},
+    "store.rules": {"ports"},  # what both stores accept: no PostgreSQL
+    "store.memory": {"domain", "ports", "store.rules"},
+    # The circuit breakers: their state with its two stores, one of them on PostgreSQL, then the
+    # guards around the ports.
+    "breakers": {"config", "ports", "store"},
+    "resilience": {"breakers", "config", "domain", "ports"},
+    # Temporal. The workflows decide the order of the steps, the activities do them through ports.
+    "workflows": set(),  # a new module here needs a row of its own
+    "workflows.contracts": {"domain"},
+    "workflows.routing": {"domain", "mail", "ports"},
+    "workflows.activities": {
+        "config",
+        "domain",
+        "mail",
+        "pipeline",
+        "ports",
+        "resilience",
+        "store.rules",
+    },
+    "workflows.email_workflow": {
+        "domain",
+        "pipeline",
+        "workflows.activities",
+        "workflows.contracts",
+    },
+    "workflows.poller": {
+        "domain",
+        "mail",
+        "pipeline",
+        "ports",
+        "workflows.activities",
+        "workflows.contracts",
+        "workflows.routing",
+    },
+    # The dashboard reads the store and the breaker states: no Google, no model, no Temporal.
+    "dashboard": {"breakers", "config", "dashboard", "domain", "ports", "store.rules"},
+    # The composition roots. The dashboard's connects only the store.
+    "dashboard.app": {"breakers", "config", "dashboard", "domain", "ports", "store"},
+    "workflows.deps": ANYTHING,
+    "worker": ANYTHING,
+}
+
+# Imports that break a rule above and are kept, each with its reason.
+EXCEPTIONS: dict[tuple[str, str], str] = {
+    ("resilience", "llm.factory"): (
+        "build_resilient_llm is wiring: it builds the primary and the fallback model. Its place "
+        "is workflows.deps"
+    ),
+    ("workflows.activities", "llm.bridge"): (
+        "one constant, the wait of the development bridge, from which the time limit of a model "
+        "step is computed"
+    ),
+    ("workflows.activities", "workflows.deps"): "for type checking only: Deps is passed in",
+    ("workflows.poller", "workflows.deps"): "for type checking only: Deps is passed in",
+}
+
+
+def test_every_module_has_a_row_and_every_row_a_module() -> None:
+    modules = [module for module, _ in _modules()]
+    assert not [module for module in modules if not _rows(module)], "decide what it may import"
+    assert not [name for name in MAY_IMPORT if name not in modules], "no such module any more"
+
+
+def test_every_import_follows_the_table() -> None:
+    broken = [
+        f"{module} must not import {imported}"
+        for module, path in _modules()
+        for imported in sorted(_imports(path.read_text(encoding="utf-8")))
+        if not _is_allowed(module, imported) and (module, imported) not in EXCEPTIONS
+    ]
+    assert not broken, "\n".join(broken)
+
+
+def test_every_exception_is_still_needed() -> None:
+    """An exception whose import is gone, or that the table allows by now, must be deleted."""
+    imports = {module: _imports(path.read_text(encoding="utf-8")) for module, path in _modules()}
+    unused = [
+        (module, imported)
+        for module, imported in EXCEPTIONS
+        if imported not in imports.get(module, set()) or _is_allowed(module, imported)
+    ]
+    assert not unused
+
+
+def test_an_adapter_imported_by_the_logic_is_found() -> None:
+    """The check itself, for every way to write the import."""
+    for source in (
+        "from assistant.google.gmail import KEY_HEADER",
+        "from assistant.google import gmail",
+        "import assistant.google.gmail",
+        "def late():\n    from assistant.google.gmail import KEY_HEADER",
+    ):
+        assert _imports(source) == {"google.gmail"}, source
+    assert not _is_allowed("workflows.routing", "google.gmail")
+    assert not _is_allowed("workflows.activities", "store.postgres")
+    assert _is_allowed("workflows.activities", "store.rules")
+
+
+def _is_allowed(module: str, imported: str) -> bool:
+    allowed = MAY_IMPORT[max(_rows(module), key=len)]  # the most specific row
+    return allowed is ANYTHING or any(_covers(name, imported) for name in allowed)
+
+
+def _rows(module: str) -> list[str]:
+    """The rows of the table that cover ``module``."""
+    return [name for name in MAY_IMPORT if _covers(name, module)]
+
+
+def _covers(name: str, module: str) -> bool:
+    return module == name or module.startswith(f"{name}.")
+
+
+def _modules() -> Iterator[tuple[str, Path]]:
+    for path in sorted(PACKAGE.rglob("*.py")):
+        parts = path.relative_to(PACKAGE).with_suffix("").parts
+        if len(parts) > 1 and parts[-1] == "__init__":
+            parts = parts[:-1]
+        yield ".".join(parts), path
+
+
+def _imports(source: str) -> set[str]:
+    """The modules of this package that ``source`` imports."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert not node.level, "write absolute imports: this check cannot read relative ones"
+            for alias in node.names:
+                name = f"{node.module}.{alias.name}"  # may be a module of the package
+                found.add(name if _is_module(name) else str(node.module))
+    return {name.removeprefix("assistant.") for name in found if _covers("assistant", name)}
+
+
+def _is_module(name: str) -> bool:
+    path = PACKAGE.parent.joinpath(*name.split("."))
+    return path.is_dir() or path.with_suffix(".py").is_file()

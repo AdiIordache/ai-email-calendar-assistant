@@ -17,7 +17,8 @@ from typing import Any, Final
 import google_auth_httplib2  # type: ignore[import-untyped]
 import httplib2  # type: ignore[import-untyped]
 
-DEFAULT_TIMEOUT_SECONDS: Final = 60  # googleapiclient's own default
+from assistant.ports import GOOGLE_CALL_TIMEOUT_SECONDS
+
 _SAFE_METHODS: Final = frozenset({"GET", "HEAD"})
 
 
@@ -63,7 +64,7 @@ class NoRepeatWriteHttp(httplib2.Http):  # type: ignore[misc]
             del conn.request  # back to the class's own method
 
 
-def authorized_http(credentials: Any, *, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> Any:
+def authorized_http(credentials: Any, *, timeout: float = GOOGLE_CALL_TIMEOUT_SECONDS) -> Any:
     """An authorised ``NoRepeatWriteHttp``, set up like googleapiclient's ``build_http``."""
     http = NoRepeatWriteHttp(timeout=timeout)
     # As googleapiclient does: some Google APIs use 308 for resumable uploads, not redirects.

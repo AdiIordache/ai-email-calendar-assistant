@@ -30,6 +30,7 @@ from httplib2.error import ServerNotFoundError  # type: ignore[import-untyped]  
 from assistant.domain.models import SYS_SENT, Email, NewMessages, OutgoingEmail, SentMessage
 from assistant.google.transport import RequestNotRepeated
 from assistant.ports import (
+    KEY_HEADER,
     CursorExpiredError,
     EndpointUnavailableError,
     GmailPort,
@@ -46,8 +47,8 @@ SYSTEM_LABELS: Final = frozenset(
 
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 # find_sent without a usable thread: how far back and how many SENT messages it reads.
-_FIND_SENT_WINDOW: Final = timedelta(days=3)
-_FIND_SENT_MAX: Final = 100
+FIND_SENT_WINDOW: Final = timedelta(days=3)
+FIND_SENT_MAX: Final = 100
 _FIND_SENT_PAGE: Final = 50  # messages per listing: each one costs a read of its own
 _MAX_PAGE_SIZE: Final = 500  # Gmail's limit for maxResults
 FULL_SYNC_MAX: Final = 2000  # messages one full sync lists; older ones are left out
@@ -122,7 +123,7 @@ _RESERVED_HEADERS: Final = frozenset(
         "references",
         "auto-submitted",
         "mime-version",
-        "x-assistant-key",
+        KEY_HEADER.lower(),
         "disposition-notification-to",
         "return-receipt-to",
     }
@@ -130,9 +131,7 @@ _RESERVED_HEADERS: Final = frozenset(
 _RESERVED_PREFIXES: Final = ("resent-", "content-")
 _FIELD_NAME: Final = re.compile(r"[!-9;-~]+")  # RFC 5322 ftext: printable ASCII except ":"
 # The idempotency key: OutgoingEmail.message_id, "<id@domain>", goes out without its angle
-# brackets as this header. Gmail replaces the Message-ID of every mail sent through
-# messages.send (measured live), but keeps a custom header unchanged.
-KEY_HEADER: Final = "X-Assistant-Key"
+# brackets in the KEY_HEADER header.
 # RFC 5322 dot-atom-text on both sides of the "@", without the atext characters that
 # mean something in a Gmail search (' { } |): no whitespace, quotes or specials, so the
 # value is one token that every mail system keeps as it is.
@@ -301,7 +300,7 @@ def idempotency_key(key: str) -> str:
     return bare
 
 
-def carries_key(headers: list[dict[str, Any]], key: str) -> bool:
+def _carries_key(headers: list[dict[str, Any]], key: str) -> bool:
     """Whether a Gmail ``payload.headers`` list has X-Assistant-Key ``key``."""
     return any(
         str(header.get("name", "")).lower() == KEY_HEADER.lower()
@@ -347,9 +346,11 @@ def _error_reasons(content: bytes) -> set[str]:
     return reasons
 
 
-def retry_after_seconds(value: str | None, now: datetime) -> float | None:
+# Not ``http_errors.retry_after_seconds``: this one reads Retry-After only as RFC 9110 defines it,
+# whole seconds or an HTTP date. The shared one also reads decimal seconds and ``retry-after-ms``.
+def _gmail_retry_after_seconds(value: str | None, now: datetime) -> float | None:
     """A ``Retry-After`` header as seconds from ``now``, capped at a day; None when absent or
-    unreadable. The header is either delay-seconds or an HTTP date (RFC 9110)."""
+    unreadable."""
     if value is None:
         return None
     value = value.strip()
@@ -384,7 +385,7 @@ def _map_http_error(exc: Any, operation: str) -> PermanentError | TransientError
             f"(HTTP 401). {_SIGN_IN_AGAIN}"
         )
     reasons = _error_reasons(exc.content)
-    retry_after = retry_after_seconds(_retry_after_header(exc), datetime.now(UTC))
+    retry_after = _gmail_retry_after_seconds(_retry_after_header(exc), datetime.now(UTC))
     if status in (403, 429) and reasons & _QUOTA_REASONS:
         return EndpointUnavailableError(
             f"{message} (daily quota exhausted)", retry_after_seconds=retry_after
@@ -433,7 +434,7 @@ def _map_error(exc: Exception, operation: str) -> PermanentError | TransientErro
 def _is_sent_with_key(message: dict[str, Any], key: str) -> bool:
     """Only mail this account sent counts: mail from outside may copy the header."""
     headers = message.get("payload", {}).get("headers", [])
-    return SYS_SENT in message.get("labelIds", []) and carries_key(headers, key)
+    return SYS_SENT in message.get("labelIds", []) and _carries_key(headers, key)
 
 
 def _sent_message(message: dict[str, Any]) -> SentMessage:
@@ -643,9 +644,9 @@ class GmailAdapter(GmailPort):
         return None
 
     async def _find_in_recent_sent(self, key: str) -> SentMessage | None:
-        """Read up to ``_FIND_SENT_MAX`` newest SENT messages, stopping at the first one older
-        than ``_FIND_SENT_WINDOW``. Trash and spam included: a trashed reply was still sent."""
-        oldest_ms = (self._clock() - _FIND_SENT_WINDOW - _EPOCH) // timedelta(milliseconds=1)
+        """Read up to ``FIND_SENT_MAX`` newest SENT messages, stopping at the first one older
+        than ``FIND_SENT_WINDOW``. Trash and spam included: a trashed reply was still sent."""
+        oldest_ms = (self._clock() - FIND_SENT_WINDOW - _EPOCH) // timedelta(milliseconds=1)
         params: dict[str, Any] = {
             "userId": self._user_id,
             "labelIds": [SYS_SENT],
@@ -656,7 +657,7 @@ class GmailAdapter(GmailPort):
         while True:
             listing = await self._execute(self._users().messages().list(**params), "messages.list")
             for entry in listing.get("messages", []):
-                if read >= _FIND_SENT_MAX:
+                if read >= FIND_SENT_MAX:
                     return None
                 read += 1
                 message = await self._message_metadata(entry["id"])
@@ -667,7 +668,7 @@ class GmailAdapter(GmailPort):
                 if int(message.get("internalDate", 0)) < oldest_ms:
                     return None
             page_token = listing.get("nextPageToken")
-            if not page_token or read >= _FIND_SENT_MAX:
+            if not page_token or read >= FIND_SENT_MAX:
                 return None
             params["pageToken"] = page_token
 

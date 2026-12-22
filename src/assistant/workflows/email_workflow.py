@@ -22,6 +22,7 @@ from temporalio.exceptions import (
 )
 
 with workflow.unsafe.imports_passed_through():
+    from assistant.domain.approval import VERDICT_STATUS
     from assistant.domain.models import (
         NEEDS_REVIEW_LABEL,
         Action,
@@ -31,7 +32,6 @@ with workflow.unsafe.imports_passed_through():
         ApprovalMode,
         ApprovalRequest,
         ApprovalStatus,
-        ApprovalVerdict,
         ModelUsage,
         Outcome,
     )
@@ -61,10 +61,6 @@ with workflow.unsafe.imports_passed_through():
         EmailWorkflowStatus,
     )
 
-_VERDICT_STATUS = {
-    ApprovalVerdict.APPROVE: ApprovalStatus.APPROVED,
-    ApprovalVerdict.REJECT: ApprovalStatus.REJECTED,
-}
 _NOT_REACHED = "not reached: an earlier step failed"
 # The step kept failing until its time or its attempts were used up; it was not refused.
 _OUT_OF_BUDGET = (RetryState.TIMEOUT, RetryState.MAXIMUM_ATTEMPTS_REACHED)
@@ -197,7 +193,7 @@ class EmailWorkflow:
             answer = await self._wait_for_answer(expires_at)
         finally:
             reminder.cancel()
-        wanted = _VERDICT_STATUS[answer.verdict] if answer else ApprovalStatus.EXPIRED
+        wanted = VERDICT_STATUS[answer.verdict] if answer else ApprovalStatus.EXPIRED
         decided_at = answer.received_at if answer else request.expires_at
 
         self._mark_gated(ActionStatus(wanted.value))
@@ -266,7 +262,7 @@ class EmailWorkflow:
         for decision in self._decisions:
             if (
                 decision.request_id == self._request.request_id
-                and decision.verdict in _VERDICT_STATUS
+                and decision.verdict in VERDICT_STATUS
             ):
                 return decision
         return None
