@@ -62,7 +62,7 @@ The full guide, including the Google Cloud setup, ports, scaling and troubleshoo
 | The assistant is unsure, or something failed | adds `NeedsReview` | stays in the inbox; nothing is sent | |
 
 Every email also gets one structured audit entry: label, actions, outcome, the reasons a reply
-was held back, model usage and any error. It is stored in PostgreSQL, shown on the dashboard and
+was held back, what the guardrails changed, model usage and any error. It is stored in PostgreSQL, shown on the dashboard and
 written as one JSON log line.
 
 ### Approval by email
@@ -321,6 +321,7 @@ task.
 | `src/assistant/google/` | Gmail and Calendar adapters, the sign-in helper |
 | `src/assistant/scheduling/` | the slot finder |
 | `src/assistant/store/` | PostgreSQL store and migrations |
+| `src/assistant/pipeline/` | from a parsed email to a decision, the mails, the approval request, the audit entry |
 | `src/assistant/workflows/` | the email workflow, the poller, routing, activities |
 | `src/assistant/dashboard/` | the read-only dashboard |
 | `src/assistant/monitoring/` | what the dashboard and the worker both show: totals, metrics |

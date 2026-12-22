@@ -21,7 +21,9 @@ from assistant.domain.models import (
     ReplyDraft,
     TemplateId,
 )
-from assistant.pipeline import AuditInput, Decided, Drafted, NoticeKind
+from assistant.pipeline.audit import AuditInput
+from assistant.pipeline.decisions import Decided, Drafted
+from assistant.pipeline.outgoing import NoticeKind
 from assistant.ports import TransientError
 from tests.builders import (
     BERLIN_WINTER,

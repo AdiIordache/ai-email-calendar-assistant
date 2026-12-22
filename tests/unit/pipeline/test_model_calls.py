@@ -16,7 +16,7 @@ from assistant.domain.models import (
     TimeSlot,
 )
 from assistant.llm.prompts import build_classify_request, build_draft_request
-from assistant.pipeline import Classified, Decided, Drafted, classify, draft
+from assistant.pipeline.decisions import Classified, Decided, Drafted, classify, draft
 from assistant.ports import NotFoundError, PermanentError, TransientError
 from tests.builders import (
     answer,

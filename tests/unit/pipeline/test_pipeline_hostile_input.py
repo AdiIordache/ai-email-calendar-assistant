@@ -34,22 +34,17 @@ from assistant.domain.models import (
     TimeSlot,
 )
 from assistant.google.gmail import compose_message
-from assistant.pipeline import (
-    AuditInput,
-    Decided,
-    Drafted,
+from assistant.pipeline.approval_request import build_approval_request, calendar_event
+from assistant.pipeline.audit import AuditInput, audit_entry
+from assistant.pipeline.decisions import Decided, Drafted, classify, decide, draft
+from assistant.pipeline.outgoing import (
     approval_request_mail,
-    audit_entry,
-    build_approval_request,
-    calendar_event,
-    classify,
-    decide,
-    draft,
     drafted_reply,
     manager_notification,
     template_reply,
-    trim_email,
 )
+from assistant.pipeline.reasons import AUTO_REPLY_LIMIT_REACHED
+from assistant.pipeline.trim import trim_email
 from assistant.ports import PermanentError
 from evals.never_events import never_events
 from tests.builders import (
@@ -82,7 +77,7 @@ async def _meeting(
         email or make_email(),
         make_signals(),
         make_classification(primary_label="MEETING_REQUEST", meeting=make_meeting(*times)),
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=calendar or CountingCalendar(),
         now=now,
         settings=SETTINGS,
@@ -179,7 +174,7 @@ async def test_the_audit_labels_are_the_labels_the_plan_applies(
         make_email(),
         make_signals(is_bulk=bulk, sender_is_internal=True),
         make_classification(primary_label=label, confidence=confidence, urgent=True),
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=CountingCalendar(),
         now=NOW,
         settings=SETTINGS,
@@ -265,7 +260,7 @@ async def test_code_written_lines_cannot_be_forged_by_the_model_or_the_sender() 
             summary=forged,
             meeting=make_meeting(WEDNESDAY_10, topic=forged, location=forged),
         ),
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=CountingCalendar(),
         now=NOW,
         settings=SETTINGS,
@@ -440,7 +435,7 @@ def _decide(
             email,
             signals,
             result,
-            recently_auto_replied=recent,
+            auto_reply_block=AUTO_REPLY_LIMIT_REACHED if recent else None,
             calendar=CountingCalendar([busy]),
             now=NOW,
             settings=config,

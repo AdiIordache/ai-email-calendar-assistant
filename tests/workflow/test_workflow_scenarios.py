@@ -23,8 +23,9 @@ from assistant.domain.models import (
 )
 from assistant.workflows.contracts import STATUS_QUERY, EmailWorkflowStatus
 from evals.loader import load_cases, load_context
+from evals.scenario import eval_settings
 from tests.builders import make_classification, make_draft, parse_raw
-from tests.unit.pipeline.eval_answers import eval_settings, scripted_classification
+from tests.unit.pipeline.eval_answers import scripted_classification
 
 from .harness import Run, new_run, statuses
 from .support import RoleLLM
@@ -255,6 +256,6 @@ async def test_mail_the_guardrails_call_spam_says_so_in_the_audit(
     entry = await run.handled()
 
     [moved] = entry.actions
-    assert (moved.type, moved.status) == (ActionType.MOVE_TO_SPAM, DONE)
-    assert moved.detail == "primary_label TASK -> SPAM: DMARC fail with a suspicious link"
+    assert (moved.type, moved.status, moved.detail) == (ActionType.MOVE_TO_SPAM, DONE, None)
+    assert entry.overrides == ["primary_label TASK -> SPAM: DMARC fail with a suspicious link"]
     assert entry.labels == ["SPAM"]

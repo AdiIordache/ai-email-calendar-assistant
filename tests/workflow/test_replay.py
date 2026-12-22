@@ -17,7 +17,7 @@ from temporalio.worker import Replayer
 
 from assistant.workflows.contracts import EMAIL_WORKFLOW, EmailWorkflowInput
 from assistant.workflows.email_workflow import EmailWorkflow
-from assistant.workflows.poller import PollInboxWorkflow
+from assistant.workflows.poll_workflow import PollInboxWorkflow
 
 from .record_history import HISTORY, POLL_HISTORY
 

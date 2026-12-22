@@ -411,6 +411,8 @@ class AuditEntry(BaseModel):
     block_reasons: list[str] = Field(default_factory=list)
     # Steps that used up one retry budget and were given a second one.
     retried_steps: list[str] = Field(default_factory=list)
+    # What the guardrails changed in the model's answer (``Decision.overrides``).
+    overrides: list[str] = Field(default_factory=list)
     updated_at: AwareDatetime
 
 

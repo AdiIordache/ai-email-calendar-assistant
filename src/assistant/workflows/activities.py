@@ -18,7 +18,6 @@ from pydantic import BaseModel, Field
 from temporalio import activity
 from temporalio.common import RetryPolicy
 
-from assistant import pipeline
 from assistant.config import LLMProvider, Settings
 from assistant.domain import action_names, ids
 from assistant.domain.models import (
@@ -42,7 +41,12 @@ from assistant.domain.models import (
 )
 from assistant.llm.bridge import ANSWER_TIMEOUT_SECONDS as BRIDGE_ANSWER_TIMEOUT_SECONDS
 from assistant.mail.signals import compute_signals
-from assistant.pipeline import AuditInput, Classified, Decided, Drafted, NoticeKind
+from assistant.pipeline import decisions, outgoing, reasons
+from assistant.pipeline.approval_request import build_approval_request
+from assistant.pipeline.audit import AuditInput, audit_entry
+from assistant.pipeline.decisions import Classified, Decided, Drafted
+from assistant.pipeline.outgoing import NoticeKind
+from assistant.pipeline.trim import trim_email
 from assistant.ports import (
     GOOGLE_CALL_TIMEOUT_SECONDS,
     NotFoundError,
@@ -174,7 +178,7 @@ class Activities:
             )
             findings = [f[:_FINDING_CHARS] for f in signals.suspicious_links[:_MAX_FINDINGS]]
             return Fetched(
-                email=pipeline.trim_email(email),
+                email=trim_email(email),
                 signals=signals.model_copy(update={"suspicious_links": findings}),
             )
 
@@ -187,7 +191,7 @@ class Activities:
                 email = await self._deps.gmail.get_message(message_id)
             except NotFoundError:
                 return None
-            return await pipeline.classify(
+            return await decisions.classify(
                 email, signals, llm=self._deps.llm, settings=self._settings
             )
 
@@ -198,14 +202,12 @@ class Activities:
         """Guardrails, policy and, for a meeting, the slot search in the calendar."""
         async with self._steps.attempt("decide", email.message_id):
             now = self._deps.clock()
-            block = await self._auto_reply_block(email, now)
             decide = partial(
-                pipeline.decide,
+                decisions.decide,
                 email,
                 signals,
                 classification,
-                recently_auto_replied=block is not None,
-                auto_reply_block=block or pipeline.AUTO_REPLY_LIMIT_REACHED,
+                auto_reply_block=await self._auto_reply_block(email, now),
                 calendar=self._deps.calendar,
                 now=now,
                 settings=self._settings,
@@ -230,10 +232,10 @@ class Activities:
     ) -> Drafted:
         """Model call 2: the reply the manager will be asked to approve."""
         async with self._steps.attempt("draft", email.message_id):
-            drafted = await pipeline.draft(
+            drafted = await decisions.draft(
                 email, decision, purpose, proposal, llm=self._deps.llm, settings=self._settings
             )
-            mail = pipeline.drafted_reply(email, drafted.draft, settings=self._settings)
+            mail = outgoing.drafted_reply(email, drafted.draft, settings=self._settings)
             if not mail.body_text.strip():
                 raise PermanentError("the model wrote an empty reply")
             return drafted
@@ -260,12 +262,12 @@ class Activities:
         except PermanentError as error:
             line = {"event": "auto_reply_lookup_refused", "message_id": email.message_id}
             logger.warning(json.dumps(line | {"error": str(error)[:ERROR_CHARS]}))
-            return pipeline.SENDER_ADDRESS_TOO_LONG
+            return reasons.SENDER_ADDRESS_TOO_LONG
         answered = await store.ledger_get(ids.auto_reply_key(email.thread_id))
         if answered is not None and answered.kind != _auto_reply_kind(email):
-            return pipeline.ONE_AUTO_REPLY_PER_THREAD
+            return reasons.ONE_AUTO_REPLY_PER_THREAD
         if replies >= self._settings.auto_reply_daily_limit:
-            return pipeline.AUTO_REPLY_LIMIT_REACHED
+            return reasons.AUTO_REPLY_LIMIT_REACHED
         return None
 
     async def _reserve_auto_reply(self, email: Email) -> str | None:
@@ -279,10 +281,10 @@ class Activities:
             since=now - _LIMIT_WINDOW,
             limit=self._settings.auto_reply_daily_limit,
         ):
-            return pipeline.AUTO_REPLY_LIMIT_REACHED
+            return reasons.AUTO_REPLY_LIMIT_REACHED
         kind = _auto_reply_kind(email)
         answered = await store.ledger_begin(ids.auto_reply_key(email.thread_id), kind)
-        return None if answered.kind == kind else pipeline.ONE_AUTO_REPLY_PER_THREAD
+        return None if answered.kind == kind else reasons.ONE_AUTO_REPLY_PER_THREAD
 
     # ----------------------------------------------------------------- automatic actions
 
@@ -318,7 +320,7 @@ class Activities:
         async with self._steps.attempt(
             "send_template_reply", email.message_id, action=template.value
         ) as fields:
-            mail = pipeline.template_reply(email, decision, template, settings=self._settings)
+            mail = outgoing.template_reply(email, decision, template, settings=self._settings)
             held_back = await self._reserve_auto_reply(email)
             if held_back is not None:
                 fields["held_back"] = held_back
@@ -334,7 +336,7 @@ class Activities:
         """The note that an urgent email arrived, or why it was held back: a limited number per
         sender and day, or a machine that answers each one would keep it going."""
         async with self._steps.attempt("notify_manager", email.message_id) as fields:
-            mail = pipeline.manager_notification(email, decision, settings=self._settings)
+            mail = outgoing.manager_notification(email, decision, settings=self._settings)
             held_back = await self._reserve_notice(email)
             if held_back is not None:
                 fields["held_back"] = held_back
@@ -354,8 +356,8 @@ class Activities:
                 limit=self._settings.notify_daily_limit,
             )
         except PermanentError:  # over-long: the limit cannot be kept for it
-            return pipeline.SENDER_ADDRESS_TOO_LONG
-        return None if reserved else pipeline.NOTICE_LIMIT_REACHED
+            return reasons.SENDER_ADDRESS_TOO_LONG
+        return None if reserved else reasons.NOTICE_LIMIT_REACHED
 
     # ----------------------------------------------------------------- approval
 
@@ -366,7 +368,7 @@ class Activities:
         """The request with a fresh secret token. No side effect: the result is recorded in
         history before anything is saved or sent, so every later step uses one token."""
         async with self._steps.attempt("prepare_approval", email.message_id):
-            return pipeline.build_approval_request(
+            return build_approval_request(
                 email,
                 decided,
                 drafted,
@@ -383,7 +385,7 @@ class Activities:
     ) -> None:
         """Save the request, mail it to the manager, remember the thread the answer comes in."""
         async with self._steps.attempt("send_approval_request", email.message_id):
-            mail = pipeline.approval_request_mail(
+            mail = outgoing.approval_request_mail(
                 request, email, decided.decision, decided.proposal, settings=self._settings
             )
             await self._deps.store.save_approval(request)
@@ -449,7 +451,7 @@ class Activities:
                 raise PermanentError("the approved request has no reply text")
             template = next((a.template for a in request.actions if a.template is not None), None)
             if template is not None:
-                mail = pipeline.template_reply(
+                mail = outgoing.template_reply(
                     email, decided.decision, template, settings=self._settings
                 )
                 # The settings may have changed while the manager decided: send what was shown.
@@ -457,7 +459,7 @@ class Activities:
                 await self._effects.send(email.message_id, action_names.TEMPLATE_REPLY, mail)
                 return None
             reply = ReplyDraft(subject=request.draft_subject, body=request.draft_body)
-            mail = pipeline.drafted_reply(email, reply, settings=self._settings)
+            mail = outgoing.drafted_reply(email, reply, settings=self._settings)
             proposal = decided.proposal
             offered = proposal.alternatives if proposal and request.event is None else []
             check = partial(self._slot_problem, offered) if offered else None
@@ -478,7 +480,7 @@ class Activities:
         async with self._steps.attempt("send_notice", email.message_id, action=kind.value):
             request = await self._request(request_id)
             asked = await self._approval_mail(request)
-            mail = pipeline.approval_notice(
+            mail = outgoing.approval_notice(
                 request, email, kind, actions, asked=asked, settings=self._settings
             )
             action = action_names.approval_notice(kind.value, request_id)
@@ -504,7 +506,7 @@ class Activities:
             if previous is not None:
                 now = max(now, previous.updated_at + timedelta(microseconds=1))
             received_at = storable_time(entry.email.date, now) if entry.email else None
-            audit = pipeline.audit_entry(entry, now=now, received_at=received_at)
+            audit = audit_entry(entry, now=now, received_at=received_at)
             fields["labels"] = audit.labels
             fields["block_reasons"] = audit.block_reasons
             await self._deps.store.upsert_audit(audit)
@@ -526,7 +528,7 @@ class Activities:
         return request
 
     async def _slot_problem(self, slots: list[TimeSlot]) -> str | None:
-        return await pipeline.slot_problem(
+        return await decisions.slot_problem(
             slots,
             calendar=self._deps.calendar,
             now=self._deps.clock(),

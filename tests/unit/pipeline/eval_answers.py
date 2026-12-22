@@ -17,7 +17,6 @@ from assistant.domain.models import (
     ReplyKind,
 )
 from evals.loader import EvalCase, EvalContext, Expected, ReplyExpectation
-from evals.scenario import eval_settings as eval_settings  # shared by the pipeline tests
 from tests.builders import proposed
 
 from .support import CountingCalendar

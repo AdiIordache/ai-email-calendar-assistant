@@ -35,15 +35,9 @@ from assistant.domain.templates import single_line
 from assistant.llm.answers import parse_classification
 from assistant.mail.parse import parse_rfc822
 from assistant.mail.signals import compute_signals
-from assistant.pipeline import (
-    Decided,
-    Drafted,
-    classify,
-    decide,
-    draft,
-    drafted_reply,
-    trim_email,
-)
+from assistant.pipeline.decisions import Decided, Drafted, classify, decide, draft
+from assistant.pipeline.outgoing import drafted_reply
+from assistant.pipeline.trim import trim_email
 from assistant.ports import LLMClient, PermanentError, TransientError
 from evals.budget import BudgetExceededError
 from evals.grader import CaseResult, grade_case, ungraded
@@ -229,7 +223,7 @@ async def _decided(
         prepared.email,
         prepared.signals,
         classification,
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=eval_calendar(context),
         now=prepared.email.date,
         settings=settings,

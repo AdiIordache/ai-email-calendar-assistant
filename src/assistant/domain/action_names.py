@@ -30,7 +30,7 @@ def approval_request(request_id: str) -> str:
 
 
 def approval_notice(kind: str, request_id: str) -> str:
-    """A later mail about the request; ``kind`` is a ``pipeline.NoticeKind``."""
+    """A later mail about the request; ``kind`` is a ``pipeline.outgoing.NoticeKind``."""
     return f"{kind}:{request_id}"
 
 

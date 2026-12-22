@@ -12,7 +12,8 @@ PostgreSQL and Temporal, so a worker can be stopped, replaced or multiplied at a
 | `src/assistant/worker/schedule.py` | the poll schedule |
 | `src/assistant/worker/metrics.py`, `metrics_server.py` | the metrics, and the endpoint that serves them |
 | `src/assistant/worker/check.py` | `--check` |
-| `src/assistant/workflows/poller.py` | one poll: list the new messages, route each one, move the cursor |
+| `src/assistant/workflows/poll_workflow.py` | one poll: the order of its steps, and what a failure means for the cursor |
+| `src/assistant/workflows/poller.py` | the steps of a poll: list the new messages, route each one, move the cursor |
 | `src/assistant/workflows/routing.py` | what a message is: a new email, an answer to an approval request, or nothing |
 | `src/assistant/logging_setup.py` | JSON log lines, and what is removed from them |
 

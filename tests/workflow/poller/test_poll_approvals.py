@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from temporalio.testing import WorkflowEnvironment
@@ -121,6 +122,41 @@ async def test_at_most_three_questions_are_asked(temporal: WorkflowEnvironment) 
         await inbox.finished(message_id)
 
     assert len(inbox.world.calendar.created) == 1
+
+
+async def test_the_mails_about_an_answer_are_worded_by_code_and_answer_it_in_its_thread(
+    temporal: WorkflowEnvironment,
+) -> None:
+    async with asked_inbox(temporal) as (inbox, message_id):
+        request = await inbox.request()
+        unclear = await inbox.manager_replies("Which room is it?")
+        await inbox.poll()
+        await inbox.manager_replies("REJECT")
+        await inbox.poll()
+        await inbox.finished(message_id)
+        late = await inbox.manager_replies("APPROVE")
+        await inbox.poll()
+        [asked, *_] = inbox.gmail.sent_to(inbox.settings.manager_address)
+        answered = [await inbox.gmail.get_message(reply) for reply in (unclear, late)]
+
+    expires = request.expires_at.astimezone(ZoneInfo(inbox.settings.manager_timezone))
+    question, notice = notices(inbox)
+    assert question.body_text == (
+        "I could not read your answer, so nothing was done yet.\n"
+        "Reply with only APPROVE or only REJECT on the first line.\n"
+        f"The request expires on {expires:%Y-%m-%d %H:%M %Z}."
+    )
+    assert notice.body_text == (
+        "This approval request was already rejected when your answer arrived.\n"
+        "Your answer changed nothing. If something still has to be done, "
+        "please handle the email yourself."
+    )
+    for mail, reply in zip((question, notice), answered, strict=True):
+        assert mail.subject == f"Re: {asked.subject}"
+        assert mail.thread_id == request.approval_thread_id
+        assert mail.in_reply_to == reply.rfc822_message_id
+        assert mail.references == [reply.rfc822_message_id]
+        assert mail.auto_submitted
 
 
 async def test_a_question_whose_answer_was_lost_is_not_sent_twice(

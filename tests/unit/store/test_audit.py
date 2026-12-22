@@ -12,7 +12,7 @@ from tests.unit.store.builders import BERLIN, NOW, audit_entry
 
 
 async def test_a_saved_entry_reads_back_equal(store: Store) -> None:
-    entry = audit_entry(error="calendar unavailable", urgent=True)
+    entry = audit_entry(error="calendar unavailable", urgent=True, overrides=["urgent cleared"])
 
     await store.upsert_audit(entry)
 

@@ -92,7 +92,17 @@ async def test_audit_columns_are_not_repeated_in_the_payload(
         "error",
         "block_reasons",
         "retried_steps",
+        "overrides",
     }
+
+
+async def test_an_audit_entry_stored_before_overrides_were_recorded_still_loads(
+    postgres_store: PostgresStore, migrated_dsn: str
+) -> None:
+    await postgres_store.upsert_audit(audit_entry(overrides=["urgent cleared"]))
+    await execute(migrated_dsn, "UPDATE audit SET payload = payload - 'overrides'")
+
+    assert await postgres_store.get_audit("msg-1") == audit_entry()
 
 
 async def test_a_stored_request_that_no_longer_validates_is_a_permanent_error(

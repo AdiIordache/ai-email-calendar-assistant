@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime, time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from assistant.domain.calendar_names import MONTH_NAMES, WEEKDAY_NAMES
 from assistant.domain.models import (
     Classification,
     Decision,
@@ -24,7 +25,6 @@ from assistant.domain.models import (
     SlotProposal,
     TimeSlot,
 )
-from assistant.domain.weekdays import WEEKDAY_NAMES
 from assistant.llm.quotes import split_quoted
 from assistant.llm.schema import strict_json_schema
 from assistant.llm.untrusted import (
@@ -263,20 +263,6 @@ have received the message and will handle it. Commit to nothing on its content o
 """
 
 _WEEKDAYS_DE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
-_MONTHS_EN = (
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-)
 _MONTHS_DE = (
     "Januar",
     "Februar",
@@ -499,7 +485,7 @@ def _format_day(moment: datetime, *, german: bool) -> str:
     if german:
         weekday, month = _WEEKDAYS_DE[moment.weekday()], _MONTHS_DE[moment.month - 1]
         return f"{weekday}, {moment.day}. {month} {moment.year}"
-    weekday, month = WEEKDAY_NAMES[moment.weekday()], _MONTHS_EN[moment.month - 1]
+    weekday, month = WEEKDAY_NAMES[moment.weekday()], MONTH_NAMES[moment.month - 1]
     return f"{weekday}, {moment.day} {month} {moment.year}"
 
 

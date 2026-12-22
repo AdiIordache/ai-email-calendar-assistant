@@ -22,11 +22,12 @@ from assistant.domain.models import (
     SlotStatus,
     TemplateId,
 )
-from assistant.pipeline import Decided, classify, decide
+from assistant.pipeline.decisions import Decided, classify, decide
 from evals.loader import load_cases, load_context
+from evals.scenario import eval_settings
 from tests.builders import answer, parse_raw
 
-from .eval_answers import eval_calendar, eval_settings, scripted_classification
+from .eval_answers import eval_calendar, scripted_classification
 from .support import CountingCalendar, ScriptedLLM, signals_for
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -49,7 +50,7 @@ async def _scenario(case_id: str) -> tuple[Decided, CountingCalendar]:
         email,
         signals,
         classified.classification,
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=calendar,
         now=email.date,
         settings=SETTINGS,

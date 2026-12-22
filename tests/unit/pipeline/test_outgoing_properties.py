@@ -21,11 +21,10 @@ from assistant.domain.models import (
     TimeSlot,
 )
 from assistant.domain.policy import build_plan
-from assistant.pipeline import (
-    Decided,
-    Drafted,
+from assistant.pipeline.approval_request import build_approval_request
+from assistant.pipeline.decisions import Decided, Drafted
+from assistant.pipeline.outgoing import (
     approval_request_mail,
-    build_approval_request,
     drafted_reply,
     manager_notification,
     template_reply,

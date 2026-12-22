@@ -38,7 +38,8 @@ from assistant.worker.settings import load_settings
 from assistant.workflows.activities import Activities
 from assistant.workflows.deps import Deps
 from assistant.workflows.email_workflow import EmailWorkflow
-from assistant.workflows.poller import PollerActivities, PollInboxWorkflow
+from assistant.workflows.poll_workflow import PollInboxWorkflow
+from assistant.workflows.poller import PollerActivities
 
 logger = logging.getLogger("assistant.worker")  # the name the log lines carry
 

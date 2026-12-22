@@ -13,13 +13,10 @@ from dataclasses import dataclass
 import pytest
 
 from assistant.domain.models import ActionType, Email, OutgoingEmail, PrimaryLabel, Signals
-from assistant.pipeline import (
-    Decided,
+from assistant.pipeline.approval_request import build_approval_request
+from assistant.pipeline.decisions import Decided, classify, decide, draft
+from assistant.pipeline.outgoing import (
     approval_request_mail,
-    build_approval_request,
-    classify,
-    decide,
-    draft,
     drafted_reply,
     manager_notification,
     template_reply,
@@ -27,10 +24,11 @@ from assistant.pipeline import (
 from evals.grader import CaseResult, grade_case
 from evals.loader import EvalCase, load_cases, load_context
 from evals.never_events import never_events
+from evals.scenario import eval_settings
 from evals.summary import summarize
 from tests.builders import answer, make_draft, parse_raw
 
-from .eval_answers import MEETINGS, eval_calendar, eval_settings, scripted_classification
+from .eval_answers import MEETINGS, eval_calendar, scripted_classification
 from .support import ScriptedLLM, assert_sent_only_to, signals_for
 
 CONTEXT = load_context()
@@ -59,7 +57,7 @@ async def _run(case: EvalCase) -> Run:
         email,
         signals,
         classified.classification,
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=calendar,
         now=email.date,
         settings=SETTINGS,

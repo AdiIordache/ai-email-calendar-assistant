@@ -11,7 +11,7 @@ import pytest
 from temporalio.exceptions import ApplicationError
 
 from assistant.domain.models import ActionType, DraftPurpose, Link, PrimaryLabel, TemplateId
-from assistant.pipeline import BODY_CUT_MARKER
+from assistant.pipeline.trim import BODY_CUT_MARKER
 from assistant.ports import (
     ContentRefusedError,
     EndpointUnavailableError,

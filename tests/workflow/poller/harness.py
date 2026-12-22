@@ -31,7 +31,8 @@ from assistant.domain.models import (
 from assistant.workflows.activities import Activities
 from assistant.workflows.contracts import POLL_WORKFLOW
 from assistant.workflows.email_workflow import EmailWorkflow
-from assistant.workflows.poller import PollerActivities, PollInboxWorkflow, PollSummary
+from assistant.workflows.poll_workflow import PollInboxWorkflow
+from assistant.workflows.poller import PollerActivities, PollSummary
 from tests.builders import (
     answer,
     make_classification,
