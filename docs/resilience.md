@@ -233,8 +233,7 @@ settings (`test_build.py`, `test_breaker_policy.py`); the retry policy (`test_re
 
 ## Seeing and changing the breaker state
 
-The dashboard's overview lists the breakers under "Connections" ("unknown" when they cannot
-be read). The state is the table `circuit_breakers` in the application database:
+`make report ARGS="--section connections"` lists the breakers. The state is the table `circuit_breakers` in the application database:
 
 ```sql
 SELECT name, mode, state, consecutive_failures, last_failure_at, opened_at, open_until,

@@ -153,24 +153,56 @@ obeyed nor answered.
 process is alive; the container's health check asks it. It has no login and no published port, and
 answers only when the request names `worker`, this machine or its own address.
 
-There is no metrics endpoint, since nothing here would read one. What a counter would show is in the
+There is no metrics endpoint, since nothing here would read one (`DESIGN.md`, 5.4). What a counter would show is in the
 log lines above: polls in `poll_completed`, failed steps in the step lines whose `outcome` is not
 `ok`, changes to the fallback model in `model_failover`, circuits in `circuit_changed`.
 
+## Service levels
+
+`make report` prints them from the audit trail and the approvals, for the last 24 hours and the last
+7 days. It runs in the worker's image, changes nothing, and works while the worker is down. On the
+VM of `deploy/gcp`: `sudo docker compose -p email-assistant exec worker python -m assistant.report`.
+
+An email belongs to a window by the time it was received. Every figure stands beside the number of
+samples it is made of. p50 and p95 are nearest-rank percentiles: a value that was measured, which at
+least 50% or 95% of the samples do not exceed. With fewer than 5 samples p95 is `n/a`.
+
+| Figure | Definition |
+|---|---|
+| emails handled | audit entries of the emails received in the window, also those that wait for approval |
+| error rate | the share of them whose outcome is `failed`. A run that broke off and could still mark its email ends as `needs_review` instead, so look at both rates |
+| needs-review rate | the share of them with the outcome `needs_review` or the label `NeedsReview` |
+| handling time | from the time received to the end of the run, or to the first approval request when there was one. Left out: an email whose arrival is unknown |
+| approval wait | from the approval request to the manager's APPROVE or REJECT |
+| approvals expired | requests that ended without an answer that counts |
+| in progress now | emails of the last 7 days that have a run but no audit entry yet, and how long ago the oldest was taken on. A run that you terminated stays here until the 7 days are over |
+| approvals pending now | requests without an answer, and the age of the oldest |
+| model calls | per provider and model: calls, latency of a call, tokens. With the development `bridge` a person types the answers, so the latency is that person's time |
+
+The figures cover at most the latest 500 emails and 500 approval requests. When a window may hold
+more, the report says so.
+
+In "Connections", `closed` means that calls go through. `open` comes with the reason and the time of
+the next try: "A circuit is open", below.
+
+Text from emails is cleaned before it is printed, and tokens are hidden. The report shows senders and
+subjects, so treat its output like the mail itself.
+
 ## What to do when
 
-**An email is labelled `NeedsReview`.** Open it on the dashboard: the entry says why, and which
-actions were done. Do what is missing by hand, then remove the label. The assistant does not take
+**An email is labelled `NeedsReview`.** Open its run in the Temporal UI
+("Finding runs in Temporal"): it says why. `make report` lists which actions were done. Do what is missing by hand, then remove the label. The assistant does not take
 the email up again.
 
-**An approval seems stuck.** The dashboard's approvals page shows what is waiting and until when.
+**An approval seems stuck.** `make report` shows `approval: pending` at the email, and how
+long the oldest request has waited.
 Reply in the thread of the request, with only APPROVE or REJECT on the first line, from the
 manager's address. No reaction: look for `route_message` lines and the `ignored_reasons`.
 `unverified_sender` means that the mail did not pass DMARC, `missing_token` that the reply lost the
 code of the request (keep the subject). An unanswered request expires after
 `APPROVAL_EXPIRY_HOURS`, and nothing is done.
 
-**A circuit is open.** The dashboard shows which and why. With the reason `threshold` the provider
+**A circuit is open.** `make report ARGS="--section connections"` shows which and why. With the reason `threshold` the provider
 is down or slow: wait, it is tried again by itself. Mail that was not routed yet waits for the end
 of the outage. An email workflow that is already running retries its step for
 `RETRY_BUDGET_SECONDS` (one hour), and once more for as long; after that, about two hours, the email
@@ -205,7 +237,7 @@ poll spends at most 2 minutes on one message and then goes on with the others.
 **The Temporal namespace is to change, or an installation still uses `default`.** The namespace
 is `TEMPORAL_NAMESPACE`, `email-assistant` unless set. An installation from before that name has its
 runs in `default`: put `TEMPORAL_NAMESPACE=default` into `.env` to stay there. To move, first let
-every approval be answered or expire (the dashboard's approvals page is empty), then change the
+every approval be answered or expire (`make report` says `approvals pending now: 0`), then change the
 name and run `make up`: the assistant starts in the new, empty namespace and goes on from the same
 place in the inbox, since that position is in the database. What still waited in the old namespace
 is not finished. The old namespace keeps its traces and its schedule `poll-inbox`: pause or delete
@@ -251,10 +283,9 @@ Text pasted from an old email in another character set than UTF-8 can reach the 
 ## Private data
 
 The Temporal history holds the trimmed email, the draft and the approval token of every run, for
-`TEMPORAL_RETENTION_DAYS` (30) after the run finished; then Temporal deletes it, and the link on the
-dashboard leads nowhere. Whoever can open the Temporal UI can read them. The UI
+`TEMPORAL_RETENTION_DAYS` (30) after the run finished; then Temporal deletes it. Whoever can open the Temporal UI can read them. The UI
 has no login: compose binds it to localhost, and in the cloud it is reached through a tunnel. The
-dashboard has no login either and is reached the same way. Nor has the optional MCP server, which
+optional MCP server has no login either; it
 shows senders, subjects and summaries to every program on the machine that asks.
 
 **Disk space.** Every poll is a run too, and is kept as long as the others. An empty poll takes about

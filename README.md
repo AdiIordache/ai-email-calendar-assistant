@@ -24,14 +24,15 @@ make up                   # builds, checks the configuration, starts everything,
 make stack-check          # optional: tests the running stack end to end, changes nothing
 ```
 
-`make up` ends with the two addresses to open:
+Then send an email to the inbox. It is handled within about a minute.
 
-| Page | Address | What it shows |
-|---|---|---|
-| Dashboard | http://localhost:8000 | every processed email with its label, actions and outcome; pending approvals; failures; connections |
-| Temporal UI | http://localhost:8080 | the step-by-step trace of each email's workflow |
+**See what happened:**
 
-Then send an email to the inbox. It shows up on the dashboard within about a minute.
+- **The Temporal UI**, http://localhost:8080 (`make up` prints the address): one run per email, step by
+  step. "Finding runs in Temporal" in [docs/operations.md](docs/operations.md) tells how to find one.
+- **`make report`** prints in the terminal what Temporal cannot compute: the recent emails with label,
+  actions and outcome; the service levels (error rate, handling time, approval wait, model latency);
+  and the state of the connections. `make report ARGS="--json"` prints the same for a program.
 
 The full guide, including the Google Cloud setup, ports, scaling and troubleshooting, is
 [docs/running.md](docs/running.md).
@@ -69,8 +70,8 @@ no reply and no calendar event, not even one the manager could approve. A meetin
 urgent internal email among them is marked `NeedsReview` instead.
 
 Every email also gets one structured audit entry: label, actions, outcome, the reasons a reply
-was held back, what the guardrails changed, model usage and any error. It is stored in PostgreSQL
-and shown on the dashboard. The log gets a shorter JSON line: ids, labels, actions, outcome and the
+was held back, what the guardrails changed, model usage and any error. It is stored in PostgreSQL;
+`make report` lists the latest ones. The log gets a shorter JSON line: ids, labels, actions, outcome and the
 reasons, without sender or subject.
 
 ### Approval by email
@@ -109,7 +110,7 @@ flowchart LR
   S2 --- LLM[(Model provider)]
   S6 --- Cal[(Google Calendar)]
   S7 --- PG[(PostgreSQL)]
-  Dashboard --- PG
+  Report[make report] --- PG
   WF --- Temporal[(Temporal + UI)]
 ```
 
@@ -120,7 +121,7 @@ flowchart LR
 | Storage | PostgreSQL, one container shared with Temporal | Audit trail, action ledger, approvals, circuit breaker state; uniqueness constraints give exactly-once directly |
 | Model access | One small interface with adapters for Anthropic, OpenAI and Azure OpenAI | Swapping the provider is a change of three environment variables |
 | Mail and calendar | Gmail API (polling) and Google Calendar API | Polling needs no public address; push delivery is the growth path |
-| Dashboard | FastAPI, server-rendered, read-only | Light, no build step, nothing to approve by click |
+| What an operator sees | The Temporal UI, and `make report` in the terminal | One page for every agent that runs on Temporal; no web page of our own to run or protect |
 
 The reasoning behind each choice is in [DESIGN.md](DESIGN.md).
 
@@ -232,7 +233,7 @@ email you paste. `get_status` cannot tell when the inbox was last read; the work
 
 **Its results quote strangers.** Sender, subject and summary come from emails. They are cleaned,
 cut and marked as untrusted, but the client's model still reads them. Bodies, drafts and approval
-tokens are never returned. Like the dashboard it has no login and is bound to localhost.
+tokens are never returned. Like the Temporal UI it has no login and is bound to localhost.
 
 **Not verified:** `triage_email` was tested with scripted model answers only, never with a real model
 call, and the server only with the client of the official SDK, over HTTP and stdio, never with a
@@ -246,12 +247,12 @@ passwords in `.env`, then:
 
 ```bash
 make deploy     # creates everything, or rolls out the last commit; the database is kept
-make tunnel     # the dashboard and the Temporal UI on localhost, until Ctrl-C
+make tunnel     # the Temporal UI on localhost, until Ctrl-C
 make destroy    # removes everything, the database included (asks first)
 ```
 
 - **Nothing is reachable from the internet.** The only firewall rule lets Google's Identity-Aware
-  Proxy open SSH; the two pages are reached through that tunnel.
+  Proxy open SSH; the Temporal UI is reached through that tunnel.
 - **Secrets stay out of Terraform and the image.** `.env` is stored in Secret Manager and read by
   the VM at start.
 - **Logs and an alert.** Container logs go to Cloud Logging, and an alert fires when the worker
@@ -330,7 +331,7 @@ setting where one is named:
   meeting is handled as a new request: the manager sees the proposal and decides.
 - **One host.** The stack runs on one machine without high availability. The growth path is a
   managed Temporal, a managed PostgreSQL and Gmail push delivery.
-- **The dashboard, the Temporal UI and the optional MCP server have no login.** They are bound to
+- **The Temporal UI and the optional MCP server have no login.** They are bound to
   localhost. The Temporal history holds the trimmed email text, drafts and approval tokens,
   unencrypted, for `TEMPORAL_RETENTION_DAYS` after a run finished; whoever can read the database or
   the Temporal UI can read them.
@@ -365,8 +366,8 @@ setting where one is named:
 
 ## Deliberately not built
 
-An agent loop or multi-agent framework, retrieval or a vector store, approval buttons in the
-dashboard, attachment parsing, Gmail push delivery, Kubernetes, and a separate model-tracing
+An agent loop or multi-agent framework, retrieval or a vector store, a web page of its own with
+approval buttons, attachment parsing, Gmail push delivery, Kubernetes, and a separate model-tracing
 stack. Each would add moving parts without helping the scenarios in the task.
 
 ## Repository
@@ -383,9 +384,9 @@ stack. Each would add moving parts without helping the scenarios in the task.
 | `src/assistant/store/` | PostgreSQL store and migrations |
 | `src/assistant/pipeline/` | from a parsed email to a decision, the mails, the approval request, the audit entry |
 | `src/assistant/workflows/` | the email workflow, the poller, routing, activities |
-| `src/assistant/dashboard/` | the read-only dashboard |
+| `src/assistant/report/` | `make report`: recent emails, service levels, connections |
 | `src/assistant/mcp_server/` | the optional, read-only MCP server |
-| `src/assistant/monitoring/` | what the dashboard and the worker both show: totals, metrics |
+| `src/assistant/monitoring/` | totals, service levels, and the cleaning of text that is shown |
 | `src/assistant/resilience/` | circuit breakers, model failover, the retry policy |
 | `src/assistant/worker/` | the worker process |
 | `src/assistant/*.py` | the settings, the interfaces to the outside (`ports.py`), logging, small shared helpers |

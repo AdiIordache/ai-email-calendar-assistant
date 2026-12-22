@@ -170,7 +170,7 @@ Defaults; the variables are described in `docs/resilience.md`.
 
 The budget includes time in which no worker is running. A step that runs out of time or attempts
 therefore gets one fresh budget, once: a stop or an outage of up to about two hours does not send the
-mail to manual review. The audit entry (`retried_steps`) and the dashboard name the steps that needed
+mail to manual review. The audit entry (`retried_steps`) names the steps that needed
 it. Errors that are not retried get no second budget. Waiting for an approval has no such limit.
 
 An attempt that runs into its time limit is cancelled inside the worker about 5 s later.
@@ -220,12 +220,10 @@ not be confirmed: after a timeout the mail may still have gone out.
 `block_reasons` says why a reply or booking that was due was held back ("bulk mail", "automatic reply
 limit reached", "one automatic reply per thread", "urgent notice limit reached", "no urgent notice
 for automatic mail", "the approved time is no longer free", ...). The
-phrases are fixed in `assistant.pipeline.reasons`, never text from the mail or a provider. The dashboard shows
-them as "Held back because". It is empty when nothing was held back.
+phrases are fixed in `assistant.pipeline.reasons`, never text from the mail or a provider. It is empty when nothing was held back.
 
 `overrides` says what the guardrails changed in the model's answer, for example "primary_label TASK ->
-SPAM: DMARC fail with a suspicious link". The dashboard shows it as "Changed by the guardrails". It is
-empty when they changed nothing.
+SPAM: DMARC fail with a suspicious link". It is empty when they changed nothing.
 
 ## What an operator sees in the Temporal UI
 
@@ -235,8 +233,8 @@ empty when they changed nothing.
 - **Retrying during an outage:** status Running with one pending activity; its attempt number, last
   failure and next retry time are under "Pending Activities".
 - **Failed email:** status **Completed**, not Failed. Result: `needs_review` or `failed`. The failed
-  activity is red in the history, followed by `mark_needs_review` and `write_audit`. Find
-  these runs in the dashboard, by outcome.
+  activity is red in the history, followed by `mark_needs_review` and `write_audit`. How to find
+  these runs: `docs/operations.md`, "Finding runs in Temporal"; `make report` lists the latest.
 - **Status Failed or a repeating "workflow task failed":** a bug in the workflow code or a change
   that does not fit running workflows (see below).
 
