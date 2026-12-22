@@ -95,6 +95,15 @@ MAY_IMPORT: dict[str, set[str]] = {
         "workflows.side_effects",
         "workflows.steps",
     },
+    "workflows.approval_steps": {
+        "domain",
+        "pipeline.approval_request",
+        "pipeline.decisions",
+        "pipeline.outgoing",
+        "ports",
+        "workflows.side_effects",
+        "workflows.steps",
+    },
     "workflows.email_workflow": {
         "domain",
         "pipeline.audit",
@@ -102,6 +111,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "pipeline.outgoing",
         "pipeline.reasons",
         "workflows.activities",
+        "workflows.approval_steps",
         "workflows.contracts",
         "workflows.steps",
     },
@@ -166,6 +176,7 @@ EXCEPTIONS: dict[tuple[str, str], str] = {
         "step is computed"
     ),
     ("workflows.activities", "workflows.deps"): "for type checking only: Deps is passed in",
+    ("workflows.approval_steps", "workflows.deps"): "for type checking only: Deps is passed in",
     ("workflows.poller", "workflows.deps"): "for type checking only: Deps is passed in",
 }
 

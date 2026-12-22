@@ -36,6 +36,7 @@ from assistant.worker.metrics_server import http_server, metrics_app
 from assistant.worker.schedule import ensure_schedule
 from assistant.worker.settings import WEAK_VALUE_HINT, load_settings
 from assistant.workflows.activities import Activities
+from assistant.workflows.approval_steps import ApprovalActivities
 from assistant.workflows.deps import Deps
 from assistant.workflows.email_workflow import EmailWorkflow
 from assistant.workflows.poll_workflow import PollInboxWorkflow
@@ -143,6 +144,7 @@ async def serve(
         workflows=[EmailWorkflow, PollInboxWorkflow],
         activities=[
             *Activities(deps).all(),
+            *ApprovalActivities(deps).all(),
             *PollerActivities(deps, on_poll=counters.polled).all(),
         ],
         interceptors=[CountFailures(counters)],

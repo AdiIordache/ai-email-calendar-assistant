@@ -34,6 +34,12 @@ def auto_reply_key(thread_id: str) -> str:
     return f"thread:{thread_id}:auto_reply"
 
 
+def calendar_lock(calendar_id: str) -> str:
+    """The name of the lock on a calendar, held across all workers from the look at it to the
+    insert or the hold."""
+    return f"calendar:{calendar_id}"
+
+
 def outgoing_message_id(source_message_id: str, action: str, domain: str) -> str:
     """A deterministic id, in RFC 5322 Message-ID form, for the mail an action sends.
 

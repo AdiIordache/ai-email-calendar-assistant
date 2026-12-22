@@ -47,6 +47,7 @@ with workflow.unsafe.imports_passed_through():
         Fetched,
         RunOptions,
     )
+    from assistant.workflows.approval_steps import ApprovalActivities
     from assistant.workflows.contracts import (
         APPROVAL_SIGNAL,
         EMAIL_WORKFLOW,
@@ -172,12 +173,16 @@ class EmailWorkflow:
         gated actions only if the recorded status is approved."""
         drafted = await self._draft(fetched, decided)
         self._request = await self._io(
-            Activities.prepare_approval, fetched.email, decided, drafted, str(workflow.uuid4())
+            ApprovalActivities.prepare_approval,
+            fetched.email,
+            decided,
+            drafted,
+            str(workflow.uuid4()),
         )
         request = self._request
         # Deadlines count from here on this clock, whatever the worker's clock says.
         prepared_at = workflow.now()
-        await self._io(Activities.send_approval_request, request, fetched.email, decided)
+        await self._io(ApprovalActivities.send_approval_request, request, fetched.email, decided)
         self._stage = "awaiting_approval"
         self._mark_gated(ActionStatus.PENDING_APPROVAL)
         # The request is out: an audit entry that cannot be written must not lose the answer.
@@ -199,7 +204,7 @@ class EmailWorkflow:
         self._status = wanted
         # The store's answer is the one that counts: a decision is recorded once.
         self._status = await self._io(
-            Activities.record_decision, request.request_id, wanted, decided_at
+            ApprovalActivities.record_decision, request.request_id, wanted, decided_at
         )
         self._mark_gated(ActionStatus(self._status.value))
         if self._status is ApprovalStatus.APPROVED:
@@ -235,7 +240,7 @@ class EmailWorkflow:
                 await self._perform(index, self._reply(request, fetched, decided))
 
     async def _book(self, request: ApprovalRequest) -> None:
-        booking = await self._io(Activities.book_event, request.request_id)
+        booking = await self._io(ApprovalActivities.book_event, request.request_id)
         if not booking.booked:
             self._failure_notice = NoticeKind.SLOT_TAKEN
             self._held_back.append(APPROVED_TIME_TAKEN)
@@ -243,7 +248,7 @@ class EmailWorkflow:
 
     async def _reply(self, request: ApprovalRequest, fetched: Fetched, decided: Decided) -> None:
         problem = await self._io(
-            Activities.send_approved_reply, request.request_id, fetched.email, decided
+            ApprovalActivities.send_approved_reply, request.request_id, fetched.email, decided
         )
         if problem is not None:
             self._failure_notice = NoticeKind.OFFER_OUTDATED
@@ -281,7 +286,9 @@ class EmailWorkflow:
     async def _notice(self, request: ApprovalRequest, kind: NoticeKind) -> None:
         assert self._fetched is not None
         gated = [r for r in self._records if r.mode is ApprovalMode.APPROVAL]
-        await self._io(Activities.send_notice, request.request_id, self._fetched.email, kind, gated)
+        await self._io(
+            ApprovalActivities.send_notice, request.request_id, self._fetched.email, kind, gated
+        )
 
     # ----------------------------------------------------------------- endings
 
@@ -305,7 +312,7 @@ class EmailWorkflow:
             # Nobody waits for this answer any more. The request may have reached the manager,
             # even when the step that mails it failed, so closing it is not enough.
             closed = self._io(
-                Activities.record_decision,
+                ApprovalActivities.record_decision,
                 request.request_id,
                 ApprovalStatus.EXPIRED,
                 workflow.now(),

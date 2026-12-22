@@ -10,7 +10,7 @@ import pytest
 
 from assistant.domain.models import ApprovalStatus, BusyEvent, SlotStatus
 from assistant.pipeline.decisions import Decided, Drafted
-from assistant.workflows.activities import Activities, Booking
+from assistant.workflows.approval_steps import Booking
 from tests.builders import (
     make_classification,
     make_draft,
@@ -20,7 +20,7 @@ from tests.builders import (
     usage,
 )
 
-from .support import ObservedCalendar, World
+from .support import EmailActivities, ObservedCalendar, World
 
 MEETING = make_classification(
     primary_label="MEETING_REQUEST",
@@ -37,7 +37,7 @@ class SlowCalendar(ObservedCalendar):
         return found
 
 
-async def book_both(world: World, first: Activities, second: Activities) -> list[Booking]:
+async def book_both(world: World, first: EmailActivities, second: EmailActivities) -> list[Booking]:
     """Two senders asked for the same time, and the manager approved both at once."""
     run = world.env.run
     for name in ("one", "two"):
@@ -71,7 +71,7 @@ async def test_two_approvals_for_one_time_book_it_once() -> None:
 async def test_two_workers_book_one_time_once() -> None:
     world = slow_world()
 
-    await book_both(world, world.activities, Activities(world.deps))
+    await book_both(world, world.activities, EmailActivities(world.deps))
 
     assert len(world.calendar.created) == 1
 

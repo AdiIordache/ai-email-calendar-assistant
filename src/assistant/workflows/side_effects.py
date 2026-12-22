@@ -3,6 +3,9 @@
 Temporal may run a step again after a crash or a timeout. So each effect has a ledger row: the
 intent before the call, the result after it. What a new attempt finds there decides what it
 does (docs/workflow.md, "Nothing happens twice").
+
+The third effect, the calendar event, has its own ledger code in ``ApprovalActivities.book_event``
+(``workflows.approval_steps``), under the calendar lock.
 """
 
 from __future__ import annotations

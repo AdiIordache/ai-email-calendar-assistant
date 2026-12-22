@@ -8,7 +8,7 @@ Every module of the assistant and its evals, in the order to read them. The firs
 - Which actions a label causes, and which of them wait for approval: `build_plan` in `src/assistant/domain/policy.py`.
 - Whether a message is a new email, an answer from the manager, or nothing: `route` in `src/assistant/workflows/routing.py`.
 - Whether an answer really is the manager's APPROVE: `is_authentic_manager_reply`, `contains_token` and `parse_verdict` in `src/assistant/domain/approval.py`.
-- Whether a mail may be sent now or already went out: `SideEffects.send` in `src/assistant/workflows/side_effects.py`; for a booking, `book_event` in `src/assistant/workflows/activities.py`.
+- Whether a mail may be sent now or already went out: `SideEffects.send` in `src/assistant/workflows/side_effects.py`; for a booking, `book_event` in `src/assistant/workflows/approval_steps.py`.
 - When calls to a failing service stop and start again: `admit`, `succeeded` and `failed` in `src/assistant/resilience/rules.py`.
 
 **Who may import whom.** The rules (`domain`, `mail`, `scheduling`, `pipeline`) do no I/O themselves and know the outside only through the interfaces in `ports.py`. The adapters (`google`, `llm`, `store`) implement those interfaces and do not import each other. Only `wiring.py`, `workflows/deps.py`, `worker` and `dashboard/app.py` choose an adapter and connect it; `tests/unit/test_layering.py` holds the full table and fails on any other import.
@@ -43,7 +43,8 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | Module | Its job |
 |---|---|
 | `src/assistant/workflows/email_workflow.py` | one email from start to end: the order of the steps, the wait for the manager, the endings |
-| `src/assistant/workflows/activities.py` | the steps of that workflow |
+| `src/assistant/workflows/activities.py` | the steps of that workflow, except an approval |
+| `src/assistant/workflows/approval_steps.py` | the steps of an approval: ask, record the answer, book and reply, tell the manager |
 | `src/assistant/workflows/side_effects.py` | sends mail and changes labels once, with the ledger |
 | `src/assistant/workflows/steps.py` | the log line around every step, and which errors are retried |
 | `src/assistant/workflows/poll_workflow.py` | one poll of the inbox: the order of its steps |

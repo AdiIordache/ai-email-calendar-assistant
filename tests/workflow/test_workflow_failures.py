@@ -28,11 +28,10 @@ from assistant.resilience.failover import FailoverLLM
 from assistant.resilience.guarded import GuardedGmail, GuardedLLM
 from assistant.resilience.rules import BreakerPolicy
 from assistant.store.breakers import MemoryBreakerStore
-from assistant.workflows.activities import Activities
 from tests.builders import RECEIVED_AT, make_classification, make_draft
 
 from .harness import Run, new_run, statuses
-from .support import SENDER, RoleLLM
+from .support import SENDER, EmailActivities, RoleLLM
 from .test_workflow_approval import meeting_run
 
 pytestmark = [pytest.mark.workflow, pytest.mark.asyncio(loop_scope="session")]
@@ -55,7 +54,7 @@ def _guard_models(run: Run, primary: LLMClient, fallback: LLMClient | None = Non
     if fallback is not None:
         llm = FailoverLLM(llm, GuardedLLM(fallback, _breaker(run, "llm_fallback")))
     run.world.deps = replace(run.world.deps, llm=llm)
-    run.world.activities = Activities(run.world.deps)
+    run.world.activities = EmailActivities(run.world.deps)
 
 
 class Outage(LLMClient):
@@ -119,7 +118,7 @@ async def test_a_circuit_that_opens_during_a_send_only_delays_it(
     run = await _sales_run(temporal)
     guarded = GuardedGmail(run.world.gmail, _breaker(run, "gmail"))
     run.world.deps = replace(run.world.deps, gmail=guarded)
-    run.world.activities = Activities(run.world.deps)
+    run.world.activities = EmailActivities(run.world.deps)
     # The server names a wait: the circuit opens and refuses the retries until then.
     run.world.gmail.fail_next("send", TransientError("429", retry_after_seconds=600))
 
