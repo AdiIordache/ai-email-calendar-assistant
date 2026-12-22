@@ -10,9 +10,10 @@ from bs4 import BeautifulSoup
 from fastapi.testclient import TestClient
 
 from assistant.dashboard.app import create_app
-from assistant.domain.models import ApprovalRequest, ApprovalStatus, AuditEntry
+from assistant.domain.models import ApprovalRequest, AuditEntry
 from assistant.ports import Store
 from assistant.store.memory import MemoryStore
+from tests.unit.monitoring.builders import FailingStore as FailingStore
 from tests.unit.monitoring.builders import FixedClock, settings
 
 
@@ -50,31 +51,6 @@ def seed(
 def html(response: httpx.Response) -> BeautifulSoup:
     assert response.headers["content-type"] == "text/html; charset=utf-8"
     return BeautifulSoup(response.text, "html.parser")
-
-
-class FailingStore(MemoryStore):
-    """Every read the dashboard makes raises ``error``."""
-
-    def __init__(self, error: Exception) -> None:
-        super().__init__()
-        self.error = error
-
-    async def get_cursor(self) -> str | None:
-        raise self.error
-
-    async def get_audit(self, message_id: str) -> AuditEntry | None:
-        raise self.error
-
-    async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
-        raise self.error
-
-    async def list_approvals(
-        self, status: ApprovalStatus | None = None, limit: int | None = None
-    ) -> list[ApprovalRequest]:
-        raise self.error
-
-    async def list_message_approvals(self, message_id: str) -> list[ApprovalRequest]:
-        raise self.error
 
 
 class CountingStore(MemoryStore):

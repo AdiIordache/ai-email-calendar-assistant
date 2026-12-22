@@ -300,7 +300,7 @@ class AuditTrail(AuditReader, Protocol):
 
 
 class StateReader(ApprovalReader, AuditReader, Protocol):
-    """All that the pages and the metrics show. Nothing here changes anything."""
+    """All that the report and the MCP server show. Nothing here changes anything."""
 
 
 class SenderLimits(Protocol):
@@ -354,4 +354,4 @@ class Locks(Protocol):
 
 
 class Store(PollProgress, Ledger, Approvals, AuditTrail, SenderLimits, SlotHolds, Locks, Protocol):
-    """The application's own state, shared by every worker and the dashboard."""
+    """The application's own state, shared by every worker."""

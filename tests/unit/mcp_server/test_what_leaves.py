@@ -14,7 +14,6 @@ from assistant.domain.models import ActionRecord, CalendarEvent
 from assistant.mcp_server.tools import DATABASE_UNAVAILABLE, STORE_SECONDS
 from assistant.ports import PermanentError, TransientError
 from tests.builders import make_settings
-from tests.unit.dashboard.client import FailingStore
 from tests.unit.mcp_server.support import (
     StalledStore,
     call,
@@ -23,7 +22,7 @@ from tests.unit.mcp_server.support import (
     make_tools,
     seeded,
 )
-from tests.unit.monitoring.builders import NOW, approval, audit_entry
+from tests.unit.monitoring.builders import NOW, FailingStore, approval, audit_entry
 
 READS: dict[str, dict[str, Any]] = {
     "list_emails": {},

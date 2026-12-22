@@ -14,8 +14,8 @@ from assistant.mcp_server.server import http_app
 from assistant.ports import TransientError
 from assistant.store.memory import MemoryStore
 from tests.builders import make_settings
-from tests.unit.dashboard.client import FailingStore
 from tests.unit.mcp_server.support import StalledStore, call, connected, error_text, make_tools
+from tests.unit.monitoring.builders import FailingStore
 
 LIST_TOOLS = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
 ACCEPT = {"accept": "application/json, text/event-stream"}

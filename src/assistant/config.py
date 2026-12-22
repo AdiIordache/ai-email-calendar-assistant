@@ -180,12 +180,11 @@ class Settings(BaseSettings):
     temporal_api_key: str = ""
     temporal_task_queue: str = "assistant"
     temporal_ui_url: str = "http://localhost:8080"
-    dashboard_port: int = 8000  # used by docker-compose.yml only: the port on the host
     # Host names the dashboard answers to (it has no login): local access, and the compose
     # service name for a metrics scraper. "*" allows any host.
     dashboard_allowed_hosts: str = "localhost,127.0.0.1,[::1],dashboard"
     worker_health_port: int = 9464
-    # The optional MCP server (it has no login). Host names without ports, as for the dashboard.
+    # The optional MCP server (it has no login). Host names without ports.
     mcp_host: str = "127.0.0.1"  # the address it listens on
     mcp_port: int = Field(default=8765, ge=1, le=65535)
     mcp_allowed_hosts: str = "localhost,127.0.0.1,[::1]"

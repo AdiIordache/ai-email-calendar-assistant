@@ -12,14 +12,14 @@ from assistant.config import Settings
 
 ROOT = Path(__file__).parents[2]
 COMPOSE = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-LONG_RUNNING = ("postgresql", "temporal", "temporal-ui", "worker", "dashboard", "mcp")
+LONG_RUNNING = ("postgresql", "temporal", "temporal-ui", "worker", "mcp")
 # The settings that the MCP server does without. A new setting belongs here or in its environment.
 NOT_FOR_THE_MCP_SERVER = {
     # what could write: it gets no Google credential
     *("google_client_id", "google_client_secret", "google_refresh_token", "google_calendar_id"),
     # of the workflows, the other processes and the eval runner
     *("temporal_address", "temporal_namespace", "temporal_api_key", "temporal_task_queue"),
-    *("temporal_ui_url", "dashboard_port", "dashboard_allowed_hosts", "worker_health_port"),
+    *("temporal_ui_url", "dashboard_allowed_hosts", "worker_health_port"),
     *("retry_initial_seconds", "retry_backoff_coefficient", "retry_max_interval_seconds"),
     *("retry_max_attempts", "retry_budget_seconds", "poll_interval_seconds", "full_sync_days"),
     *("auto_reply_daily_limit", "notify_daily_limit", "approval_reminder_hours"),
@@ -39,9 +39,14 @@ def _published() -> list[str]:
 
 
 def test_every_published_port_is_bound_to_localhost() -> None:
-    assert len(_published()) == 4
+    assert len(_published()) == 3
     assert all(port.startswith("127.0.0.1:") for port in _published())
-    assert COMPOSE.count("ports:") == 4
+    assert COMPOSE.count("ports:") == 3
+
+
+def test_the_only_published_page_is_the_temporal_ui() -> None:
+    published = {n for n in LONG_RUNNING if "ports:" in _service(n)}
+    assert published == {"postgresql", "temporal-ui", "mcp"}
 
 
 def test_every_long_running_service_has_a_health_check_and_restarts() -> None:
@@ -84,7 +89,6 @@ def test_no_password_has_a_fallback_in_the_compose_file() -> None:
 
 
 def test_only_the_worker_gets_the_whole_env_file() -> None:
-    """The dashboard has no login and needs no Google or model credential."""
     assert COMPOSE.count("env_file:") == 1
     assert "env_file:" in _service("worker")
 
@@ -105,10 +109,9 @@ def test_the_mcp_server_never_migrates_the_database() -> None:
     assert "service_completed_successfully" in _service("mcp")
 
 
-def test_the_services_without_a_login_can_change_nothing_in_their_container() -> None:
-    for name in ("dashboard", "mcp"):
-        assert "<<: *app\n" in _service(name), name
-        assert "mem_limit:" in _service(name), name
+def test_the_mcp_server_can_change_nothing_in_its_container() -> None:
+    assert "<<: *app\n" in _service("mcp")
+    assert "mem_limit:" in _service("mcp")
     app = COMPOSE.split("\nx-app: &app\n")[1].split("\n\n")[0]
     assert "<<: *locked-down" in app
     assert "read_only: true" in app
@@ -136,7 +139,7 @@ def test_the_namespace_job_gets_the_configured_retention() -> None:
 
 
 def test_no_service_asks_for_more_than_a_plain_container() -> None:
-    # The services without a login drop every capability; one of these lines would give them back.
+    # Our own services drop every capability; one of these lines would give them back.
     for wider in (
         "privileged",
         "cap_add",
@@ -163,7 +166,7 @@ def test_the_temporal_namespace_has_one_name_of_its_own_everywhere() -> None:
     name = Settings.model_fields["temporal_namespace"].default
     assert name == "email-assistant"
     fallbacks = re.findall(r"\$\{TEMPORAL_NAMESPACE:-([^}]*)\}", COMPOSE)
-    assert len(fallbacks) == 4
+    assert len(fallbacks) == 3
     assert set(fallbacks) == {name}
     assert "TEMPORAL_DEFAULT_NAMESPACE: ${TEMPORAL_NAMESPACE:-" in _service("temporal-ui")
     env_example = (ROOT / ".env.example").read_text(encoding="utf-8")

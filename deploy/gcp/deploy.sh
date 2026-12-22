@@ -214,7 +214,7 @@ if [ -z "$vm_before" ]; then wait_for_first_start; else roll_out; fi
 
 say ""
 say "Deployed $(git -C "$ROOT" log -1 --format='%h %s')"
-say "  make tunnel        open the dashboard and the Temporal UI on localhost"
+say "  make tunnel        open the Temporal UI on localhost"
 say "  make cloud-status  the state of the VM and its containers"
 say "  make cloud-logs    the worker's latest log lines"
 say "  make destroy       remove everything"

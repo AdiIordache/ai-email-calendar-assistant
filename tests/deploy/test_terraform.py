@@ -92,7 +92,7 @@ def test_the_override_only_changes_where_the_logs_go() -> None:
         r"(?m)^  ([\w-]+):$", base.split("\nservices:\n")[1].split("\nvolumes:")[0]
     )
     services.remove("mcp")  # optional, and not started in the cloud
-    assert len(services) == 8
+    assert len(services) == 7
     assert re.findall(r"(?m)^  ([\w-]+):", text.split("\nservices:\n")[1]) == services
 
 
@@ -113,7 +113,7 @@ def test_compose_accepts_the_override(run: Run, scratch: Path) -> None:
                  "config", cwd=project, env={"HOME": os.environ["HOME"]})  # fmt: skip
     assert result.returncode == 0, result.stderr
     merged = result.stdout.split("\nx-")[0]  # the anchors are printed too, as written
-    assert len(re.findall(r"    logging:\n      driver: gcplogs\n", merged)) == 8
+    assert len(re.findall(r"    logging:\n      driver: gcplogs\n", merged)) == 7
     assert "json-file" not in merged
     assert "max-size" not in merged
     assert set(re.findall(r"host_ip: (.*)", result.stdout)) == {"127.0.0.1"}

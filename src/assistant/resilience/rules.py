@@ -1,7 +1,7 @@
 """The rules of the circuit breakers: their states and what changes them (docs/resilience.md).
 
 Pure functions over the stored state of one breaker: no clock, no database, no SDK, so the
-dashboard can read the states cheaply. The two stores that keep the state (``BreakerStore``) are
+report can read the states cheaply. The two stores that keep the state (``BreakerStore``) are
 in ``assistant.store.breakers``, the breaker around the calls is in ``circuit``.
 """
 
@@ -21,7 +21,7 @@ SERVER_WAIT_CAP_SECONDS = 3600.0
 TRIAL_LEASE_MARGIN_SECONDS = 75.0
 # The guarded dependencies: the names of the breakers.
 GMAIL, CALENDAR, LLM, LLM_FALLBACK = "gmail", "calendar", "llm", "llm_fallback"
-# All of them, in the order the metrics and the dashboard show them.
+# All of them, in the order the report shows them.
 CIRCUITS = (GMAIL, CALENDAR, LLM, LLM_FALLBACK)
 
 FORCED_OPEN_REASON = "forced open by an operator"
@@ -205,7 +205,7 @@ class BreakerStore(Protocol):
         ...
 
     async def snapshot(self) -> dict[str, BreakerStatus]:
-        """Every stored breaker by name, for the dashboard and the metrics."""
+        """Every stored breaker by name, for the report and the MCP server."""
         ...
 
 

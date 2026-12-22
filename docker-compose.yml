@@ -1,4 +1,4 @@
-# The whole system: the assistant (worker), the dashboard, Temporal (server + UI) and PostgreSQL.
+# The whole system: the assistant (worker), Temporal (server + UI) and PostgreSQL.
 # Start it with `make up`; `make mcp` adds the optional MCP server (docs/running.md). The cloud
 # deployment runs this same file on one VM.
 # The Temporal part follows Temporal's official compose setup (temporalio/samples-server, MIT):
@@ -185,31 +185,6 @@ services:
     # Docker's default kills at 10.
     stop_grace_period: 95s
     mem_limit: 512m
-
-  # The dashboard has no login, so it gets only what it reads: no Google and no model key.
-  dashboard:
-    <<: *app
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-    environment:
-      DATABASE_URL: *database-url
-      MANAGER_TIMEZONE: ${MANAGER_TIMEZONE:-Europe/Berlin}
-      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-email-assistant}
-      TEMPORAL_UI_URL: ${TEMPORAL_UI_URL:-http://localhost:${TEMPORAL_UI_PORT:-8080}}
-      DASHBOARD_ALLOWED_HOSTS: ${DASHBOARD_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]},dashboard
-    command: ["uvicorn", "assistant.dashboard.app:app", "--host", "0.0.0.0", "--port", "8000"]
-    ports:
-      - "127.0.0.1:${DASHBOARD_PORT:-8000}:8000"
-    healthcheck:
-      # By the service's own name, which stays allowed whatever DASHBOARD_ALLOWED_HOSTS says.
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://dashboard:8000/healthz', timeout=3)"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      start_period: 30s
-    restart: unless-stopped
-    mem_limit: 256m
 
   # Optional, started by `make mcp`: read-only tools for an MCP client, without a login. It gets
   # no Google credential, so it cannot act. The model key and the settings that decide about an

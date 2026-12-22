@@ -101,8 +101,8 @@ up: stack-env ## Build and start everything, and wait until it is healthy: make 
 			echo "--- $$service"; $(COMPOSE) logs --no-log-prefix --tail 5 $$service; done; \
 		exit 1; }
 	@echo
-	@echo "Dashboard:    http://$$($(COMPOSE) port dashboard 8000 | sed 's/127.0.0.1/localhost/')"
 	@echo "Temporal UI:  http://$$($(COMPOSE) port temporal-ui 8080 | sed 's/127.0.0.1/localhost/')"
+	@echo "Recent emails, service levels and connections: make report"
 	@echo "Test it with make stack-check, follow it with make logs, stop it with make down."
 
 mcp: ## Start everything as make up does, and the optional read-only MCP server

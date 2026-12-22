@@ -1,4 +1,4 @@
-"""The rules of the breakers and the dashboard, which reads them, load none of the SDKs."""
+"""The rules of the breakers and the report, which reads them, load none of the SDKs."""
 
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ import sys
 import pytest
 
 
-@pytest.mark.parametrize("module", ["assistant.resilience.rules", "assistant.dashboard.app"])
+@pytest.mark.parametrize("module", ["assistant.resilience.rules", "assistant.report.__main__"])
 def test_importing_the_module_loads_no_sdk(module: str) -> None:
-    """The dashboard reads the breaker states: it must not pay for the SDKs' imports."""
+    """The report reads the breaker states: it must not pay for the SDKs' imports."""
     script = (
         f"import sys, {module}; heavy = {{'anthropic', 'openai', 'googleapiclient', 'temporalio',"
         " 'assistant.resilience.circuit'}; print(sorted(heavy & set(sys.modules)))"
