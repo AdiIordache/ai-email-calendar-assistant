@@ -24,7 +24,7 @@ from pydantic import (
     model_validator,
 )
 
-from assistant.config import PolicyConfig, SchedulingConfig, SendMode
+from assistant.config import SendMode
 from assistant.domain.models import ActionType, BusyEvent, Language, PrimaryLabel, SlotStatus
 
 EVALS_DIR = Path(__file__).resolve().parent
@@ -163,24 +163,6 @@ class EvalContext(BaseModel):
             if event.start.tzinfo is None or event.end.tzinfo is None:
                 raise ValueError(f"event {event.summary!r} needs a UTC offset")
         return events
-
-    def scheduling(self) -> SchedulingConfig:
-        """The slot finder's configuration for this scenario."""
-        return SchedulingConfig(
-            timezone=self.timezone,
-            working_hours_start=self.working_hours_start,
-            working_hours_end=self.working_hours_end,
-            working_days=list(self.working_days),
-            default_meeting_minutes=self.default_meeting_minutes,
-        )
-
-    def policy_config(self) -> PolicyConfig:
-        """The policy configuration a runner must pin so the expected replies hold."""
-        return PolicyConfig(
-            sales_decline_mode=self.policy.sales_decline_mode,
-            auto_reply_mode=self.policy.auto_reply_mode,
-            require_approval_for_all_sends=self.policy.require_approval_for_all_sends,
-        )
 
 
 _EXPECTATIONS = TypeAdapter(dict[str, Expected])

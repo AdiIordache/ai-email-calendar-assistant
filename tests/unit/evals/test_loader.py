@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from assistant.config import PolicyConfig, SchedulingConfig, SendMode
+from assistant.config import SendMode
 from assistant.domain.models import (
     ActionType,
     BusyEvent,
@@ -18,7 +18,7 @@ from assistant.domain.models import (
     PrimaryLabel,
     SlotStatus,
 )
-from evals.loader import EvalCase, Expected, ReplyExpectation, load_cases, load_context
+from evals.loader import EvalCase, EvalPolicy, Expected, ReplyExpectation, load_cases, load_context
 
 RAW = b"From: A <a@example.com>\nSubject: hi\n\nbody\n"
 
@@ -279,23 +279,11 @@ def test_load_context_reads_the_scenario() -> None:
     assert all(isinstance(event, BusyEvent) for event in context.events)
 
 
-def test_scheduling_maps_the_context_to_the_scheduler_config() -> None:
-    config = load_context().scheduling()
-
-    assert config == SchedulingConfig(
-        timezone="Europe/Berlin",
-        working_hours_start=time(9, 0),
-        working_hours_end=time(17, 0),
-        working_days=[0, 1, 2, 3, 4],
-        default_meeting_minutes=30,
-    )
-
-
 def test_the_context_states_the_policy_the_expectations_assume() -> None:
     """Automatic sales decline and acknowledgements; not every send needs approval."""
     context = load_context()
 
-    assert context.policy_config() == PolicyConfig(
+    assert context.policy == EvalPolicy(
         sales_decline_mode=SendMode.AUTO,
         auto_reply_mode=SendMode.AUTO,
         require_approval_for_all_sends=False,
@@ -338,8 +326,8 @@ def test_load_context_reads_a_given_file(tmp_path: Path) -> None:
 
     assert context.working_days == (0, 1, 2)
     assert context.events[0].all_day
-    assert context.scheduling().default_meeting_minutes == 45
-    assert context.policy_config() == PolicyConfig(
+    assert context.default_meeting_minutes == 45
+    assert context.policy == EvalPolicy(
         sales_decline_mode=SendMode.APPROVAL,
         auto_reply_mode=SendMode.OFF,
         require_approval_for_all_sends=True,

@@ -8,7 +8,7 @@ from datetime import date as Date
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from assistant.llm.prompts import PROMPT_VERSION
 from evals.budget import Tokens
@@ -31,7 +31,7 @@ class RunResults(BaseModel):
     prompt_version: str
     date: Date
     spent: Tokens = Tokens()
-    cases: tuple[CaseRun, ...] = Field(default=())
+    cases: tuple[CaseRun, ...] = ()
 
 
 class ResultsFile:

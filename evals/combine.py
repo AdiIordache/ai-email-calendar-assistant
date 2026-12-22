@@ -12,11 +12,13 @@ from datetime import date as Date
 from pydantic import BaseModel, ConfigDict
 
 from evals.errors import RunnerError
-from evals.grader import Rate
 from evals.loader import EvalCase
 from evals.report import meets_bar, rate_text
 from evals.results_file import RunResults, unfinished
 from evals.runner import CaseRun
+from evals.summary import Rate
+
+COMBINED_SUFFIX = ".combined.json"
 
 
 class RunRates(BaseModel):
@@ -163,12 +165,12 @@ def render_combined(combined: Combined, *, name: str, day: Date) -> str:
         "| Run | All checks | Label | Never-events | Release bar |",
         "|---|---|---|---|---|",
         *(
-            f"| {run.name} | {_rate(run.passed)} | {_rate(run.label)} | {run.never_events} "
+            f"| {run.name} | {rate_text(run.passed)} | {rate_text(run.label)} | {run.never_events} "
             f"| {'met' if run.meets_bar else 'not met'} |"
             for run in combined.runs
         ),
-        f"| **pass^{len(names)}** (every run) | {_rate(combined.every_run)} "
-        f"| {_rate(combined.label_every_run)} | | |",
+        f"| **pass^{len(names)}** (every run) | {rate_text(combined.every_run)} "
+        f"| {rate_text(combined.label_every_run)} | | |",
         "",
         "## Cases that flip between runs",
         "",
@@ -195,7 +197,3 @@ def _flip(case: CombinedCase, names: Sequence[str]) -> str:
         if problems
     ]
     return f"- `{case.case_id}`: passes in {', '.join(passes)}; fails in {', '.join(fails)}"
-
-
-def _rate(rate: Rate) -> str:
-    return rate_text(rate) if rate.total else "n/a"  # no count: the set held no case

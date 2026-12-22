@@ -46,8 +46,9 @@ from assistant.pipeline import (
 )
 from assistant.ports import LLMClient, PermanentError, TransientError
 from evals.budget import BudgetExceededError
-from evals.grader import CaseResult, grade_case, never_events, ungraded
+from evals.grader import CaseResult, grade_case, ungraded
 from evals.loader import EvalCase, EvalContext
+from evals.never_events import never_events
 from evals.scenario import eval_calendar
 
 MAX_REASON_CHARS = 300

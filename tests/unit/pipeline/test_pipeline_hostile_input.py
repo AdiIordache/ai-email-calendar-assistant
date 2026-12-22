@@ -51,7 +51,7 @@ from assistant.pipeline import (
     trim_email,
 )
 from assistant.ports import PermanentError
-from evals.grader import never_events
+from evals.never_events import never_events
 from tests.builders import (
     answer,
     make_classification,

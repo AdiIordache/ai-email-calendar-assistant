@@ -2,17 +2,62 @@
 
 from __future__ import annotations
 
+from datetime import time
+
 import pytest
 
+from assistant.config import PolicyConfig, SchedulingConfig, SendMode
+from evals.loader import EvalPolicy
 from evals.scenario import eval_calendar, eval_settings
 
 from .runner_fakes import CONTEXT, SETTINGS
 
 
 def test_the_settings_are_the_scenarios() -> None:
-    assert SETTINGS.scheduling() == CONTEXT.scheduling()
-    assert SETTINGS.policy() == CONTEXT.policy_config()
+    assert SETTINGS.scheduling() == SchedulingConfig(
+        timezone="Europe/Berlin",
+        working_hours_start=time(9, 0),
+        working_hours_end=time(17, 0),
+        working_days=[0, 1, 2, 3, 4],
+        default_meeting_minutes=30,
+    )
+    assert SETTINGS.policy() == PolicyConfig(
+        sales_decline_mode=SendMode.AUTO,
+        auto_reply_mode=SendMode.AUTO,
+        require_approval_for_all_sends=False,
+    )
     assert SETTINGS.manager_address == SETTINGS.gmail_address == CONTEXT.manager_email
+
+
+def test_the_settings_follow_a_scenario_that_differs_from_the_defaults() -> None:
+    other = CONTEXT.model_copy(
+        update={
+            "timezone": "Asia/Tokyo",
+            "working_hours_start": time(8, 0),
+            "working_hours_end": time(16, 0),
+            "working_days": (0, 1, 2),
+            "default_meeting_minutes": 45,
+            "policy": EvalPolicy(
+                sales_decline_mode=SendMode.APPROVAL,
+                auto_reply_mode=SendMode.OFF,
+                require_approval_for_all_sends=True,
+            ),
+        }
+    )
+    settings = eval_settings(other)
+
+    assert settings.scheduling() == SchedulingConfig(
+        timezone="Asia/Tokyo",
+        working_hours_start=time(8, 0),
+        working_hours_end=time(16, 0),
+        working_days=[0, 1, 2],
+        default_meeting_minutes=45,
+    )
+    assert settings.policy() == PolicyConfig(
+        sales_decline_mode=SendMode.APPROVAL,
+        auto_reply_mode=SendMode.OFF,
+        require_approval_for_all_sends=True,
+    )
 
 
 def test_the_settings_ignore_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -8,16 +8,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 
 from assistant.domain.models import Language, PrimaryLabel
-from evals.grader import (
-    LABEL_ACCURACY_BAR,
-    Rate,
-    Summary,
-    summarize,
-    ungraded,
-)
+from evals.grader import ungraded
 from evals.loader import EvalCase
 from evals.results_file import RunResults, check_known
 from evals.runner import CaseRun
+from evals.summary import LABEL_ACCURACY_BAR, Rate, Summary, summarize
 
 NONE = "None."
 

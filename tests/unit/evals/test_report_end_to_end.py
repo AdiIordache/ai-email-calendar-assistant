@@ -22,9 +22,11 @@ from assistant.domain.models import (
     TemplateId,
     TimeSlot,
 )
-from evals.grader import grade_case, never_events, summarize
+from evals.grader import grade_case
 from evals.loader import EvalCase, Expected, ReplyExpectation, load_context
+from evals.never_events import never_events
 from evals.report import render_markdown
+from evals.summary import summarize
 
 CET = timezone(timedelta(hours=1))
 START = datetime(2027, 1, 13, 10, 0, tzinfo=CET)
@@ -49,7 +51,7 @@ def _expected(**overrides: Any) -> Expected:
         "gated_actions": (),
         "language": Language.EN,
         "tags": (),
-        "notes": "QA case.",
+        "notes": "A test case.",
     }
     return Expected(**(values | overrides))
 
@@ -170,7 +172,7 @@ def _run() -> str:
         )
         for case_id, expected, decision, plan, proposal in rows
     ]
-    return render_markdown(summarize(graded), title="QA run", model="m", notes=[])
+    return render_markdown(summarize(graded), title="Test run", model="m", notes=[])
 
 
 # One line is longer than the line limit, so it is filled in below.
@@ -179,7 +181,7 @@ ACTIONS = (
     "got [apply_labels, send_template_reply]"
 )
 HAND_COMPUTED = """\
-# QA run
+# Test run
 
 - Model: `m`
 - Cases: 5
