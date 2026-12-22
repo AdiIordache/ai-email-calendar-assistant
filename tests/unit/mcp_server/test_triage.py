@@ -239,7 +239,9 @@ async def test_a_second_dry_run_is_refused_while_one_is_under_way() -> None:
 
 
 async def test_the_next_dry_run_is_answered_after_one_ended_well_or_badly() -> None:
-    tools = make_tools(llm=ScriptedLLM(TransientError("PRIVATE"), answer(make_classification(), "classify")))
+    tools = make_tools(
+        llm=ScriptedLLM(TransientError("PRIVATE"), answer(make_classification(), "classify"))
+    )
 
     with pytest.raises(ToolError, match=MODEL_FAILED):
         await tools.triage_email(_raw("016"))

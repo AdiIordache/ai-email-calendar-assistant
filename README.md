@@ -221,8 +221,10 @@ over stdio: `uv --directory <this checkout> run python -m assistant.mcp_server -
 **It can only read.** No tool sends, books, labels or approves anything, because the agent that
 calls it may itself have read a hostile email, and approval belongs to the manager's own mail. The
 process holds no Google credential, and it opens the database in read-only transactions, in which
-PostgreSQL refuses every write. The dry run makes one model call, which costs what it always costs;
-it does not read the calendar and drafts no reply.
+PostgreSQL refuses every write. That guards against a mistake in the code, not against someone who
+takes the process over: it logs in as the same database user as the worker. The dry run makes one
+model call, which costs what it always costs, and only one runs at a time; it does not read the
+calendar and drafts no reply.
 
 **It can only show what is stored.** The signals (SPF, DKIM, DMARC, suspicious links) of a processed
 email are not in the audit trail, so `get_email` lacks them; `triage_email` returns them for the
