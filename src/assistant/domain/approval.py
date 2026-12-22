@@ -24,6 +24,7 @@ from assistant.domain.models import (
     ActionType,
     ApprovalMode,
     ApprovalRequest,
+    ApprovalStatus,
     ApprovalVerdict,
     AuthResult,
     CalendarEvent,
@@ -39,6 +40,12 @@ from assistant.domain.policy import label_names
 from assistant.domain.templates import defang_links, single_line
 from assistant.domain.weekdays import WEEKDAY_NAMES
 from assistant.ports import PermanentError
+
+# The status a clear verdict gives the request. UNCLEAR is missing: it decides nothing.
+VERDICT_STATUS = {
+    ApprovalVerdict.APPROVE: ApprovalStatus.APPROVED,
+    ApprovalVerdict.REJECT: ApprovalStatus.REJECTED,
+}
 
 _INSTRUCTION = "Reply APPROVE to proceed or REJECT to cancel."
 _FIELD_MAX_CHARS = 300
