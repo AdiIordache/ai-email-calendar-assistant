@@ -31,7 +31,7 @@ from tests.workflow.poller.harness import LabelLLM, UniqueGmail
 from tests.workflow.support import MANAGER, OWN, ObservedCalendar, dmarc_pass
 from tests.workflow.test_deps import COMPLETE
 
-from .qa_process import Shared
+from .worker_process import Shared
 
 pytestmark = [
     pytest.mark.postgres,
@@ -110,7 +110,7 @@ class Office:
         process = Process(
             await asyncio.create_subprocess_exec(
                 sys.executable,
-                *("-m", "tests.integration.stack.qa_process"),
+                *("-m", "tests.integration.stack.worker_process"),
                 env=os.environ | environment,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,

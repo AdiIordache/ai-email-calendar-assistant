@@ -1,5 +1,5 @@
 """Round 2 decisions: every Reply-To address, clickable targets, disagreeing body parts,
-and size limits. The attacks they answer are in test_qa_open_decisions.py."""
+and size limits. The attacks they answer are in test_signals_evasion.py."""
 
 from __future__ import annotations
 

@@ -108,7 +108,7 @@ one does not keep the row locked for the others.
 
 Each row is a test; the test function's name starts with the row's number. Breaker rows run
 against both the in-memory store and the PostgreSQL store through one parametrised fixture
-(`tests/unit/resilience/test_breaker_cases.py`, rows 49 to 52 in `test_qa_breaker.py`); rows 16 to 21 and 40 run against a real
+(`tests/unit/resilience/test_breaker_cases.py`, rows 49 to 52 in `test_breaker_cancellation_and_clocks.py`); rows 16 to 21 and 40 run against a real
 PostgreSQL only (`tests/integration/resilience/test_postgres_breakers.py`); failover rows
 are in `tests/unit/resilience/test_failover.py`. Unless the row says otherwise: threshold 3,
 failure window 600 s, first open period 60 s (at most 900 s), endpoint-error period 900 s,
@@ -179,8 +179,8 @@ Also tested: a Hypothesis state machine (`test_breaker_state_machine.py`) runs r
 interleavings of calls from two workers, outcomes of every kind and clock steps, and checks
 that no call is admitted while the circuit is open before its period ends, that two trials
 never hold a lease at once, that no lease leaks and that the stored row stays consistent;
-a database that goes silent mid-operation (`test_qa_silent_database.py`); a call cancelled
-while the breaker admits it or records its result (`test_qa_breaker.py`: no lease leaks);
+a database that goes silent mid-operation (`test_silent_database.py`); a call cancelled
+while the breaker admits it or records its result (`test_breaker_cancellation_and_clocks.py`: no lease leaks);
 the guarded ports (`test_guarded_ports.py`); building the clients and breakers from the
 settings (`test_build.py`, `test_breaker_policy.py`); the retry policy (`test_retry_policy.py`).
 

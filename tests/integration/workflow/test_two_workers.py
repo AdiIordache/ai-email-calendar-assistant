@@ -8,7 +8,7 @@ from assistant.store.postgres import Pool, PostgresStore, create_pool
 from assistant.workflows.activities import Activities
 from assistant.workflows.deps import Deps
 from tests.workflow.support import ObservedPostgresStore
-from tests.workflow.test_qa_booking import book_both, slow_world
+from tests.workflow.test_double_booking import book_both, slow_world
 
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio(loop_scope="session")]
 

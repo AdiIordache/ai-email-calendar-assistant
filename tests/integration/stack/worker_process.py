@@ -1,8 +1,8 @@
 """A real worker process on a mailbox, calendar and model that live in the test's process.
 
-``python -m tests.integration.stack.qa_process`` is ``python -m assistant.worker`` with the three
-adapters replaced by calls to ``Shared`` over a local socket, and shorter time limits, so that a
-step of a killed process is repeated within seconds.
+``python -m tests.integration.stack.worker_process`` is ``python -m assistant.worker`` with the
+three adapters replaced by calls to ``Shared`` over a local socket, and shorter time limits, so
+that a step of a killed process is repeated within seconds.
 """
 
 from __future__ import annotations
