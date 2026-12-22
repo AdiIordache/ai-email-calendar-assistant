@@ -44,12 +44,10 @@ with workflow.unsafe.imports_passed_through():
         NoticeKind,
     )
     from assistant.workflows.activities import (
-        MESSAGE_DELETED,
         Activities,
         AuditInput,
         Fetched,
         RunOptions,
-        application_error,
     )
     from assistant.workflows.contracts import (
         APPROVAL_SIGNAL,
@@ -60,6 +58,7 @@ with workflow.unsafe.imports_passed_through():
         EmailWorkflowResult,
         EmailWorkflowStatus,
     )
+    from assistant.workflows.steps import MESSAGE_DELETED, application_error
 
 _NOT_REACHED = "not reached: an earlier step failed"
 # The step kept failing until its time or its attempts were used up; it was not refused.
