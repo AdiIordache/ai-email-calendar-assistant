@@ -145,6 +145,16 @@ async def test_the_report_shows_the_rates_the_flips_and_every_case() -> None:
     assert text == render_combined(combined, name="both", day=DAY)
 
 
+def test_a_rate_over_no_cases_reads_as_in_the_report_of_a_run() -> None:
+    runs = [
+        RunResults(name=name, provider="fake", model=MODEL, prompt_version=PROMPT_VERSION, date=DAY)
+        for name in ("a", "b")
+    ]
+    text = render_combined(combine(runs, []), name="none", day=DAY)
+    assert "| a | n/a (0/0) | n/a (0/0) | 0 | not met |" in text
+    assert "| **pass^2** (every run) | n/a (0/0) | n/a (0/0) | | |" in text
+
+
 # --------------------------------------------------------------------------- command line
 
 
