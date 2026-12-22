@@ -47,10 +47,10 @@ from assistant.domain.models import (
     TemplateId,
     TimeSlot,
 )
-from assistant.google.transport import DEFAULT_TIMEOUT_SECONDS as GOOGLE_CALL_TIMEOUT_SECONDS
 from assistant.mail.signals import compute_signals
 from assistant.pipeline import Classified, Decided, Drafted, NoticeKind
 from assistant.ports import (
+    GOOGLE_CALL_TIMEOUT_SECONDS,
     ContentRefusedError,
     EndpointUnavailableError,
     NotFoundError,

@@ -52,9 +52,9 @@ from assistant.domain.models import (
     OutgoingEmail,
     SentMessage,
 )
-from assistant.google.transport import DEFAULT_TIMEOUT_SECONDS as GOOGLE_CALL_TIMEOUT_SECONDS
 from assistant.llm.factory import build_llm_client
 from assistant.ports import (
+    GOOGLE_CALL_TIMEOUT_SECONDS,
     CalendarPort,
     ContentRefusedError,
     EndpointUnavailableError,
