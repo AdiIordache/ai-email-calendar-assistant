@@ -10,5 +10,6 @@ from __future__ import annotations
 FORMAT = frozenset({"Cf"})
 # With NUL, escape sequences, tabs and line ends.
 CONTROL_AND_FORMAT = FORMAT | {"Cc"}
-# With lone surrogates, which UTF-8 cannot encode.
+# With lone surrogates, which UTF-8 cannot encode. The prompts are cleaned with this set:
+# changing it needs a new ``llm.prompts.PROMPT_VERSION``.
 CONTROL_FORMAT_AND_SURROGATE = CONTROL_AND_FORMAT | {"Cs"}
