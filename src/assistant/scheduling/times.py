@@ -19,7 +19,7 @@ from assistant.domain.characters import CONTROL_AND_FORMAT
 from assistant.domain.models import MeetingDetails, ProposedTime, TimeSlot
 from assistant.domain.weekdays import WEEKDAY_NAMES
 
-# The bounds SchedulingConfig also sets for the default meeting length.
+# SchedulingConfig has the same bounds for the default length; a test keeps the two equal.
 MIN_DURATION_MINUTES = 5
 MAX_DURATION_MINUTES = 480
 MAX_PROPOSALS = 10  # an email proposing more is noise or an attack; the rest get one note
