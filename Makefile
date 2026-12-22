@@ -81,8 +81,12 @@ up: stack-env ## Build and start everything, and wait until it is healthy: make 
 	@echo "Checking the configuration"
 	@out="$$($(COMPOSE) run --rm --no-deps -T worker python -m assistant.worker --check 2>&1)"; \
 	if ! grep -q '^ok *configuration' <<<"$$out"; then \
-		grep '^FAILED *configuration' <<<"$$out" || echo "$$out"; \
-		echo "No service was started or changed. Correct .env and run make up again."; exit 1; \
+		if grep '^FAILED *configuration' <<<"$$out"; then \
+			echo "No service was started or changed. Correct .env and run make up again."; \
+		else \
+			echo "$$out"; \
+			echo "No service was started or changed. The test of the configuration could not run; the error is above."; \
+		fi; exit 1; \
 	fi
 	@# Twice: --wait gives up at once on a service that is still marked unhealthy after an outage.
 	@start="$(COMPOSE) up -d --remove-orphans --scale worker=$(SCALE) --wait --wait-timeout $(UP_TIMEOUT)"; \

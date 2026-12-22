@@ -87,7 +87,7 @@ def release(run: Run, scratch: Path) -> Callable[[str], str]:
 def start(run: Run, stub: Stub, scratch: Path, release: Callable[[str], str]) -> Start:
     stub("curl", CURL)
     stub("make", MAKE)
-    for command in ("docker", "iptables", "flock"):
+    for command in ("docker", "iptables", "flock", "systemctl"):
         stub(command, f'echo "{command} $*" >>"$CALLS"')
     stub("jq", f"exec python3 -c '{JQ}' \"$2\"")
     stub("sleep", "exit 0")
@@ -98,6 +98,7 @@ def start(run: Run, stub: Stub, scratch: Path, release: Callable[[str], str]) ->
     def begin(**fakes: str) -> subprocess.CompletedProcess[str]:
         env = {
             "ASSISTANT_HOME": str(scratch / "opt"),
+            "SYSTEMD_UNITS": str(scratch),
             "CALLS": str(scratch / "calls"),
             "FAKES": str(scratch / "fakes"),
             **fakes,
@@ -175,7 +176,43 @@ def test_nothing_starts_without_the_configuration(start: Start, scratch: Path) -
     assert _made(scratch) == []
 
 
+UNIT = "assistant-shield-metadata.service"
+RULE = "-t raw {} PREROUTING -d 169.254.169.254/32 -p tcp ! --dport 53 -j DROP"
+
+
 def test_containers_may_not_ask_for_the_identity_of_the_vm(start: Start, scratch: Path) -> None:
     start()
     calls = (scratch / "calls").read_text()
-    assert "DOCKER-USER -d 169.254.169.254/32 -p tcp ! --dport 53 -j REJECT" in calls
+    assert calls.index(RULE.format("-C")) < calls.index("make up")
+
+
+def test_the_rule_is_there_before_docker_starts_containers_at_every_boot(
+    start: Start, scratch: Path
+) -> None:
+    """After a reboot Docker starts the containers itself, before the startup script runs."""
+    assert start().returncode == 0
+    unit = (scratch / UNIT).read_text().splitlines()
+    assert "Before=docker.service" in unit
+    assert "RequiredBy=docker.service" in unit  # without the rule Docker does not start
+    assert "Type=oneshot" in unit  # Docker waits until the command has ended
+    assert "RemainAfterExit=yes" in unit
+    (command,) = [line for line in unit if line.startswith("ExecStart=")]
+    assert RULE.format("-C") in command
+    assert RULE.format("-I") in command
+    calls = (scratch / "calls").read_text()
+    enabled = calls.index(f"systemctl enable --now {UNIT}")
+    assert calls.index("systemctl daemon-reload") < enabled < calls.index("make up")
+    # Docker requires the unit: to stop or restart it would stop every container.
+    assert "systemctl restart" not in calls
+    assert "systemctl stop" not in calls
+    assert start().returncode == 0
+
+
+def test_nothing_starts_when_the_rule_cannot_be_installed(
+    start: Start, stub: Stub, scratch: Path
+) -> None:
+    stub("systemctl", "exit 1")
+    result = start()
+    assert result.returncode != 0
+    assert "assistant-startup: failed: shield-metadata" in result.stdout
+    assert _made(scratch) == []

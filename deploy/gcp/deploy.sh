@@ -131,16 +131,23 @@ apply_infrastructure() {
 }
 
 upload_configuration() {
-  local secret new version
+  local secret new versions version
   secret="$(tf_output secret_name)"
   new="$(gcloud secrets versions add "$secret" --project="$PROJECT" --data-file="$ENV_FILE" --format='value(name)')"
   [ -n "$new" ] || die "Secret Manager did not say which version it made."
-  gcloud secrets versions list "$secret" --project="$PROJECT" --filter=state=ENABLED --format='value(name)' |
-    while IFS= read -r version; do
-      if [ "${version##*/}" != "${new##*/}" ]; then
-        gcloud secrets versions disable "${version##*/}" --secret="$secret" --project="$PROJECT" </dev/null
-      fi
-    done
+  # The VM only reads the newest. The old ones hold keys that may still be valid, so they are
+  # destroyed; one that stays is no reason to stop the deployment.
+  if ! versions="$(gcloud secrets versions list "$secret" --project="$PROJECT" \
+    --filter='state!=DESTROYED' --format='value(name)')"; then
+    warn "Cannot list the old versions of the secret $secret, so they were not destroyed."
+    return
+  fi
+  while IFS= read -r version; do
+    version="${version##*/}"
+    if [ -z "$version" ] || [ "$version" = "${new##*/}" ]; then continue; fi
+    gcloud secrets versions destroy "$version" --secret="$secret" --project="$PROJECT" </dev/null ||
+      warn "Version $version of the secret $secret, an old .env, was not destroyed. The next deployment tries again."
+  done <<<"$versions"
 }
 
 upload_release() {
