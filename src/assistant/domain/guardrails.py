@@ -17,7 +17,8 @@ from assistant.domain.models import (
     Signals,
 )
 
-# Reasons a message gets no reply. The first three are phishing signals.
+# Reasons a message gets no reply. The security reasons also put the phishing warning in the
+# mails to the manager and defang host names there, not only links.
 SUSPICIOUS_LINK = "suspicious_link"
 DMARC_FAIL = "dmarc_fail"
 REPLY_TO_MISMATCH = "reply_to_mismatch"
@@ -34,7 +35,10 @@ RATE_LIMITED = "rate_limited"  # applies to automatic replies only
 def apply_guardrails(
     classification: Classification, signals: Signals, *, recently_auto_replied: bool
 ) -> Decision:
-    """Turn the model's classification into a decision the policy can act on."""
+    """Turn the model's classification into a decision the policy can act on.
+
+    ``recently_auto_replied`` means the sender may get no automatic reply now.
+    """
     label = classification.primary_label
     urgent = classification.urgent
     reply_kind = classification.reply_kind

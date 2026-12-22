@@ -42,6 +42,7 @@ _AUTOMATED = {
     Language.EN: "This is an automated reply.",
     Language.DE: "Dies ist eine automatische Antwort.",
 }
+# The German texts start in lower case: the greeting before them ends with a comma.
 _TEXT = {
     (TemplateId.SALES_DECLINE, Language.EN): (
         "Thank you for reaching out and for your interest. Your offer is not a fit for us "
@@ -94,8 +95,10 @@ def defang_links(text: str, *, strict: bool) -> str:
 
 
 def reply_subject(original_subject: str) -> str:
-    """The subject of a reply, on one line: kept as it is when it already starts with a
-    reply prefix, otherwise with "Re: " in front. Forward prefixes (Fwd:, WG:) do not count.
+    """The subject of a reply, on one line.
+
+    Kept as it is when it already starts with a reply prefix, otherwise with "Re: " in front.
+    Forward prefixes (Fwd:, WG:) do not count.
     """
     subject = single_line(original_subject)
     if _REPLY_PREFIX.match(subject):

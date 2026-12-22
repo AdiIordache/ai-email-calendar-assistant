@@ -90,9 +90,12 @@ def refine_meeting_plan(plan: ActionPlan, proposal: SlotProposal) -> ActionPlan:
 
 
 def causes_notice(signals: Signals) -> bool:
-    """Whether urgent mail is worth a notification. Not mail a machine outside sent: a bounce or
-    an automatic answer to the notification itself would cause the next one. Our own machines
-    (proven by DMARC) send alerts the manager must hear about."""
+    """Whether urgent mail is worth a notification to the manager.
+
+    Mail from a machine outside is not: a bounce or an automatic answer to the notification
+    itself would cause the next one. Internal machines (proven by DMARC) are: they send
+    alerts the manager must hear about.
+    """
     automatic = signals.is_bulk or signals.is_auto_submitted or signals.sender_is_noreply
     return signals.sender_is_internal or not automatic
 

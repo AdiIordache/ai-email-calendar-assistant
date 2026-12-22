@@ -139,7 +139,7 @@ def _parse_message(raw: bytes) -> EmailMessage:
     try:
         return email.message_from_bytes(raw, policy=_POLICY)
     except RecursionError:
-        # MIME nesting deeper than the stdlib parser can follow: keep the headers only.
+        # MIME nesting deeper than the stdlib parser can follow: read the headers only.
         return BytesParser(policy=_POLICY).parsebytes(raw, headersonly=True)
 
 
@@ -170,6 +170,7 @@ def _first(msg: Message, name: str) -> str:
 
 
 def _header_map(msg: Message) -> dict[str, str]:
+    """Every header by lower-cased name; repeated ones joined by "\\n", in order."""
     grouped: dict[str, list[str]] = {}
     for index, (name, value) in enumerate(msg.raw_items()):
         key = name.lower()
@@ -288,6 +289,7 @@ def _header_addresses(name: str, raw: str) -> list[tuple[str, str]]:
 
 
 def _references(msg: Message) -> list[str]:
+    """The message ids this mail answers, oldest first; In-Reply-To when there is no References."""
     for name in ("References", "In-Reply-To"):
         value = _one_line(_first(msg, name))
         ids = _MESSAGE_ID.findall(value) or value.split()
@@ -318,10 +320,13 @@ class _Body:
 
 
 def _read_body(msg: EmailMessage) -> _Body:
-    """Text, links and attachment names. The text is the text/plain body, or the readable
-    text of the HTML body when there is no plain text or it says something else: people see
-    the HTML part. Links are the HTML targets plus the
-    bare URLs in that text. Attachments contribute their filenames only."""
+    """Text, links and attachment names of the message.
+
+    The text is the text/plain body, or the readable text of the HTML body when there is no
+    plain text or it says something else: people see the HTML part. Links are the HTML
+    targets plus the bare URLs of both parts, whichever one is read. Attachments contribute
+    their filenames only.
+    """
     leaves = _leaf_parts(msg)
     plain = _text_part(leaves, "text/plain")
     html = _text_part(leaves, "text/html")
@@ -353,6 +358,7 @@ def _read_body(msg: EmailMessage) -> _Body:
 
 
 _WORD = re.compile(r"\w+")
+# The share of one part's words the other may lack: a signature or footer is often in one only.
 _MAX_MISSING_WORDS = 0.3
 
 
@@ -437,6 +443,7 @@ _NOT_MAIL_CHARSETS = frozenset({"punycode", "idna", "unicode-escape", "raw-unico
 
 
 def _normalise_plain(text: str) -> str:
+    """The text with "\\n" line ends, without NUL and outer white space."""
     return text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "").strip()
 
 
@@ -457,6 +464,7 @@ _OPENERS = {")": "(", "]": "["}
 
 
 def _bare_urls(text: str) -> list[str]:
+    """The http(s) URLs written out in the text, as a mail client would link them."""
     urls = []
     for match in _BARE_URL.finditer(text):
         url = _trim_url(match.group())
@@ -636,6 +644,7 @@ _OTHER_TARGETS = {
 
 
 def _other_target(tag: Tag) -> list[Link]:
+    """The link of a clickable element other than <a>, or nothing."""
     attribute, label = _OTHER_TARGETS.get(tag.name, (None, None))
     target = tag.get(attribute) if attribute else None
     text = tag.get(label) if label else None

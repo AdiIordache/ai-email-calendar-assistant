@@ -13,6 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 # --------------------------------------------------------------------------- labels
 
+# PrimaryLabel, Language, ReplyKind and Confidence are part of the output schema sent to the
+# model provider: see the note under "model output" before adding a docstring to one.
+
 
 class PrimaryLabel(StrEnum):
     MEETING_REQUEST = "MEETING_REQUEST"
@@ -70,20 +73,23 @@ class Email(BaseModel):
     references: list[str] = Field(default_factory=list)
     from_name: str | None = None
     from_address: str  # lower-cased
-    reply_to: str | None = None  # lower-cased address, if present
+    # Lower-cased; "<>" for a Reply-To that is present but cannot be read, so that it counts
+    # as a mismatch and not as a missing header.
+    reply_to: str | None = None
     to: list[str] = Field(default_factory=list)
     cc: list[str] = Field(default_factory=list)
     subject: str = ""
-    date: datetime
+    date: datetime  # when Gmail received it; the sender's Date header only without that
     body_text: str = ""
     links: list[Link] = Field(default_factory=list)
     attachment_names: list[str] = Field(default_factory=list)
-    headers: dict[str, str] = Field(default_factory=dict)  # lower-cased names
+    # By lower-cased name; the values of a repeated header are joined by "\n", in order.
+    headers: dict[str, str] = Field(default_factory=dict)
     label_ids: list[str] = Field(default_factory=list)
 
 
 class AuthResult(StrEnum):
-    PASS = "pass"  # noqa: S105
+    PASS = "pass"  # noqa: S105 (a check result, not a password)
     FAIL = "fail"
     NONE = "none"
 
@@ -92,7 +98,7 @@ class Signals(BaseModel):
     """Deterministic facts derived from an Email and the configuration."""
 
     sender_domain: str
-    sender_is_internal: bool = False
+    sender_is_internal: bool = False  # an internal domain, and DMARC passed for it
     sender_is_noreply: bool = False
     is_from_self: bool = False
     is_bulk: bool = False
@@ -105,6 +111,10 @@ class Signals(BaseModel):
 
 
 # --------------------------------------------------------------------------- model output
+
+# Classification and ReplyDraft, with every class and enum they contain, become the output
+# schema sent to the model provider (llm/schema.py). A docstring or a field description on one
+# of them travels along and is prompt text; notes for readers of the code go in comments.
 
 
 class _Strict(BaseModel):
@@ -155,9 +165,9 @@ class Decision(BaseModel):
     language: Language
     reply_kind: ReplyKind
     needs_review: bool = False
-    replies_blocked: bool = False
+    replies_blocked: bool = False  # true when there is any block reason
     block_reasons: list[str] = Field(default_factory=list)
-    overrides: list[str] = Field(default_factory=list)
+    overrides: list[str] = Field(default_factory=list)  # what the guardrails changed, in words
     summary: str = ""
     reason: str = ""
     meeting: MeetingDetails | None = None
@@ -196,15 +206,19 @@ class DraftPurpose(StrEnum):
 
 
 class Action(BaseModel):
+    """One thing to do for an email, and whether it waits for the manager's approval."""
+
     type: ActionType
     mode: ApprovalMode = ApprovalMode.AUTO
     add_labels: list[str] = Field(default_factory=list)
     remove_labels: list[str] = Field(default_factory=list)
-    template: TemplateId | None = None
-    draft_purpose: DraftPurpose | None = None
+    template: TemplateId | None = None  # for SEND_TEMPLATE_REPLY
+    draft_purpose: DraftPurpose | None = None  # for SEND_DRAFTED_REPLY
 
 
 class ActionPlan(BaseModel):
+    """Everything to do for one email, in execution order."""
+
     actions: list[Action] = Field(default_factory=list)
 
     def auto(self) -> list[Action]:
@@ -223,6 +237,12 @@ class TimeSlot(BaseModel):
 
 
 class BusyEvent(BaseModel):
+    """An event already in the calendar.
+
+    For an all-day event the dates of ``start`` and ``end`` (exclusive) are what counts, read
+    in the zone the two carry; they are not instants to convert.
+    """
+
     start: datetime
     end: datetime
     summary: str | None = None
@@ -237,15 +257,18 @@ class SlotStatus(StrEnum):
 
 
 class SlotProposal(BaseModel):
+    """What the calendar check found for a meeting request."""
+
     status: SlotStatus
     slot: TimeSlot | None = None
     alternatives: list[TimeSlot] = Field(default_factory=list)
-    notes: list[str] = Field(
-        default_factory=list
-    )  # e.g. "no time zone given, assumed Europe/Berlin"
+    # For the manager, e.g. "no time zone given, assumed Europe/Berlin".
+    notes: list[str] = Field(default_factory=list)
 
 
 class CalendarEvent(BaseModel):
+    """An event for the assistant to create."""
+
     event_id: str  # deterministic; characters a-v and 0-9 only
     summary: str
     start: datetime
@@ -260,10 +283,14 @@ class CalendarEvent(BaseModel):
 
 
 class OutgoingEmail(BaseModel):
+    """A plain-text mail for the assistant to send."""
+
     to: str
     subject: str
     body_text: str
-    message_id: str  # deterministic idempotency key <id@domain>, sent as X-Assistant-Key
+    # Deterministic idempotency key <id@domain>. Sent as X-Assistant-Key, because Gmail replaces
+    # the Message-ID of the mail it sends.
+    message_id: str
     thread_id: str | None = None
     in_reply_to: str | None = None
     references: list[str] = Field(default_factory=list)
@@ -277,8 +304,10 @@ class SentMessage(BaseModel):
 
 
 class NewMessages(BaseModel):
-    message_ids: list[str]
-    cursor: str
+    """One listing of the mailbox."""
+
+    message_ids: list[str]  # oldest first
+    cursor: str  # where the next listing goes on
 
 
 # --------------------------------------------------------------------------- approval
@@ -298,11 +327,13 @@ class ApprovalVerdict(StrEnum):
 
 
 class ApprovalRequest(BaseModel):
+    """What the manager is asked to approve, exactly as it will be carried out."""
+
     request_id: str
-    token: str
+    token: str  # random; an answer has to contain it
     message_id: str  # the email this approval is about
     workflow_id: str
-    approval_thread_id: str | None = None
+    approval_thread_id: str | None = None  # known once the request has been sent
     summary: str
     actions: list[Action]
     draft_subject: str | None = None
@@ -335,6 +366,8 @@ class Outcome(StrEnum):
 
 
 class ActionRecord(BaseModel):
+    """What became of one planned action."""
+
     type: ActionType
     mode: ApprovalMode
     status: ActionStatus
@@ -342,7 +375,9 @@ class ActionRecord(BaseModel):
 
 
 class ModelUsage(BaseModel):
-    purpose: str  # "classify" | "draft"
+    """What one model call cost."""
+
+    purpose: str  # as in LLMRequest
     provider: str
     model: str
     prompt_version: str
@@ -352,6 +387,8 @@ class ModelUsage(BaseModel):
 
 
 class AuditEntry(BaseModel):
+    """The record of everything done for one email, one per message."""
+
     message_id: str
     thread_id: str
     workflow_id: str
@@ -365,7 +402,7 @@ class AuditEntry(BaseModel):
     model_usage: list[ModelUsage] = Field(default_factory=list)
     summary: str = ""
     error: str | None = None
-    # Why a reply or action was held back, in fixed phrases of ours.
+    # Why a reply or action was held back: fixed phrases, never text from the email.
     block_reasons: list[str] = Field(default_factory=list)
     # Steps that used up one retry budget and were given a second one.
     retried_steps: list[str] = Field(default_factory=list)
@@ -382,6 +419,8 @@ class LedgerState(StrEnum):
 
 
 class LedgerEntry(BaseModel):
+    """One side effect: that it was going to happen and, once known, how it ended."""
+
     key: str
     kind: str
     state: LedgerState
@@ -392,15 +431,17 @@ class LedgerEntry(BaseModel):
 
 
 class LLMRequest(BaseModel):
-    purpose: str  # "classify" | "draft"
+    """One model call, independent of the provider."""
+
+    purpose: str  # "classify", "draft", or "check" from the worker's connection check
     system: str
     user: str
     schema_name: str
     json_schema: dict[str, Any]
     prompt_version: str
-    max_output_tokens: int = 1024
+    max_output_tokens: int = 1024  # for the answer; adapters add room for reasoning
 
 
 class LLMResponse(BaseModel):
-    data: dict[str, Any]
+    data: dict[str, Any]  # the JSON answer, not validated yet
     usage: ModelUsage

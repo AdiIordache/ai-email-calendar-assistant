@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo, available_timezones
 from assistant.config import SchedulingConfig
 from assistant.domain.models import MeetingDetails, ProposedTime, TimeSlot
 
+# The bounds SchedulingConfig also sets for the default meeting length.
 MIN_DURATION_MINUTES = 5
 MAX_DURATION_MINUTES = 480
 MAX_PROPOSALS = 10  # an email proposing more is noise or an attack; the rest get one note
@@ -28,7 +29,7 @@ _HIDDEN = frozenset({"Cc", "Cf"})
 
 _LOCAL_TIME = re.compile(r"\s*(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?\s*")
 _OFFSET = re.compile(r"(?:(?:UTC|GMT)\s*)?([+\-\u2212])\s*(\d{1,2})(?::?(\d{2}))?", re.IGNORECASE)
-_MAX_OFFSET = timedelta(hours=14)
+_MAX_OFFSET = timedelta(hours=14)  # the largest in use: UTC+14, Pacific/Kiritimati
 
 # Checked before IANA names: tzdata also has zones called CET, EET, EST and MST, and the
 # first two observe summer time, which the abbreviation as written does not. An abbreviation
@@ -52,7 +53,7 @@ _ABBREVIATIONS: dict[str, tuple[int, str]] = {
     "PDT": (-7, "America/Los_Angeles"),
 }
 
-
+# Written out so that notes never depend on the host's locale.
 WEEKDAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 # Full names count on word boundaries, with a plural or adverbial "s" and the German
@@ -164,6 +165,8 @@ def resolve_proposed_times(
 
 
 def _resolve_one(proposal: ProposedTime, context: _Context, notes: list[str]) -> TimeSlot:
+    """The slot for one proposal. Adds what the manager should know to ``notes``; raises
+    _Dropped for a proposal that cannot be used."""
     phrase = _quote(proposal.source_phrase)
     naive_start = _parse_local(proposal.start_local)
     if naive_start is None:
@@ -255,6 +258,7 @@ def _plausible(length: timedelta) -> bool:
 
 
 def _duration_minutes(meeting: MeetingDetails, config: SchedulingConfig) -> int:
+    """The length the email states, or the default when it states none or an unusable one."""
     stated = meeting.duration_minutes
     if stated is not None and MIN_DURATION_MINUTES <= stated <= MAX_DURATION_MINUTES:
         return stated
@@ -292,6 +296,7 @@ def _happens_twice(naive: datetime, zone: tzinfo) -> bool:
 
 
 def _repeated(naive: datetime, zone: tzinfo) -> str:
+    """The note text for a time that happens twice."""
     first = naive.replace(tzinfo=zone, fold=0)
     return (
         f"{naive:%Y-%m-%d %H:%M} happens twice in {_zone_label(zone)} (clock change), "
@@ -316,6 +321,7 @@ def _resolve_zone(raw: str | None, phrase: str, default: ZoneInfo) -> tuple[tzin
 
 
 def _known_zone(text: str) -> tzinfo | None:
+    """The zone for an abbreviation, a UTC offset or an IANA name, in any letter case."""
     upper = text.upper()
     if upper in ("UTC", "Z"):
         return UTC
@@ -378,8 +384,7 @@ def _zone_label(zone: tzinfo) -> str:
 
 
 def _quote(text: str) -> str:
-    """``text`` for a note: control and format characters removed, whitespace collapsed,
-    capped in length, in single quotes."""
+    """``text`` in single quotes for a note: one line, no hidden characters, capped in length."""
     visible = "".join(c for c in text if c.isspace() or unicodedata.category(c) not in _HIDDEN)
     collapsed = " ".join(visible.split())
     if len(collapsed) > NOTE_PHRASE_LIMIT:

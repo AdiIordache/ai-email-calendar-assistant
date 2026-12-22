@@ -117,6 +117,7 @@ def search_window(
 
 
 def _in_working_time(slot: TimeSlot, config: SchedulingConfig, zone: ZoneInfo) -> bool:
+    """Whether the slot lies within the working hours of one local working day."""
     if _utc(slot.end) <= _utc(slot.start):
         return False
     local_start = slot.start.astimezone(zone)
@@ -132,6 +133,7 @@ def _in_working_time(slot: TimeSlot, config: SchedulingConfig, zone: ZoneInfo) -
 def _blocked_intervals(
     busy: list[BusyEvent], config: SchedulingConfig, zone: ZoneInfo
 ) -> list[_Interval]:
+    """The time each event takes, buffer included; events marked free take none."""
     pad = timedelta(minutes=config.buffer_minutes)
     blocked: list[_Interval] = []
     for event in busy:
@@ -173,6 +175,7 @@ def _rejection(
     config: SchedulingConfig,
     zone: ZoneInfo,
 ) -> str | None:
+    """Why the slot cannot be offered, worded for the manager's note; None when it can."""
     if not _in_range(slot, zone):
         return "is out of range"
     if _utc(slot.start) <= now_utc:
@@ -252,6 +255,7 @@ def _grid(day: date, zone: ZoneInfo) -> Iterator[datetime]:
 
 
 def _midday(config: SchedulingConfig) -> time:
+    """The middle of the working hours, which is not always noon."""
     start = config.working_hours_start.hour * 60 + config.working_hours_start.minute
     end = config.working_hours_end.hour * 60 + config.working_hours_end.minute
     middle = (start + end) // 2
@@ -268,6 +272,7 @@ def _nothing_found(duration: timedelta, days: list[date]) -> str:
 
 
 def _describe(slot: TimeSlot, zone: ZoneInfo) -> str:
+    """The slot in the zone, for example "Tue 2027-01-12 14:00-14:30 CET"."""
     if not _in_range(slot, zone):  # described as written: converting it could overflow
         weekday = WEEKDAY_NAMES[slot.start.weekday()][:3]
         return f"{weekday} {slot.start:%Y-%m-%d %H:%M} {slot.start.tzname()}"

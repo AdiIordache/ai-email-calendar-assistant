@@ -262,7 +262,7 @@ def _about(email: Email, links: _Links) -> list[str]:
 def _describe(
     action: Action, request: ApprovalRequest, email: Email, zone: ZoneInfo, links: _Links
 ) -> list[str]:
-    """One gated action in words."""
+    """One gated action in words; PermanentError when the request lacks what it needs."""
     recipient = _shown(email.from_address)
     match action.type:
         case ActionType.CREATE_CALENDAR_EVENT:
@@ -362,7 +362,7 @@ def _clock(local: datetime) -> str:
 
 def _offset(local: datetime) -> str:
     """The UTC offset as "UTC+01:00", "UTC-05:00" or "UTC+05:45"."""
-    offset = local.utcoffset() or timedelta()  # aware after _local; zero is falsy anyway
+    offset = local.utcoffset() or timedelta()  # never None after _local
     minutes = int(offset.total_seconds()) // 60
     sign = "+" if minutes >= 0 else "-"
     hours, rest = divmod(abs(minutes), 60)
