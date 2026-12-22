@@ -32,9 +32,9 @@ Then send an email to the inbox. It is handled within about a minute.
   with a readable card of what was decided and done, and the trace of every step. Filter the list by
   label, outcome, approval and urgency: [docs/operations.md](docs/operations.md), "Finding runs in
   Temporal".
-- **`make report`** prints in the terminal what Temporal cannot compute: the recent emails with label,
-  actions and outcome; the service levels (error rate, handling time, approval wait, model latency);
-  and the state of the connections. `make report ARGS="--json"` prints the same for a program.
+- **`make report`** prints in the terminal the recent emails as a list with label, actions and outcome;
+  what Temporal cannot compute (error rate, handling time, approval wait, model latency); and the
+  state of the connections. `make report ARGS="--json"` prints the same for a program.
 
 The full guide, including the Google Cloud setup, ports, scaling and troubleshooting, is
 [docs/running.md](docs/running.md).

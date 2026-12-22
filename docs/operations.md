@@ -211,7 +211,7 @@ a view if you need it often:
 
 A run that somebody terminates or cancels keeps its last values; that is what `ExecutionStatus` is for.
 Two kinds of mail have no run and so are not here: mail that Gmail itself filed as spam, and messages
-that could not be routed. The audit trail has them.
+that could not be routed. `make report` lists them with the others.
 
 Counting on the command line:
 
@@ -223,8 +223,8 @@ docker compose run --rm --no-deps --entrypoint sh temporal-namespace -c '
 
 (The IP address, because on some Docker setups the command does not get along with the name.)
 
-Temporal counts and filters. It computes no rates or percentiles, and it groups a count by
-`ExecutionStatus` only: count once per value. For error rates and latencies use `make report`.
+Temporal groups a count by `ExecutionStatus` only: count once per value. It computes no rates or
+percentiles: "Service levels", above.
 
 **The card of a run.** Open a run, then the tab "User Metadata". The summary names the sender and the
 subject. "Current Details" shows sender, subject, label, the model's summary, each action (automatic, or

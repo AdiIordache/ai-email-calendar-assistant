@@ -113,11 +113,11 @@ async def test_the_production_dependencies_are_guarded_and_close_their_pool(dsn:
         await deps.store.get_audit("nothing-yet")
 
 
-async def test_circuit_changes_and_failovers_reach_the_callbacks_at_any_log_level(
+async def test_a_circuit_change_and_a_failover_leave_one_log_line_each(
     pool: Pool, dsn: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The primary rejects the key. LOG_LEVEL=ERROR hides the failover line and shows the circuit
-    only a person can close; the callbacks are reached whatever is logged."""
+    """The primary rejects the key: only a person can close its circuit again, so that line is an
+    error and is shown at any LOG_LEVEL."""
 
     def model(settings: Settings, **_: object) -> RoleLLM:
         if settings.llm_model == "primary":
@@ -125,8 +125,6 @@ async def test_circuit_changes_and_failovers_reach_the_callbacks_at_any_log_leve
         return RoleLLM(make_classification())
 
     monkeypatch.setattr(deps_module, "build_llm_client", model)
-    changes: list[tuple[str, ...]] = []
-    failovers: list[str] = []
     settings = make_settings(
         **COMPLETE | {"database_url": dsn, "llm_model": "primary"},
         llm_fallback_provider="openai",
@@ -141,16 +139,21 @@ async def test_circuit_changes_and_failovers_reach_the_callbacks_at_any_log_leve
         prompt_version="v",
     )
 
-    with caplog.at_level(logging.ERROR):
-        async with build_deps(
-            settings,
-            on_circuit_change=lambda *change: changes.append(change),
-            on_failover=failovers.append,
-        ) as deps:
+    with caplog.at_level(logging.INFO, logger="assistant.workflows.deps"):
+        async with build_deps(settings) as deps:
             await deps.llm.complete(request)
 
-    assert changes == [("llm", "closed", "open", "endpoint_error")]
-    assert len(failovers) == 1
-    [shown] = caplog.records
-    assert shown.levelno == logging.ERROR
-    assert json.loads(shown.getMessage())["event"] == "circuit_changed"
+    records = [r for r in caplog.records if r.name == "assistant.workflows.deps"]
+    circuit, failover = sorted(
+        (json.loads(r.getMessage()) for r in records), key=lambda x: x["event"]
+    )
+    assert circuit == {
+        "event": "circuit_changed",
+        "dependency": "llm",
+        "old": "closed",
+        "new": "open",
+        "reason": "endpoint_error",
+    }
+    assert failover["event"] == "model_failover"
+    assert failover["reason"]
+    assert sorted(r.levelno for r in records) == [logging.WARNING, logging.ERROR]

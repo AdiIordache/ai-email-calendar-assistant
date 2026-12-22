@@ -378,7 +378,6 @@ async def test_every_run_logs_one_poll_completed_line(
     }
     assert skipped.keys() == line.keys() | {"duration_ms"}
     assert skipped["outcome"] == "skipped_open_circuit"
-    assert [s.outcome for s in inbox.summaries[-2:]] == ["ok", "skipped_open_circuit"]
 
 
 async def test_the_routed_message_is_remembered(temporal: WorkflowEnvironment) -> None:

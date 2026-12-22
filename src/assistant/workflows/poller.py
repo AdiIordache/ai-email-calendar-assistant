@@ -130,7 +130,6 @@ class PollerActivities:
         self,
         deps: Deps,
         *,
-        on_poll: Callable[[PollSummary], None] | None = None,
         tag_runs: bool = False,
     ) -> None:
         """``tag_runs``: the namespace has the search attributes of ``workflows.tags``."""
@@ -141,7 +140,6 @@ class PollerActivities:
         # A bug is not retried for the whole budget: the messages behind this one are waiting.
         self._steps = Steps(deps.settings, deps.jitter, bug_attempts=BUG_ATTEMPTS)
         self._effects = SideEffects(deps.store, deps.gmail)
-        self._on_poll = on_poll
         self._tag_runs = tag_runs
         self._clean = cleaner(deps.settings)
 
@@ -228,8 +226,6 @@ class PollerActivities:
     async def report_poll(self, summary: PollSummary) -> None:
         """The one ``poll_completed`` line of a run."""
         logger.info(json.dumps({"event": "poll_completed", **summary.model_dump(mode="json")}))
-        if self._on_poll is not None:
-            self._on_poll(summary)
 
     # ----------------------------------------------------------------- listing
 
