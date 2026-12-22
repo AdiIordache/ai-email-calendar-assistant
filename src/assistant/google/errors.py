@@ -45,6 +45,7 @@ _NETWORK_ERRORS: Final = (
 _SIGN_IN_AGAIN: Final = (
     "the Google sign-in must be repeated: run `make auth` and update GOOGLE_REFRESH_TOKEN"
 )
+_REASON_CODE: Final = re.compile(r"[A-Za-z_]{1,64}")  # anything else is text, not a code
 _OAUTH_ERROR_CODE: Final = re.compile(r"[a-z_]{1,40}")
 # Retry-After as RFC 9110 defines it: whole seconds, or a date, which starts with a weekday.
 _RETRY_AFTER: Final = re.compile(r"[0-9]+|[A-Za-z].*")
@@ -63,8 +64,9 @@ def port_error(exc: Exception, call: str, *, quote: bool) -> PermanentError | Tr
     """The port error for a failed ``call`` ("Gmail messages.send"), or None when ``exc`` is not
     a failure of the API, the sign-in or the network.
 
-    ``quote`` adds Google's or the library's own words to the message. Without it the message
-    holds only the status, the reason codes and the class of the exception.
+    ``quote`` adds Google's or the library's own words to the message, except to that of an
+    ``EndpointUnavailableError``. Without it the message holds only the status, the reason codes
+    and the class of the exception.
     """
     if isinstance(exc, HttpError):
         return _http_error(exc, call, quote=quote)
@@ -96,8 +98,6 @@ def _http_error(exc: Any, call: str, *, quote: bool) -> PermanentError | Transie
     message = f"{call} failed: HTTP {status}"
     if reasons:
         message += f" ({', '.join(sorted(reasons))})"
-    if quote and exc.reason:
-        message += f": {exc.reason}"
     wait = _retry_after(exc.resp)
 
     unavailable = _endpoint_problem(status, reasons)
@@ -106,6 +106,8 @@ def _http_error(exc: Any, call: str, *, quote: bool) -> PermanentError | Transie
         return EndpointUnavailableError(
             f"{message}; {advice}", problem=problem, retry_after_seconds=wait
         )
+    if quote and exc.reason:
+        message += f": {exc.reason}"
     rate_limited = status == 429 or (status == 403 and bool(reasons & _RATE_LIMIT_REASONS))
     if rate_limited or status == 408 or status >= 500:
         return TransientError(message, retry_after_seconds=wait)
@@ -141,7 +143,9 @@ def _error_reasons(content: bytes) -> set[str]:
             reasons.update(
                 entry["reason"]
                 for entry in entries
-                if isinstance(entry, dict) and isinstance(entry.get("reason"), str)
+                if isinstance(entry, dict)
+                and isinstance(entry.get("reason"), str)
+                and _REASON_CODE.fullmatch(entry["reason"])
             )
     return reasons
 

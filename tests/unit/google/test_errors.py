@@ -280,3 +280,31 @@ async def test_an_endpoint_error_says_what_is_wrong(
     message = str(await failure(error))
 
     assert [word for word in words if word not in message] == []
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (401, "authError"),
+        (403, "dailyLimitExceeded"),
+        (429, "quotaExceeded"),
+        (403, "accessNotConfigured"),
+    ],
+)
+async def test_an_endpoint_error_repeats_nothing_that_google_wrote(
+    status: int, reason: str, failure: Failing
+) -> None:
+    """Its message goes into the log, the workflow history and the audit entry."""
+    planted = "planted words of sophie@fernhill.example"
+    error = {
+        "message": planted,
+        "errors": [{"reason": reason}, {"reason": planted}, {"reason": "r" * 5000}],
+        "details": [{"reason": "planted\nline"}],
+    }
+
+    mapped = await failure(_error(status, body=json.dumps({"error": error}).encode()))
+
+    assert _kind(mapped) == ENDPOINT
+    assert f"HTTP {status} ({reason})" in str(mapped)
+    assert "planted" not in str(mapped)
+    assert len(str(mapped)) < 300
