@@ -24,9 +24,10 @@ from assistant.domain.models import (
 )
 from assistant.pipeline import Decided, classify, decide
 from evals.loader import load_cases, load_context
+from tests.builders import answer, parse_raw
 
 from .eval_answers import eval_calendar, eval_settings, scripted_classification
-from .support import CountingCalendar, ScriptedLLM, answer, parse_raw, signals_for
+from .support import CountingCalendar, ScriptedLLM, signals_for
 
 BERLIN = ZoneInfo("Europe/Berlin")
 CONTEXT = load_context()

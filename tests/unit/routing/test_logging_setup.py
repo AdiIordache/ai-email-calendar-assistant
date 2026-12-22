@@ -15,7 +15,7 @@ from assistant.logging_setup import JsonFormatter, configure_logging
 from assistant.ports import PermanentError
 from assistant.resilience import CircuitState, TransitionReason
 from assistant.workflows.deps import log_transition
-from tests.unit.pipeline.support import make_settings
+from tests.builders import make_settings
 
 SECRETS = {
     "google_client_secret": "planted-client-secret",

@@ -27,7 +27,7 @@ from assistant.domain.models import (
 from assistant.pipeline import Decided, Drafted, NoticeKind
 from assistant.ports import TransientError
 from assistant.workflows.poller import MAX_CLARIFICATIONS, PollerActivities
-from tests.unit.pipeline.support import (
+from tests.builders import (
     make_classification,
     make_draft,
     make_meeting,

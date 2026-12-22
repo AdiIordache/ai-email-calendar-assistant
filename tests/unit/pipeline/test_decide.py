@@ -27,9 +27,7 @@ from assistant.pipeline import Decided, decide
 from assistant.ports import NotFoundError, PermanentError, TransientError
 from assistant.scheduling.slots import search_window
 from assistant.scheduling.times import resolve_proposed_times
-
-from .support import (
-    CountingCalendar,
+from tests.builders import (
     make_classification,
     make_email,
     make_meeting,
@@ -37,6 +35,8 @@ from .support import (
     make_signals,
     proposed,
 )
+
+from .support import CountingCalendar
 
 BERLIN = ZoneInfo("Europe/Berlin")
 SETTINGS = make_settings()

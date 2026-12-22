@@ -18,8 +18,9 @@ from assistant.domain.models import (
 )
 from evals.loader import EvalCase, EvalContext, Expected, ReplyExpectation
 from evals.runner import eval_settings as eval_settings  # shared by the pipeline tests
+from tests.builders import proposed
 
-from .support import CountingCalendar, proposed
+from .support import CountingCalendar
 
 
 def _meeting(

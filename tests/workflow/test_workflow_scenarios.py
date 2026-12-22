@@ -22,8 +22,8 @@ from assistant.domain.models import (
 )
 from assistant.workflows.contracts import STATUS_QUERY, EmailWorkflowStatus
 from evals.loader import load_cases, load_context
+from tests.builders import make_classification, make_draft, parse_raw
 from tests.unit.pipeline.eval_answers import eval_settings, scripted_classification
-from tests.unit.pipeline.support import make_classification, make_draft, parse_raw
 
 from .harness import Run, new_run, statuses
 from .support import RoleLLM

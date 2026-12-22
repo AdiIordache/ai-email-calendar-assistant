@@ -46,7 +46,7 @@ from assistant.resilience import (
 from assistant.store.postgres import Pool, PostgresStore
 from assistant.workflows import activities as activity_module
 from assistant.workflows import deps as workflow_deps
-from tests.unit.pipeline.support import (
+from tests.builders import (
     make_classification,
     make_draft,
     make_email,

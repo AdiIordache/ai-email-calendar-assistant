@@ -19,7 +19,7 @@ from assistant.domain.models import (
     Outcome,
 )
 from assistant.ports import TransientError
-from tests.unit.pipeline.support import RECEIVED_AT, make_classification, make_draft, parse_raw
+from tests.builders import RECEIVED_AT, make_classification, make_draft, parse_raw
 
 from .harness import Run, new_run, statuses
 from .support import MANAGER, SENDER, RoleLLM, World

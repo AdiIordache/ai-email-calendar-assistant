@@ -24,7 +24,7 @@ from assistant.workflows.routing import (
     NewEmail,
     Route,
 )
-from tests.unit.pipeline.support import RECEIVED_AT
+from tests.builders import RECEIVED_AT
 
 from .test_route import MANAGER, OWN, SUBJECT, THREAD, TOKEN, request, routed
 

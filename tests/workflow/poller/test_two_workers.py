@@ -8,7 +8,7 @@ import pytest
 from temporalio.testing import WorkflowEnvironment
 
 from assistant.domain.models import Outcome
-from tests.unit.pipeline.support import make_classification
+from tests.builders import make_classification
 from tests.workflow.support import dmarc_pass
 
 from .harness import Inbox, LabelLLM, meeting, started_inbox

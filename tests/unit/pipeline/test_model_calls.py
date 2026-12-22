@@ -18,9 +18,7 @@ from assistant.domain.models import (
 from assistant.llm.prompts import build_classify_request, build_draft_request
 from assistant.pipeline import Classified, Decided, Drafted, classify, draft
 from assistant.ports import NotFoundError, PermanentError, TransientError
-
-from .support import (
-    ScriptedLLM,
+from tests.builders import (
     answer,
     make_classification,
     make_draft,
@@ -31,6 +29,8 @@ from .support import (
     proposed,
     usage,
 )
+
+from .support import ScriptedLLM
 
 SETTINGS = make_settings()
 

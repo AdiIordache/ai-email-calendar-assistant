@@ -31,7 +31,7 @@ from assistant.store.postgres import Pool, PostgresStore
 from assistant.workflows import deps as deps_module
 from assistant.workflows.activities import Activities
 from assistant.workflows.deps import build_deps
-from tests.unit.pipeline.support import make_classification, make_settings
+from tests.builders import make_classification, make_settings
 from tests.workflow.harness import Run, statuses
 from tests.workflow.support import SENDER, ObservedPostgresStore, RoleLLM
 from tests.workflow.test_deps import COMPLETE

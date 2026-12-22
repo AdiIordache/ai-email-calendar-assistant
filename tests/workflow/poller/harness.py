@@ -32,7 +32,7 @@ from assistant.workflows.activities import Activities
 from assistant.workflows.contracts import POLL_WORKFLOW
 from assistant.workflows.email_workflow import EmailWorkflow
 from assistant.workflows.poller import PollerActivities, PollInboxWorkflow, PollSummary
-from tests.unit.pipeline.support import (
+from tests.builders import (
     answer,
     make_classification,
     make_draft,

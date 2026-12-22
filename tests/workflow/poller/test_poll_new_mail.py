@@ -15,7 +15,7 @@ from assistant.ports import EndpointUnavailableError, PermanentError, TransientE
 from assistant.resilience import CircuitOpenError
 from assistant.workflows import poller
 from assistant.workflows.poller import PollOutcome
-from tests.unit.pipeline.support import RECEIVED_AT, make_classification
+from tests.builders import RECEIVED_AT, make_classification
 from tests.workflow.support import RoleLLM
 
 from .harness import new_inbox, poll_lines, started_inbox

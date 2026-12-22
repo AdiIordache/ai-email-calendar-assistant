@@ -19,7 +19,7 @@ from temporalio.testing import WorkflowEnvironment
 from assistant.domain.models import ApprovalVerdict, Email
 from assistant.ports import TransientError
 from assistant.workflows.poller import MAX_STOPS
-from tests.unit.pipeline.support import make_classification
+from tests.builders import make_classification
 
 from .conftest import SERVER_DIR
 from .poller.harness import started_inbox

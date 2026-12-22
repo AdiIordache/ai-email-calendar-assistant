@@ -21,9 +21,7 @@ from assistant.domain.models import (
 )
 from assistant.pipeline import AuditInput, Decided, audit_entry, decide
 from assistant.ports import PermanentError
-
-from .support import (
-    CountingCalendar,
+from tests.builders import (
     make_classification,
     make_email,
     make_meeting,
@@ -32,6 +30,8 @@ from .support import (
     proposed,
     usage,
 )
+
+from .support import CountingCalendar
 
 BERLIN = ZoneInfo("Europe/Berlin")
 NOW = datetime(2027, 1, 11, 9, 7, tzinfo=BERLIN)

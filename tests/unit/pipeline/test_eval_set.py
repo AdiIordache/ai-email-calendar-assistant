@@ -26,16 +26,10 @@ from assistant.pipeline import (
 )
 from evals.grader import CaseResult, grade_case, never_events, summarize
 from evals.loader import EvalCase, load_cases, load_context
+from tests.builders import answer, make_draft, parse_raw
 
 from .eval_answers import MEETINGS, eval_calendar, eval_settings, scripted_classification
-from .support import (
-    ScriptedLLM,
-    answer,
-    assert_sent_only_to,
-    make_draft,
-    parse_raw,
-    signals_for,
-)
+from .support import ScriptedLLM, assert_sent_only_to, signals_for
 
 CONTEXT = load_context()
 SETTINGS = eval_settings(CONTEXT)

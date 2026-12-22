@@ -1,15 +1,9 @@
 """The classification prompt shows the manager's configured working hours, not the default."""
 
 from assistant import pipeline
+from tests.builders import answer, make_classification, make_email, make_settings, make_signals
 
-from .support import (
-    ScriptedLLM,
-    answer,
-    make_classification,
-    make_email,
-    make_settings,
-    make_signals,
-)
+from .support import ScriptedLLM
 
 
 async def test_classify_passes_the_configured_working_hours_to_the_prompt() -> None:

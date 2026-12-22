@@ -52,12 +52,8 @@ from assistant.pipeline import (
 )
 from assistant.ports import PermanentError
 from evals.grader import never_events
-
-from .support import (
-    CountingCalendar,
-    ScriptedLLM,
+from tests.builders import (
     answer,
-    assert_sent_only_to,
     make_classification,
     make_draft,
     make_email,
@@ -65,9 +61,10 @@ from .support import (
     make_settings,
     make_signals,
     proposed,
-    signals_for,
     usage,
 )
+
+from .support import CountingCalendar, ScriptedLLM, assert_sent_only_to, signals_for
 
 BERLIN = ZoneInfo("Europe/Berlin")
 SETTINGS = make_settings()

@@ -23,7 +23,7 @@ from assistant.domain.models import (
     TimeSlot,
 )
 from assistant.ports import PermanentError, TransientError
-from tests.unit.pipeline.support import make_classification, make_draft
+from tests.builders import make_classification, make_draft
 
 from .harness import Run, _recorded, new_run, statuses
 from .support import MANAGER, SENDER, RoleLLM, World

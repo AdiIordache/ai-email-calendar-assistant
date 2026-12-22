@@ -23,7 +23,7 @@ from assistant.domain.models import (
 )
 from assistant.pipeline import AuditInput, Decided, Drafted, NoticeKind
 from assistant.ports import TransientError
-from tests.unit.pipeline.support import (
+from tests.builders import (
     BERLIN_WINTER,
     make_classification,
     make_draft,

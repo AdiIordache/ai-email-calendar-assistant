@@ -27,7 +27,7 @@ from assistant.workflows.routing import (
     Route,
     route,
 )
-from tests.unit.pipeline.support import RECEIVED_AT, make_email
+from tests.builders import RECEIVED_AT, make_email
 
 OWN = "assistant@northwind.example"
 MANAGER = "dana.weber@northwind.example"
