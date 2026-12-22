@@ -254,8 +254,10 @@ class PollerActivities(Activities):
         store, gmail, now = self._deps.store, self._deps.gmail, self._deps.clock()
         if cursor is None:
             new = await gmail.list_new_messages(None)
-            await store.set_cursor(new.cursor)  # "now" must not move when this run is repeated
+            # Before the cursor: a crash in between must not leave a cursor without a first start,
+            # which the next poll, perhaps after a long stop, would then set to its own time.
             await store.first_time(FIRST_START, now)
+            await store.set_cursor(new.cursor)  # "now" must not move when this run is repeated
             return new
         # An installation from before this time was kept gets it here.
         first_start = await store.first_time(FIRST_START, now)

@@ -553,28 +553,22 @@ class GmailAdapter(GmailPort):
         # (the store de-duplicates) rather than missed.
         profile = await self._profile()
         cap = self._full_sync_max
-        message_ids: list[str] = []
-        truncated = False
+        found: dict[str, None] = {}  # newest first; new mail meanwhile may repeat one
         params: dict[str, Any] = {"userId": self._user_id, "q": full_sync_query(since)}
-        while True:
-            params["maxResults"] = min(_MAX_PAGE_SIZE, cap - len(message_ids))
+        while len(found) <= cap:  # one more than the cap shows that something is cut off
+            params["maxResults"] = min(_MAX_PAGE_SIZE, cap + 1 - len(found))
             listing = await self._execute(self._users().messages().list(**params), "messages.list")
-            message_ids.extend(message["id"] for message in listing.get("messages", []))
+            found |= dict.fromkeys(message["id"] for message in listing.get("messages", []))
             page_token = listing.get("nextPageToken")
-            if len(message_ids) >= cap:
-                # messages.list is newest first, so what is cut off is the oldest mail.
-                truncated = bool(page_token) or len(message_ids) > cap
-                message_ids = message_ids[:cap]
-                break
             if not page_token:
                 break
             params["pageToken"] = page_token
-        # messages.list order is undocumented but newest first in practice; reverse it so
-        # the result is oldest first like the history listing.
+        # messages.list order is undocumented but newest first in practice: what is cut off is
+        # the oldest mail, and reversed the result is oldest first like the history listing.
         return RecentMessages(
-            message_ids=_unique(list(reversed(message_ids))),
+            message_ids=list(found)[:cap][::-1],
             cursor=str(profile["historyId"]),
-            truncated=truncated,
+            truncated=len(found) > cap,
         )
 
     async def get_message(self, message_id: str) -> Email:
