@@ -59,7 +59,8 @@ def build_plan(decision: Decision, signals: Signals, config: PolicyConfig) -> Ac
     actions = [Action(type=ActionType.APPLY_LABELS, add_labels=labels)]
     if decision.urgent:
         actions.append(Action(type=ActionType.STAR, add_labels=[SYS_STARRED]))
-        actions.append(Action(type=ActionType.NOTIFY_MANAGER))
+        if not is_automatic_mail(signals):
+            actions.append(Action(type=ActionType.NOTIFY_MANAGER))
     if template is not None:
         actions.append(template)
     # Urgent mail and mail the manager has to review stay in the inbox where they are seen.
@@ -86,6 +87,12 @@ def refine_meeting_plan(plan: ActionPlan, proposal: SlotProposal) -> ActionPlan:
         update = {"draft_purpose": purpose} if confirms else {}
         actions.append(action.model_copy(update=update, deep=True))
     return ActionPlan(actions=actions)
+
+
+def is_automatic_mail(signals: Signals) -> bool:
+    """Mail a machine sent. It causes no notification: a bounce or an automatic answer to the
+    notification itself would cause the next one."""
+    return signals.is_bulk or signals.is_auto_submitted or signals.sender_is_noreply
 
 
 def label_names(decision: Decision) -> list[str]:

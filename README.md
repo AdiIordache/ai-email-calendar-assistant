@@ -55,8 +55,8 @@ The full guide, including the Google Cloud setup, ports, scaling and troubleshoo
 | Sales cold outreach | `SALES_OUTREACH` | template polite decline, archived | |
 | Task or question | `TASK` | stays in the inbox | |
 | Information, no action | `INFO_ONLY` | invoices and receipts get the `Finance` label and are archived; a template thank-you only when warranted | |
-| Phishing, junk | Gmail's Spam | moved to Spam and logged; never answered | |
-| Anything urgent (not spam) | adds `URGENT` | starred; the manager is notified at once | from an internal sender: a drafted acknowledgement to the sender |
+| Phishing, junk | Gmail's Spam | moved to Spam and logged; never answered. Mail that Gmail filed there itself is only logged | |
+| Anything urgent (not spam) | adds `URGENT` | starred; the manager is notified at once, except about automatic mail and at most 10 times per sender a day | from an internal sender: a drafted acknowledgement to the sender |
 | The assistant is unsure, or something failed | adds `NeedsReview` | stays in the inbox; nothing is sent | |
 
 Every email also gets one structured audit entry: label, actions, outcome, the reasons a reply
@@ -68,8 +68,9 @@ written as one JSON log line.
 The manager receives a summary: what arrived, what will be done, and the exact draft. They
 reply with `APPROVE` or `REJECT` on the first line.
 
-- A reply counts only if it is in that approval thread, carries the request's random token and
-  comes from the manager (Gmail's own authentication result is checked).
+- A reply counts only if it carries the request's random token and comes from the manager
+  (Gmail's own authentication result is checked). It normally arrives in the thread of the
+  request; a clear `APPROVE` or `REJECT` with both proofs also counts in any other thread.
 - Before acting on an approval, the assistant checks again that the slot is still free. If it
   is not, nothing is booked or sent and the manager is told.
 - No answer: one reminder after 24 hours, and the request expires after 72 hours. Both are
@@ -144,7 +145,8 @@ assistant. An email can change at most its own label:
 - **Several workers:** `make up SCALE=3`. One poll runs at a time, and a database lock keeps two
   workers from booking the same slot.
 - **No reply loops:** the assistant never answers its own mail, automatic mail or mailing
-  lists; it sends one automatic reply per thread and at most 10 per sender a day.
+  lists; it sends one automatic reply per thread and at most 10 per sender a day, and at most 10
+  urgent notifications per sender a day.
 
 Details: [docs/workflow.md](docs/workflow.md), [docs/resilience.md](docs/resilience.md),
 [docs/operations.md](docs/operations.md).
@@ -173,6 +175,7 @@ test request.
 | `REQUIRE_APPROVAL_FOR_ALL_SENDS=true` | every reply waits for approval, including the template ones |
 | `SALES_DECLINE_MODE`, `AUTO_REPLY_MODE` | `auto` or `approval` for the sales decline and for the courtesy replies |
 | `WORKING_HOURS_START`, `WORKING_HOURS_END`, `WORKING_DAYS`, `MANAGER_TIMEZONE` | when meetings may be booked |
+| `NOTIFY_DAILY_LIMIT` | urgent notifications per sender in 24 hours |
 | `APPROVAL_REMINDER_HOURS`, `APPROVAL_EXPIRY_HOURS` | the approval wait |
 
 ## How well it classifies
@@ -238,6 +241,10 @@ setting where one is named:
   retry budget; after two budgets the email is labelled `NeedsReview`.
 - **A send that could not be confirmed** after a timeout is recorded as failed and is not
   repeated blindly.
+- **A refused approval answer is not answered.** One without the token or without proof that the
+  manager sent it is only counted in the log.
+- **A killed worker costs minutes.** Another worker repeats its step only after that step's time
+  limit.
 - **Measured without a paid API**, as described above.
 
 ## Deliberately not built

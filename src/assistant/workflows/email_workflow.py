@@ -161,7 +161,7 @@ class EmailWorkflow:
                     action.template,
                 )
             case ActionType.NOTIFY_MANAGER:
-                await self._io(Activities.notify_manager, fetched.email, decided.decision)
+                return await self._io(Activities.notify_manager, fetched.email, decided.decision)
             case (
                 ActionType.APPLY_LABELS
                 | ActionType.ARCHIVE

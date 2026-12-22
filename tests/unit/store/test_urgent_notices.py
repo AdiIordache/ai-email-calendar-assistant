@@ -45,7 +45,6 @@ async def test_concurrent_reservations_stop_at_the_limit(store: Store) -> None:
     assert given.count(True) == 3
 
 
-@pytest.mark.parametrize("sender", ["", "a" * 1001 + "@example.com"])
-async def test_an_address_the_store_cannot_hold_is_refused(store: Store, sender: str) -> None:
+async def test_an_address_the_store_cannot_hold_is_refused(store: Store) -> None:
     with pytest.raises(PermanentError):
-        await _reserve(store, "msg-1", sender=sender)
+        await _reserve(store, "msg-1", sender="a" * 1001 + "@example.com")

@@ -65,7 +65,7 @@ from assistant.domain.models import (
     TemplateId,
     TimeSlot,
 )
-from assistant.domain.policy import build_plan, label_names, refine_meeting_plan
+from assistant.domain.policy import build_plan, is_automatic_mail, label_names, refine_meeting_plan
 from assistant.domain.templates import render_template, reply_subject, single_line
 from assistant.llm.prompts import (
     build_classify_request,
@@ -88,9 +88,12 @@ AUDIT_TEXT_CHARS = 500
 # never text from the email or a provider.
 AUTO_REPLY_LIMIT_REACHED = "automatic reply limit reached"
 ONE_AUTO_REPLY_PER_THREAD = "one automatic reply per thread"
+NOTICE_LIMIT_REACHED = "urgent notice limit reached"
+NO_NOTICE_FOR_AUTOMATIC_MAIL = "no urgent notice for automatic mail"
 SENDER_ADDRESS_TOO_LONG = "the sender's address is too long"
 APPROVED_TIME_TAKEN = "the approved time is no longer free"
 OFFERED_TIME_TAKEN = "an offered time is no longer free"
+FILED_BY_GMAIL = "Gmail had already filed it as spam"
 REQUEST_WITHDRAWN = "the approval request was withdrawn"
 _UNCERTAIN = "the classification is uncertain"
 _BLOCK_PHRASES = {
@@ -238,6 +241,8 @@ async def decide(
     )
     plan = build_plan(decision, signals, settings.policy())
     held_back = _held_back(decision, plan, signals, auto_reply_block, settings)
+    if decision.urgent and is_automatic_mail(signals):
+        held_back.append(NO_NOTICE_FOR_AUTOMATIC_MAIL)
     if not _books_a_meeting(plan):
         return Decided(decision=decision, plan=plan, held_back=held_back)
     proposal = await _find_slot(
@@ -248,7 +253,12 @@ async def decide(
         now=now,
         config=settings.scheduling(),
     )
-    return Decided(decision=decision, plan=refine_meeting_plan(plan, proposal), proposal=proposal)
+    return Decided(
+        decision=decision,
+        plan=refine_meeting_plan(plan, proposal),
+        proposal=proposal,
+        held_back=held_back,
+    )
 
 
 def _held_back(

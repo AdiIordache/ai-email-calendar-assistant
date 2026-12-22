@@ -368,11 +368,31 @@ class Activities:
             return None
 
     @activity.defn
-    async def notify_manager(self, email: Email, decision: Decision) -> None:
-        """The note that an urgent email arrived."""
-        async with self._step("notify_manager", email.message_id):
+    async def notify_manager(self, email: Email, decision: Decision) -> str | None:
+        """The note that an urgent email arrived, or why it was held back: a limited number per
+        sender and day, or a machine that answers each one would keep it going."""
+        async with self._step("notify_manager", email.message_id) as fields:
             mail = pipeline.manager_notification(email, decision, settings=self._settings)
+            held_back = await self._reserve_notice(email)
+            if held_back is not None:
+                fields["held_back"] = held_back
+                return held_back
             await self._send_once(email.message_id, "notify_manager", mail)
+            return None
+
+    async def _reserve_notice(self, email: Email) -> str | None:
+        now = self._deps.clock()
+        try:
+            reserved = await self._deps.store.reserve_notice(
+                email.message_id,
+                email.from_address,
+                now,
+                since=now - _DAY,
+                limit=self._settings.notify_daily_limit,
+            )
+        except PermanentError:  # over-long: the limit cannot be kept for it
+            return pipeline.SENDER_ADDRESS_TOO_LONG
+        return None if reserved else pipeline.NOTICE_LIMIT_REACHED
 
     # ----------------------------------------------------------------- approval
 
@@ -519,7 +539,7 @@ class Activities:
                 outcome=entry.outcome,
                 error=entry.error,
                 now=now,
-                received_at=_storable(entry.email.date, now) if entry.email else now,
+                received_at=storable_time(entry.email.date, now) if entry.email else now,
                 note=entry.note,
                 marked=entry.marked,
                 held_back=entry.held_back,
@@ -731,7 +751,7 @@ def _request_action(request: ApprovalRequest) -> str:
     return f"approval_request:{request.request_id}"
 
 
-def _storable(moment: datetime, fallback: datetime) -> datetime:
+def storable_time(moment: datetime, fallback: datetime) -> datetime:
     """``moment``, or ``fallback`` when the database cannot hold it: the sender writes the
     Date header, and a nonsense date must not cost the message its audit entry."""
     try:

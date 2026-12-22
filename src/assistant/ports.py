@@ -178,6 +178,13 @@ class Store(Protocol):
         """
         ...
 
+    async def reserve_notice(
+        self, key: str, address: str, at: datetime, *, since: datetime, limit: int
+    ) -> bool:
+        """The same for the notifications to the manager about urgent mail from ``address``,
+        counted apart from the automatic replies."""
+        ...
+
     # meeting times between the decision and the approval request
     async def hold_slot(self, message_id: str, slot: TimeSlot, until: datetime) -> None:
         """Hold one time for the message; a later hold of the same message replaces it."""

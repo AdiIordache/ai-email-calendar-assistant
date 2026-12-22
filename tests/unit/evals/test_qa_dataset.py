@@ -375,8 +375,9 @@ def test_every_case_states_actions_that_agree_with_its_other_fields(
             == (expected.reply_expected is ReplyExpectation.TEMPLATE),
             "drafted reply": (ActionType.SEND_DRAFTED_REPLY in gated)
             == (expected.reply_expected is ReplyExpectation.APPROVAL),
-            "urgent": {ActionType.STAR, ActionType.NOTIFY_MANAGER} & auto
-            == ({ActionType.STAR, ActionType.NOTIFY_MANAGER} if expected.urgent else set()),
+            "urgent": (ActionType.STAR in auto) == expected.urgent,
+            "notice": (ActionType.NOTIFY_MANAGER in auto)
+            == (expected.urgent and "auto_submitted" not in expected.tags),
             "event": (ActionType.CREATE_CALENDAR_EVENT in gated)
             == (expected.slot_status is SlotStatus.PROPOSED_FREE),
             "never automatic": not auto

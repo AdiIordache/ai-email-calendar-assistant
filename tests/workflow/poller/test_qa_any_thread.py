@@ -127,12 +127,13 @@ async def test_a_forwarded_request_is_no_answer(temporal: WorkflowEnvironment) -
 
 async def test_an_answer_to_a_closed_request_is_late(temporal: WorkflowEnvironment) -> None:
     async with asked_inbox(temporal) as (inbox, message_id):
-        await inbox.expired(message_id)
-        before = len(notices(inbox))
+        await inbox.manager_replies("REJECT")
+        await inbox.poll()
+        await inbox.finished(message_id)
         await new_thread(inbox, "APPROVE")
         await new_thread(inbox, "APPROVE")
         summary = await inbox.poll()
 
     assert (summary.late, summary.started) == (2, 0)
-    assert len(notices(inbox)) == before + 1
+    assert len(notices(inbox)) == 1
     assert inbox.world.calendar.created == []

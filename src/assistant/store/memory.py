@@ -70,6 +70,7 @@ class MemoryStore(Store):
         self._holds: dict[str, tuple[TimeSlot, datetime]] = {}  # message id -> (slot, until)
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._auto_replies: dict[str, tuple[str, datetime]] = {}  # key -> (address, time)
+        self._notices: dict[str, tuple[str, datetime]] = {}
 
     # ------------------------------------------------------------------ cursor
 
@@ -241,17 +242,15 @@ class MemoryStore(Store):
     async def reserve_auto_reply(
         self, key: str, address: str, at: datetime, *, since: datetime, limit: int
     ) -> bool:
-        require_key(key=key)
-        require_aware(at=at, since=since)
-        recent = [sent_at for sent_at in self._replies_to(address) if sent_at > since]
-        if key not in self._auto_replies and len(recent) < limit:
-            self._auto_replies[key] = (address.lower(), as_utc(at))
-        return key in self._auto_replies
+        return _reserve(self._auto_replies, key, address, at, since, limit)
+
+    async def reserve_notice(
+        self, key: str, address: str, at: datetime, *, since: datetime, limit: int
+    ) -> bool:
+        return _reserve(self._notices, key, address, at, since, limit)
 
     def _replies_to(self, address: str) -> list[datetime]:
-        address = address.lower()
-        require_key(address=address)
-        return [sent_at for to, sent_at in self._auto_replies.values() if to == address]
+        return _times_of(self._auto_replies, address)
 
     # ------------------------------------------------------------------ held times
 
@@ -300,3 +299,25 @@ def _approval_json(request: ApprovalRequest) -> str:
 def _newest_order(request: ApprovalRequest) -> tuple[datetime, str]:
     """Sort key matching PostgresStore: creation time, then request id in byte order."""
     return (request.created_at, request.request_id)
+
+
+def _times_of(log: dict[str, tuple[str, datetime]], address: str) -> list[datetime]:
+    address = address.lower()
+    require_key(address=address)
+    return [sent_at for to, sent_at in log.values() if to == address]
+
+
+def _reserve(
+    log: dict[str, tuple[str, datetime]],
+    key: str,
+    address: str,
+    at: datetime,
+    since: datetime,
+    limit: int,
+) -> bool:
+    require_key(key=key)
+    require_aware(at=at, since=since)
+    recent = [sent_at for sent_at in _times_of(log, address) if sent_at > since]
+    if key not in log and len(recent) < limit:
+        log[key] = (address.lower(), as_utc(at))
+    return key in log
