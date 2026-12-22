@@ -155,7 +155,7 @@ services:
     restart: on-failure:5
 
   # Any number of these may run: `make up SCALE=3`. So no container name and no host port;
-  # the metrics port has no login and stays inside the compose network.
+  # the health port stays inside the compose network.
   worker:
     <<: *app
     depends_on:
@@ -172,7 +172,7 @@ services:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_API_KEY: ""
       TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-email-assistant}
-      METRICS_PORT: "9464"
+      WORKER_HEALTH_PORT: "9464"
     command: ["python", "-m", "assistant.worker"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9464/healthz', timeout=3)"]

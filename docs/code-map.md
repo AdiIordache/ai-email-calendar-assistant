@@ -59,8 +59,7 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/worker/connections.py` | connects the services, PostgreSQL and Temporal |
 | `src/assistant/worker/schedule.py` | the Temporal schedule that starts the polls |
 | `src/assistant/worker/check.py` | `--check`: tests the configuration and the connections |
-| `src/assistant/worker/metrics.py` | the metrics of one worker |
-| `src/assistant/worker/metrics_server.py` | serves `/metrics` and `/healthz` |
+| `src/assistant/worker/health.py` | serves `/healthz` for the container's health check |
 
 ## 3. The outside world: mail, Google, the model
 

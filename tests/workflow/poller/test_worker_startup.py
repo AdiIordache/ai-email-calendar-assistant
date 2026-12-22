@@ -19,10 +19,9 @@ from temporalio.client import ScheduleActionStartWorkflow, ScheduleOverlapPolicy
 from assistant.config import Settings
 from assistant.logging_setup import secret_values
 from assistant.ports import PermanentError, TransientError
-from assistant.resilience.rules import BreakerPolicy, CircuitState, FailureKind, TransitionReason
+from assistant.resilience.rules import BreakerPolicy, FailureKind
 from assistant.store.breakers import MemoryBreakerStore
 from assistant.worker.connections import connect_temporal
-from assistant.worker.metrics import Counters
 from assistant.worker.process import run
 from assistant.worker.schedule import poll_schedule
 from assistant.worker.settings import load_settings
@@ -112,16 +111,12 @@ async def test_the_reason_why_the_database_refuses_is_logged() -> None:
 
 @pytest.fixture
 def started(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """``run`` with everything outside the process replaced; ``counted`` is filled when it gets
+    """``run`` with everything outside the process replaced; ``served`` counts how often it gets
     as far as serving."""
-    fake = SimpleNamespace(missing=[], counted=[], breakers=MemoryBreakerStore(), schedules=0)
+    fake = SimpleNamespace(missing=[], served=0, breakers=MemoryBreakerStore(), schedules=0)
 
     @asynccontextmanager
-    async def dependencies(_: Settings, **callbacks: Any) -> AsyncIterator[None]:
-        callbacks["on_failover"]("timeout")
-        callbacks["on_circuit_change"](
-            "llm", CircuitState.CLOSED, CircuitState.OPEN, TransitionReason.THRESHOLD
-        )
+    async def dependencies(_: Settings) -> AsyncIterator[None]:
         yield None
 
     async def pool(*_: Any, **__: Any) -> Any:
@@ -136,9 +131,8 @@ def started(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def schedule(*_: Any) -> None:
         fake.schedules += 1
 
-    async def serve(*args: Any) -> None:
-        counters = next(arg for arg in args if isinstance(arg, Counters))
-        fake.counted.append(counters.exposition().decode().splitlines())
+    async def serve(*_: Any) -> None:
+        fake.served += 1
 
     monkeypatch.setattr("assistant.worker.connections.build_deps", dependencies)
     monkeypatch.setattr("assistant.worker.connections.create_pool", pool)
@@ -152,26 +146,11 @@ def started(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return fake
 
 
-async def test_the_process_counts_failovers_and_circuits_at_any_log_level(
-    started: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``run`` hands its counters to the dependencies; the log is not involved."""
-    monkeypatch.setattr(logging.getLogger("assistant"), "level", logging.CRITICAL)
-    await run(make_settings(**COMPLETE), asyncio.Event())
-
-    [lines] = started.counted
-    assert "assistant_model_failovers_total 1.0" in lines
-    assert (
-        'assistant_circuit_changes_total{dependency="llm",reason="threshold",state="open"} 1.0'
-        in lines
-    )
-
-
 async def test_a_missing_migration_stops_the_start(started: SimpleNamespace) -> None:
     started.missing = ["0007_slot_holds.sql"]
     with pytest.raises(PermanentError, match=r"0007_slot_holds\.sql"):
         await run(make_settings(**COMPLETE), asyncio.Event())
-    assert (started.schedules, started.counted) == (0, [])
+    assert (started.schedules, started.served) == (0, 0)
 
 
 async def test_a_restart_tries_a_repaired_sign_in_at_once(started: SimpleNamespace) -> None:

@@ -176,7 +176,7 @@ class Settings(BaseSettings):
     # Host names the dashboard answers to (it has no login): local access, and the compose
     # service name for a metrics scraper. "*" allows any host.
     dashboard_allowed_hosts: str = "localhost,127.0.0.1,[::1],dashboard"
-    metrics_port: int = 9464
+    worker_health_port: int = 9464
     # The optional MCP server (it has no login). Host names without ports, as for the dashboard.
     mcp_host: str = "127.0.0.1"  # the address it listens on
     mcp_port: int = Field(default=8765, ge=1, le=65535)

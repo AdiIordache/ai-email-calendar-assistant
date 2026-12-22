@@ -38,8 +38,8 @@ def load_settings() -> Settings:
         address = getattr(settings, name)
         if address and not _is_one_address(address):
             raise PermanentError(f"{name.upper()} must be one plain email address")
-    if not 0 <= settings.metrics_port <= 65535:
-        raise PermanentError("METRICS_PORT must be between 0 (any free port) and 65535")
+    if not 0 <= settings.worker_health_port <= 65535:
+        raise PermanentError("WORKER_HEALTH_PORT must be between 0 (any free port) and 65535")
     for name in (
         "google_calendar_id",
         "temporal_address",

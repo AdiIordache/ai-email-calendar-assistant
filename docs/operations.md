@@ -10,7 +10,7 @@ PostgreSQL and Temporal, so a worker can be stopped, replaced or multiplied at a
 | `src/assistant/worker/settings.py` | the settings that stop a start |
 | `src/assistant/worker/connections.py` | what is built and connected at the start |
 | `src/assistant/worker/schedule.py` | the poll schedule |
-| `src/assistant/worker/metrics.py`, `metrics_server.py` | the metrics, and the endpoint that serves them |
+| `src/assistant/worker/health.py` | the `/healthz` endpoint |
 | `src/assistant/worker/check.py` | `--check` |
 | `src/assistant/workflows/poll_workflow.py` | one poll: the order of its steps, and what a failure means for the cursor |
 | `src/assistant/workflows/poller.py` | the steps of a poll: list the new messages, route each one, move the cursor |
@@ -147,32 +147,15 @@ an unclear answer outside the approval thread: neither may cause the next notifi
 `missing_token`. Those last three may be somebody trying to forge an approval. They are neither
 obeyed nor answered.
 
-## Metrics
+## Health
 
-Prometheus text on `http://<worker>:9464/metrics` (`METRICS_PORT`; 0 takes any free port), and
-`/healthz`, which says only that the process is alive.
+`http://<worker>:9464/healthz` (`WORKER_HEALTH_PORT`; 0 takes any free port) says only that the
+process is alive; the container's health check asks it. It has no login and no published port, and
+answers only when the request names `worker`, this machine or its own address.
 
-| Metric | Source |
-|---|---|
-| `assistant_emails{label,outcome}` | database, last 500 emails |
-| `assistant_actions{type,status}` | database, last 500 emails |
-| `assistant_model_calls{provider,model}`, `assistant_model_tokens{provider,model,direction}` | database, last 500 emails |
-| `assistant_last_email_timestamp_seconds` | database |
-| `assistant_approvals{status}` | database, last 500 requests |
-| `assistant_pending_approvals`, `assistant_oldest_pending_approval_age_seconds` | database |
-| `assistant_circuit_state{dependency,state}` | database; 1 for the current state |
-| `assistant_database_up` | 0 when the database did not answer; the rows above are then missing |
-| `assistant_polls_total{outcome}` | this process |
-| `assistant_activity_failures_total{activity}` | this process; attempts, most of which are retried |
-| `assistant_model_failovers_total` | this process |
-| `assistant_circuit_changes_total{dependency,state,reason}` | this process; `state` is the new one |
-
-**With several workers** no port is published on the host. Scrape inside the compose network and let
-Prometheus find every worker (`dns_sd_configs` with the name `worker`, type `A`, port 9464). Add
-up the counters with `sum`. The database metrics are the same in every worker: use `max`.
-
-**Access:** the endpoint has no login. Do not publish its port. It answers only when the request
-names its own address, `worker`, or a host in `DASHBOARD_ALLOWED_HOSTS`.
+There is no metrics endpoint, since nothing here would read one. What a counter would show is in the
+log lines above: polls in `poll_completed`, failed steps in the step lines whose `outcome` is not
+`ok`, changes to the fallback model in `model_failover`, circuits in `circuit_changed`.
 
 ## What to do when
 
@@ -254,8 +237,8 @@ status 421, a page of another site 403.
 **Health:** `/healthz` answers 200 when the database does, else 503.
 
 **The dry run** (`triage_email`) needs a real model provider, and each call costs one classification.
-It uses the settings of the worker, but keeps its own circuit breakers. It is not counted in the
-worker's metrics. The number of dry runs is not limited. It treats every email as a new one: a pasted
+It uses the settings of the worker, but keeps its own circuit breakers. It is not recorded
+in the audit trail. The number of dry runs is not limited. It treats every email as a new one: a pasted
 answer to an approval request gets a label and a plan too, while the worker would act on the answer.
 Text pasted from an old email in another character set than UTF-8 can reach the model garbled.
 

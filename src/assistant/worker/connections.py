@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from importlib.resources import files
@@ -13,7 +13,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 
 from assistant.config import Settings
 from assistant.ports import PermanentError, TransientError
-from assistant.resilience.circuit import Breakers, OnChange
+from assistant.resilience.circuit import Breakers
 from assistant.resilience.rules import BreakerStore
 from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import Pool, create_pool, database_error
@@ -29,18 +29,13 @@ class Connections:
     """The dependencies of the activities, and what only the worker itself needs."""
 
     deps: Deps
-    pool: Pool  # its own small one: the metrics must not take the activities' connections
+    pool: Pool  # its own small one, beside the activities' connections
     breaker_store: BreakerStore
     breakers: Breakers
 
 
 @asynccontextmanager
-async def connections(
-    settings: Settings,
-    *,
-    on_circuit_change: OnChange | None = None,
-    on_failover: Callable[[str], None] | None = None,
-) -> AsyncIterator[Connections]:
+async def connections(settings: Settings) -> AsyncIterator[Connections]:
     """Everything built from the settings, closed again at the end of the block.
 
     ``PermanentError`` for a setting that cannot work, ``TransientError`` when the database
@@ -48,10 +43,7 @@ async def connections(
     """
     async with AsyncExitStack() as stack:
         try:
-            building = build_deps(
-                settings, on_circuit_change=on_circuit_change, on_failover=on_failover
-            )
-            deps = await stack.enter_async_context(building)
+            deps = await stack.enter_async_context(build_deps(settings))
         except ValueError as error:  # a setting that the resilience policies refuse
             raise PermanentError(str(error)) from None
         except TransientError as error:  # only the database is opened here

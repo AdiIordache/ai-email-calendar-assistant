@@ -31,8 +31,7 @@ from assistant.worker.connections import (
     connections,
     pending_migrations,
 )
-from assistant.worker.metrics import Counters, CountFailures, Metrics
-from assistant.worker.metrics_server import http_server, metrics_app
+from assistant.worker.health import health_app, http_server
 from assistant.worker.schedule import ensure_schedule
 from assistant.worker.settings import WEAK_VALUE_HINT, load_settings
 from assistant.workflows.activities import Activities
@@ -97,11 +96,7 @@ def concurrent_activities(settings: Settings) -> int:
 
 async def run(settings: Settings, stop: asyncio.Event) -> None:
     """Everything the process does, until ``stop`` is set."""
-    counters = Counters()
-    opened = connections(
-        settings, on_circuit_change=counters.circuit_changed, on_failover=counters.failed_over
-    )
-    async with opened as c:
+    async with connections(settings) as c:
         missing = await pending_migrations(c.pool)
         if missing:
             raise PermanentError(f"the database misses {', '.join(missing)}: {MIGRATE_HINT}")
@@ -113,7 +108,7 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
         await retry_repaired_endpoints(c.breaker_store)
         client = await connect_temporal(settings)
         await ensure_schedule(client, settings)
-        await serve(c.deps, c.breaker_store, client, stop, counters)
+        await serve(c.deps, client, stop)
 
 
 async def retry_repaired_endpoints(store: BreakerStore) -> None:
@@ -125,19 +120,11 @@ async def retry_repaired_endpoints(store: BreakerStore) -> None:
             _log("circuit_due_after_restart", dependency=name)
 
 
-async def serve(
-    deps: Deps,
-    breaker_store: BreakerStore,
-    client: Client,
-    stop: asyncio.Event,
-    counters: Counters | None = None,
-) -> None:
-    """Run the workflows and activities, and the metrics endpoint, until ``stop`` is set. Then
+async def serve(deps: Deps, client: Client, stop: asyncio.Event) -> None:
+    """Run the workflows and activities, and the health endpoint, until ``stop`` is set. Then
     take no new work, let the running activities finish within ``GRACEFUL_STOP`` and cancel the
     rest."""
     settings = deps.settings
-    counters = counters or Counters()
-    metrics = Metrics(deps.store, breaker_store, counters, clock=deps.clock)
     worker = Worker(
         client,
         task_queue=settings.temporal_task_queue,
@@ -145,20 +132,18 @@ async def serve(
         activities=[
             *Activities(deps).all(),
             *ApprovalActivities(deps).all(),
-            *PollerActivities(deps, on_poll=counters.polled).all(),
+            *PollerActivities(deps).all(),
         ],
-        interceptors=[CountFailures(counters)],
         max_concurrent_activities=concurrent_activities(settings),
         graceful_shutdown_timeout=GRACEFUL_STOP,
     )
-    server = http_server(metrics_app(metrics, settings), settings.metrics_port)
-    async with server as port, worker:
+    async with http_server(health_app(), settings.worker_health_port) as port, worker:
         _log(
             "worker_started",
             task_queue=settings.temporal_task_queue,
             poll_interval_seconds=settings.poll_interval_seconds,
             model_provider=settings.llm_provider.value,
-            metrics_port=port,
+            health_port=port,
         )
         await stop.wait()
         _log("worker_stopping")

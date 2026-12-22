@@ -19,7 +19,7 @@ NOT_FOR_THE_MCP_SERVER = {
     *("google_client_id", "google_client_secret", "google_refresh_token", "google_calendar_id"),
     # of the workflows, the other processes and the eval runner
     *("temporal_address", "temporal_namespace", "temporal_api_key", "temporal_task_queue"),
-    *("temporal_ui_url", "dashboard_port", "dashboard_allowed_hosts", "metrics_port"),
+    *("temporal_ui_url", "dashboard_port", "dashboard_allowed_hosts", "worker_health_port"),
     *("retry_initial_seconds", "retry_backoff_coefficient", "retry_max_interval_seconds"),
     *("retry_max_attempts", "retry_budget_seconds", "poll_interval_seconds", "full_sync_days"),
     *("auto_reply_daily_limit", "notify_daily_limit", "approval_reminder_hours"),
@@ -63,7 +63,12 @@ def test_the_worker_gets_longer_to_stop_than_it_needs() -> None:
     period = re.search(r"stop_grace_period: (\d+)s", _service("worker"))
     assert period
     needed = GRACEFUL_STOP.total_seconds() + GOOGLE_CALL_TIMEOUT_SECONDS
-    assert int(period[1]) >= needed + 10  # and the rest: connections, the metrics endpoint
+    assert int(period[1]) >= needed + 10  # and the rest: connections, the health endpoint
+
+
+def test_the_health_check_of_the_worker_asks_the_port_that_the_worker_is_given() -> None:
+    assert 'WORKER_HEALTH_PORT: "9464"\n' in _service("worker")
+    assert "http://127.0.0.1:9464/healthz" in _service("worker")
 
 
 def test_every_image_is_pinned_to_an_exact_version() -> None:

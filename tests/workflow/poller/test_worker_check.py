@@ -202,9 +202,9 @@ async def test_a_missing_variable_ends_the_check() -> None:
 async def test_the_command_ends_with_1_and_prints_a_line(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("METRICS_PORT", "none")
+    monkeypatch.setenv("WORKER_HEALTH_PORT", "none")
     assert main(["--check"]) == 1
-    assert "METRICS_PORT" in capsys.readouterr().out
+    assert "WORKER_HEALTH_PORT" in capsys.readouterr().out
 
 
 async def test_llm_belongs_to_check(capsys: pytest.CaptureFixture[str]) -> None:
