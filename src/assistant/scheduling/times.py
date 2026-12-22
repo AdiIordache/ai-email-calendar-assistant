@@ -191,7 +191,17 @@ def _resolve_one(proposal: ProposedTime, context: _Context, notes: list[str]) ->
         raise _Dropped(
             f"{phrase} ({start:%Y-%m-%d}) is more than {HORIZON.days} days after the email, dropped"
         )
-    named = _named_weekdays(proposal.source_phrase)
+    _check_weekday(start, _named_weekdays(proposal.source_phrase), phrase, notes)
+    season_note = _season_note(zone, naive_start, phrase)
+    if season_note:
+        notes.append(season_note)
+    if _happens_twice(naive_start, zone):
+        notes.append(f"{phrase}: {_repeated(naive_start, zone)}")
+    return TimeSlot(start=start, end=_end(start, zone, proposal, context, phrase, notes))
+
+
+def _check_weekday(start: datetime, named: set[int], phrase: str, notes: list[str]) -> None:
+    """Drop a proposal whose phrase names one weekday and whose date falls on another."""
     if len(named) > 1:  # a range or a choice ("Mon-Fri", "Monday or Tuesday")
         days = ", ".join(WEEKDAY_NAMES[d] for d in sorted(named))
         notes.append(f"{phrase} names several weekdays ({days}); the date was not checked")
@@ -201,12 +211,6 @@ def _resolve_one(proposal: ProposedTime, context: _Context, notes: list[str]) ->
             f"{phrase} names {WEEKDAY_NAMES[day]} but {start:%Y-%m-%d} is a "
             f"{WEEKDAY_NAMES[start.weekday()]}, dropped"
         )
-    season_note = _season_note(zone, naive_start, phrase)
-    if season_note:
-        notes.append(season_note)
-    if _happens_twice(naive_start, zone):
-        notes.append(f"{phrase}: {_repeated(naive_start, zone)}")
-    return TimeSlot(start=start, end=_end(start, zone, proposal, context, phrase, notes))
 
 
 def _end(

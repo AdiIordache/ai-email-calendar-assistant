@@ -295,6 +295,7 @@ def registrable_domain(host: str) -> str:
 
 _FOLDING_SPACE = re.compile(r"[ \t]+")
 _METHOD_RESULT = re.compile(r"([a-z0-9_-]+)(?:/[0-9]+)?\s*=\s*([a-z0-9_-]+)", re.IGNORECASE)
+_HEADER_FROM = re.compile(r"\bheader\.from\s*=\s*([^\s;]+)", re.IGNORECASE)
 _FAILURES = frozenset({"fail", "softfail", "permerror"})
 
 
@@ -372,9 +373,6 @@ def _spf_or_dkim(result: str) -> AuthResult:
     if result == "pass":
         return AuthResult.PASS
     return AuthResult.FAIL if result in _FAILURES else AuthResult.NONE
-
-
-_HEADER_FROM = re.compile(r"\bheader\.from\s*=\s*([^\s;]+)", re.IGNORECASE)
 
 
 def _dmarc(result: str, resinfo: str, sender_domain: str) -> AuthResult:

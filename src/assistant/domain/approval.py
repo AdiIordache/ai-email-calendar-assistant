@@ -78,6 +78,12 @@ _TEMPLATE_WORDS = {
 _URLSAFE_ALPHABET = "A-Za-z0-9_-"  # the alphabet of secrets.token_urlsafe
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
 _VERDICT = re.compile(r"(approve|reject)[\s.!,;:]*", re.IGNORECASE | re.ASCII)
+_LEADING_URGENT = re.compile(r"^urgent\s*[:!\-\u2013\u2014]+\s*", re.IGNORECASE)
+
+# How links in outside text are shown: "exact" for addresses and the draft (the manager
+# must see them as they are), "defang" for descriptive text, "strict" for descriptive text
+# of a message with phishing signs (host names defanged too).
+_Links = Literal["exact", "defang", "strict"]
 
 
 def parse_verdict(body_text: str) -> ApprovalVerdict:
@@ -174,9 +180,8 @@ def render_approval_request(
         lines += _describe(action, request, email, zone, links)
     if proposal is not None:
         lines += _alternatives(proposal, zone)
-    if proposal is not None and proposal.notes:
-        lines.append("")
-        lines += [_field("Note", note, links=links) for note in proposal.notes]
+        if proposal.notes:
+            lines += ["", *(_field("Note", note, links=links) for note in proposal.notes)]
     if request.draft_body is not None:
         lines += ["", "Draft reply:"]
         if request.draft_subject is not None:
@@ -189,9 +194,6 @@ def render_approval_request(
         token_line(request.token),
     ]
     return approval_subject(request.token, email.subject), "\n".join(lines)
-
-
-_LEADING_URGENT = re.compile(r"^urgent\s*[:!\-\u2013\u2014]+\s*", re.IGNORECASE)
 
 
 def render_manager_notification(email: Email, decision: Decision) -> tuple[str, str]:
@@ -221,12 +223,6 @@ def _warning(decision: Decision) -> list[str]:
         f"Warning: this message shows signs of phishing ({', '.join(words)}). "
         "Do not open links in it or reply to it."
     ]
-
-
-# How links in outside text are shown: "exact" for addresses and the draft (the manager
-# must see them as they are), "defang" for descriptive text, "strict" for descriptive text
-# of a message with phishing signs (host names defanged too).
-_Links = Literal["exact", "defang", "strict"]
 
 
 def _links_for(decision: Decision) -> _Links:

@@ -16,6 +16,7 @@ import secrets
 
 # A dot-atom domain: nothing that could end the Message-ID or start a new header.
 _DOMAIN = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*")
+_TOKEN_BYTES = 24  # 192 random bits, 32 characters once encoded
 
 
 def workflow_id(message_id: str) -> str:
@@ -54,4 +55,4 @@ def calendar_event_id(key: str) -> str:
 
 def new_approval_token() -> str:
     """A fresh random token for one approval request; whoever answers has to know it."""
-    return secrets.token_urlsafe(24)
+    return secrets.token_urlsafe(_TOKEN_BYTES)

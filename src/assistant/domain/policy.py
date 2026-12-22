@@ -30,6 +30,15 @@ from assistant.domain.models import (
     TemplateId,
 )
 
+# The security reasons that put the whole message up for review. A Reply-To on another domain
+# is not one of them: it is routine for newsletters, so it only blocks replies.
+_REVIEW_REASONS = frozenset({SUSPICIOUS_LINK, DMARC_FAIL})
+
+_REFINED_PURPOSE = {
+    SlotStatus.COUNTER_PROPOSAL: DraftPurpose.MEETING_COUNTER,
+    SlotStatus.NO_VALID_TIME: DraftPurpose.MEETING_ASK_TIMES,
+}
+
 
 def build_plan(decision: Decision, signals: Signals, config: PolicyConfig) -> ActionPlan:
     """The actions for one message, in execution order."""
@@ -49,11 +58,10 @@ def build_plan(decision: Decision, signals: Signals, config: PolicyConfig) -> Ac
     template = None if drafted else _template_reply(decision, config)
 
     # A phishing signal on mail the model did not call spam: the model may have been
-    # fooled, so the mail stays in the inbox, marked for review, and nothing is sent.
-    suspect = any(reason in _PHISHING_SIGNALS for reason in decision.block_reasons)
+    # fooled, so the mail stays in the inbox, marked for review. Nothing is sent either,
+    # because every block reason rules out both kinds of reply above.
+    suspect = any(reason in _REVIEW_REASONS for reason in decision.block_reasons)
     needs_review = decision.needs_review or hand_off or suspect
-    if suspect:
-        template = None
     names = label_names(decision.model_copy(update={"needs_review": needs_review}))
     labels = [config.label_prefix + name for name in names]
     actions = [Action(type=ActionType.APPLY_LABELS, add_labels=labels)]
@@ -110,15 +118,6 @@ def label_names(decision: Decision) -> list[str]:
     if decision.primary_label is PrimaryLabel.INFO_ONLY and decision.is_financial_document:
         names.append(FINANCE_LABEL)
     return names
-
-
-# Reply-to on another domain is routine for newsletters, so it only blocks replies.
-_PHISHING_SIGNALS = frozenset({SUSPICIOUS_LINK, DMARC_FAIL})
-
-_REFINED_PURPOSE = {
-    SlotStatus.COUNTER_PROPOSAL: DraftPurpose.MEETING_COUNTER,
-    SlotStatus.NO_VALID_TIME: DraftPurpose.MEETING_ASK_TIMES,
-}
 
 
 def _gated_actions(decision: Decision, signals: Signals) -> list[Action]:
