@@ -255,6 +255,6 @@ async def test_mail_the_guardrails_call_spam_says_so_in_the_audit(
     entry = await run.handled()
 
     [moved] = entry.actions
-    assert (moved.type, moved.status) == (ActionType.MOVE_TO_SPAM, DONE)
-    assert moved.detail == "primary_label TASK -> SPAM: DMARC fail with a suspicious link"
+    assert (moved.type, moved.status, moved.detail) == (ActionType.MOVE_TO_SPAM, DONE, None)
+    assert entry.overrides == ["primary_label TASK -> SPAM: DMARC fail with a suspicious link"]
     assert entry.labels == ["SPAM"]

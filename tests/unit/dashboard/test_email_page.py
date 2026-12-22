@@ -42,6 +42,19 @@ def test_the_page_says_which_steps_needed_a_second_retry_budget() -> None:
     assert "retry budget" not in client.get("/emails/quick").text
 
 
+def test_the_page_says_what_the_guardrails_changed() -> None:
+    store = MemoryStore()
+    changes = ["primary_label TASK -> SPAM: <b>DMARC</b> fail", "urgent cleared"]
+    seed(store, [audit_entry("forged", overrides=changes), audit_entry("plain")])
+    client = make_client(store)
+
+    page = client.get("/emails/forged")
+    shown = text(field(html(page), "Changed by the guardrails"))
+    assert shown == "primary_label TASK -> SPAM: <b>DMARC</b> fail; urgent cleared"
+    assert "<b>DMARC" not in page.text
+    assert "guardrails" not in client.get("/emails/plain").text
+
+
 def test_every_field_of_the_audit_entry_is_shown() -> None:
     entry = audit_entry(
         "msg-1",
