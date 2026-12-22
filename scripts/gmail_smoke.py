@@ -48,7 +48,7 @@ CHECKS: Final = (
 )
 FIND_TIMEOUT_SECONDS: Final = 60.0
 POLL_SECONDS: Final = 2.0
-_READ_HEADERS: Final = ("X-Assistant-Key", "Auto-Submitted", "Message-ID", "Subject")
+_READ_HEADERS: Final = ("X-Assistant-Key", "Auto-Submitted", "Message-ID")
 _SUBJECT: Final = "Assistant smoke check"
 _BODY: Final = (
     "Automated smoke check of the AI email assistant's Gmail adapter, sent by\n"
