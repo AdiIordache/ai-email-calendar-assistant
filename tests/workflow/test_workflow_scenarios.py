@@ -17,12 +17,13 @@ from assistant.domain.models import (
     ApprovalVerdict,
     Confidence,
     Email,
+    Link,
     Outcome,
 )
 from assistant.workflows.contracts import STATUS_QUERY, EmailWorkflowStatus
 from evals.loader import load_cases, load_context
 from tests.unit.pipeline.eval_answers import eval_settings, scripted_classification
-from tests.unit.pipeline.support import make_draft, parse_raw
+from tests.unit.pipeline.support import make_classification, make_draft, parse_raw
 
 from .harness import Run, new_run, statuses
 from .support import RoleLLM
@@ -237,3 +238,21 @@ async def test_a_message_the_model_is_unsure_about_ends_in_review(
     assert entry.outcome is Outcome.NEEDS_REVIEW
     assert "NeedsReview" in run.world.gmail.labels_of(run.message_id)
     assert entry.error is None
+
+
+async def test_mail_the_guardrails_call_spam_says_so_in_the_audit(
+    temporal: WorkflowEnvironment,
+) -> None:
+    forged = {
+        "headers": {"authentication-results": "mx.google.com; dmarc=fail header.from=x.example"},
+        "links": [Link(url="http://198.51.100.7/login")],
+    }
+    llm = RoleLLM(make_classification(primary_label="TASK"))
+    run = await new_run(temporal, llm=llm, email=forged)
+
+    entry = await run.handled()
+
+    [moved] = entry.actions
+    assert (moved.type, moved.status) == (ActionType.MOVE_TO_SPAM, DONE)
+    assert moved.detail == "primary_label TASK -> SPAM: DMARC fail with a suspicious link"
+    assert entry.labels == ["SPAM"]

@@ -217,6 +217,9 @@ for automatic mail", "the approved time is no longer free", ...). The
 phrases are fixed in `assistant.pipeline`, never text from the mail or a provider. The dashboard shows
 them as "Held back because". It is empty when nothing was held back.
 
+When the guardrails changed the model's answer, the detail of the first action says so, for example
+"primary_label TASK -> SPAM: DMARC fail with a suspicious link" on `move_to_spam`.
+
 ## What an operator sees in the Temporal UI
 
 - **Waiting for the manager:** status Running, last events a completed `write_audit` and two

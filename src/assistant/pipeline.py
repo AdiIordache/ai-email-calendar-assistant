@@ -747,7 +747,7 @@ def audit_entry(
         received_at=received_at or email.date,
         labels=labels,
         urgent=decision.urgent if decision else False,
-        actions=run.actions,
+        actions=_with_overrides(run.actions, decision),
         outcome=run.outcome,
         model_usage=run.usage,
         summary=_one_line(summary if run.note is None else run.note, AUDIT_TEXT_CHARS),
@@ -756,6 +756,17 @@ def audit_entry(
         retried_steps=run.retried_steps,
         updated_at=now,
     )
+
+
+def _with_overrides(actions: list[ActionRecord], decision: Decision | None) -> list[ActionRecord]:
+    """The actions, where the detail of the first also says what the guardrails changed in the
+    model's answer: the first action of every plan files the message, by its label or as spam."""
+    if decision is None or not decision.overrides or not actions:
+        return actions
+    first, *others = actions
+    words = [first.detail] if first.detail else []
+    detail = "; ".join([*words, *decision.overrides])
+    return [first.model_copy(update={"detail": detail}), *others]
 
 
 def _audit_labels(decided: Decided) -> list[str]:

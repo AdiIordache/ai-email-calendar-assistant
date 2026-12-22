@@ -202,3 +202,41 @@ async def test_the_review_label_is_listed_once() -> None:
     decided = await _decided(make_classification(primary_label="TASK", confidence="low"))
 
     assert _entry(make_email(), decided, marked=True).labels == ["TASK", "NeedsReview"]
+
+
+SPAM_BY_CODE = "primary_label TASK -> SPAM: DMARC fail with a suspicious link"
+
+
+async def _overridden(*records: ActionRecord, **classification: Any) -> list[ActionRecord]:
+    """The actions in the entry of a forged mail the model took for a task."""
+    decided = await _decided(
+        make_classification(primary_label="TASK", **classification),
+        dmarc="fail",
+        suspicious_links=["ip_host:http://198.51.100.7/login"],
+    )
+    assert [action.type for action in decided.plan.actions] == [ActionType.MOVE_TO_SPAM]
+    return _entry(make_email(), decided, actions=list(records)).actions
+
+
+def _moved(status: ActionStatus, detail: str | None = None) -> ActionRecord:
+    return ActionRecord(
+        type=ActionType.MOVE_TO_SPAM, mode=ApprovalMode.AUTO, status=status, detail=detail
+    )
+
+
+async def test_the_entry_says_why_the_guardrails_overrode_the_model() -> None:
+    [once] = await _overridden(_moved(ActionStatus.DONE))
+    [twice] = await _overridden(_moved(ActionStatus.DONE), urgent=True)
+
+    assert once == _moved(ActionStatus.DONE, SPAM_BY_CODE)
+    assert twice.detail == f"{SPAM_BY_CODE}; urgent cleared: SPAM is never urgent"
+
+
+async def test_the_reason_of_an_override_does_not_replace_the_error_of_the_action() -> None:
+    [record] = await _overridden(_moved(ActionStatus.FAILED, "change_labels failed: HTTP 400"))
+
+    assert record.detail == f"change_labels failed: HTTP 400; {SPAM_BY_CODE}"
+
+
+async def test_an_override_without_a_recorded_action_is_no_error() -> None:
+    assert await _overridden() == []
