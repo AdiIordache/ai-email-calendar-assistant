@@ -1,5 +1,5 @@
 # Only for running terraform by hand (copy to terraform.tfvars). `make deploy` takes these values
-# from the .env file in the repository's root, and those win.
+# from the .env file in the repository's root, and those win. Only the last two are not in .env.
 project_id   = "my-project"
 region       = "europe-west3"
 zone         = "europe-west3-a"
@@ -9,3 +9,7 @@ alert_email  = ""
 # The ports of docker-compose.yml (DASHBOARD_PORT, TEMPORAL_UI_PORT), for the tunnel command.
 dashboard_port   = 8000
 temporal_ui_port = 8080
+
+# Backup of the VM's disk. `make deploy` reads these from terraform.tfvars; the values are the defaults.
+snapshots_per_day       = 1
+snapshot_retention_days = 7

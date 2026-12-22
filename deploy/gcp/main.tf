@@ -191,6 +191,66 @@ resource "google_compute_instance" "vm" {
   ]
 }
 
+# ---------------------------------------------------------------------------- backup
+
+resource "google_compute_resource_policy" "snapshots" {
+  name        = "${local.name}-snapshots"
+  description = "Snapshots of the VM's disk, the only backup of the database."
+  region      = var.region
+
+  snapshot_schedule_policy {
+    schedule {
+      # Google starts it within an hour of this time (UTC).
+      dynamic "daily_schedule" {
+        for_each = var.snapshots_per_day == 1 ? [1] : []
+        content {
+          days_in_cycle = 1
+          start_time    = "04:00"
+        }
+      }
+      dynamic "hourly_schedule" {
+        for_each = var.snapshots_per_day == 1 ? [] : [24 / var.snapshots_per_day]
+        content {
+          hours_in_cycle = hourly_schedule.value
+          start_time     = "04:00"
+        }
+      }
+    }
+
+    retention_policy {
+      max_retention_days = var.snapshot_retention_days
+      # The default keeps them for ever once the disk is gone.
+      on_source_disk_delete = "APPLY_RETENTION_POLICY"
+    }
+
+    snapshot_properties {
+      storage_locations = [var.region]
+      # Terraform does not know the snapshots; destroy.sh finds them by this label.
+      labels = {
+        created-by = "email-assistant-schedule"
+      }
+    }
+  }
+
+  depends_on = [google_project_service.required]
+}
+
+# Not resource_policies of the VM's boot_disk: adding that to an existing VM would replace it.
+resource "google_compute_disk_resource_policy_attachment" "snapshots" {
+  name = google_compute_resource_policy.snapshots.name
+  # The boot disk has the name of its VM.
+  disk = google_compute_instance.vm.name
+  zone = var.zone
+
+  lifecycle {
+    # A new VM has a new disk under the old name, and a schedule in use cannot be deleted.
+    replace_triggered_by = [
+      google_compute_instance.vm.instance_id,
+      google_compute_resource_policy.snapshots.id,
+    ]
+  }
+}
+
 # ---------------------------------------------------------------------------- monitoring
 
 # Docker's gcplogs driver sends each line as text in jsonPayload.message. The other forms are
