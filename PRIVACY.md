@@ -32,6 +32,9 @@ With the consent of the inbox owner (Google OAuth, scopes `gmail.modify` and
 - **Google Cloud, if you deploy there** (`deploy/gcp`). The database is on the VM's disk and in its
   daily snapshots, the log lines go to Cloud Logging, and `.env` is in Secret Manager, all in your
   own project.
+- **Your MCP client, if you start the optional MCP server.** The sender, subject and summary of the
+  processed emails go to the client that asks, and so to the model behind it. An email you paste
+  for a dry run is sent to your configured model provider.
 - **Nowhere else.** The project has no analytics, no telemetry and no third-party sharing.
 
 Links in emails are never opened. Gmail delivers an email together with its attachments, so they pass

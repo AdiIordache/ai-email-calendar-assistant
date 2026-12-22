@@ -219,13 +219,51 @@ message that cannot be routed is given up on after 5 unexpected errors in one po
 made 10 polls stop early, or that 10 polls could not finish, is given up on the next time it fails. A
 poll spends at most 2 minutes on one message and then goes on with the others.
 
+## The MCP server
+
+Optional and read-only (`python -m assistant.mcp_server`); what its tools return is in `README.md`.
+
+**Start:** `make mcp`. It ends with the address, `http://localhost:8765/mcp` (streamable HTTP;
+`MCP_PORT` changes the port on the host). A plain `make up` neither starts nor stops it, and does not
+update one that runs: use `make mcp` again after a change of `.env` or of the code.
+
+**Stop:** `docker compose --profile mcp stop mcp`, or `make down` with everything else. Nothing depends
+on it.
+
+**Over stdio** the client starts the process itself, in a checkout with uv:
+
+```
+uv --directory <this checkout> run python -m assistant.mcp_server --stdio
+```
+
+It reads the `.env` of the checkout. `DATABASE_URL` must be set there, with your `APP_DB_PASSWORD` and
+`POSTGRES_PORT`; the containers do not use that line. The log goes to stderr.
+
+**Host names:** it answers only to the names in `MCP_ALLOWED_HOSTS`, on any port. Another `Host` gets
+status 421, a page of another site 403.
+
+**Health:** `/healthz` answers 200 when the database does, else 503.
+
+**The dry run** (`triage_email`) needs a real model provider, and each call costs one classification.
+It uses the settings of the worker, but keeps its own circuit breakers. It is not counted in the
+worker's metrics. The number of dry runs is not limited. It treats every email as a new one: a pasted
+answer to an approval request gets a label and a plan too, while the worker would act on the answer.
+Text pasted from an old email in another character set than UTF-8 can reach the model garbled.
+
+| Event | Meaning |
+|---|---|
+| `mcp_server_started` | it is about to serve: `transport`, `port` |
+| `mcp_server_failed` (CRITICAL) | it could not start; `error` says why. A wrong setting is printed as `FAILED configuration` instead |
+| `mcp_tool_call` | one call: `tool`, `duration_ms`, `outcome` (`ok` or the kind of error) and `error`. Never the arguments. A call with invalid arguments reaches no tool and leaves no line |
+
 ## Private data
 
 The Temporal history holds the trimmed email, the draft and the approval token of every run, for
 `TEMPORAL_RETENTION_DAYS` (30) after the run finished; then Temporal deletes it, and the link on the
 dashboard leads nowhere. Whoever can open the Temporal UI can read them. The UI
 has no login: compose binds it to localhost, and in the cloud it is reached through a tunnel. The
-dashboard has no login either and is reached the same way.
+dashboard has no login either and is reached the same way. Nor has the optional MCP server, which
+shows senders, subjects and summaries to every program on the machine that asks.
 
 **Disk space.** Every poll is a run too, and is kept as long as the others. An empty poll takes about
 25 KB in PostgreSQL (measured with Temporal 1.33.0, right after `VACUUM FULL`; a live database needs

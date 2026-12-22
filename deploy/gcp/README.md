@@ -2,6 +2,7 @@
 
 One command puts the whole stack of `docker-compose.yml` on one Compute Engine VM: the worker, the
 dashboard, Temporal with its UI, and PostgreSQL. Nothing on it can be reached from the internet.
+The optional MCP server is not started there.
 
 ## Before you start
 

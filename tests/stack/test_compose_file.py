@@ -8,9 +8,23 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from assistant.config import Settings
+
 ROOT = Path(__file__).parents[2]
 COMPOSE = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-LONG_RUNNING = ("postgresql", "temporal", "temporal-ui", "worker", "dashboard")
+LONG_RUNNING = ("postgresql", "temporal", "temporal-ui", "worker", "dashboard", "mcp")
+# The settings that the MCP server does without. A new setting belongs here or in its environment.
+NOT_FOR_THE_MCP_SERVER = {
+    # what could write: it gets no Google credential
+    *("google_client_id", "google_client_secret", "google_refresh_token", "google_calendar_id"),
+    # of the workflows, the other processes and the eval runner
+    *("temporal_address", "temporal_namespace", "temporal_api_key", "temporal_task_queue"),
+    *("temporal_ui_url", "dashboard_port", "dashboard_allowed_hosts", "metrics_port"),
+    *("retry_initial_seconds", "retry_backoff_coefficient", "retry_max_interval_seconds"),
+    *("retry_max_attempts", "retry_budget_seconds", "poll_interval_seconds", "full_sync_days"),
+    *("auto_reply_daily_limit", "notify_daily_limit", "approval_reminder_hours"),
+    *("approval_expiry_hours", "llm_max_spend_usd"),
+}
 
 
 def _service(name: str) -> str:
@@ -25,9 +39,9 @@ def _published() -> list[str]:
 
 
 def test_every_published_port_is_bound_to_localhost() -> None:
-    assert len(_published()) == 3
+    assert len(_published()) == 4
     assert all(port.startswith("127.0.0.1:") for port in _published())
-    assert COMPOSE.count("ports:") == 3
+    assert COMPOSE.count("ports:") == 4
 
 
 def test_every_long_running_service_has_a_health_check_and_restarts() -> None:
@@ -68,6 +82,40 @@ def test_only_the_worker_gets_the_whole_env_file() -> None:
     """The dashboard has no login and needs no Google or model credential."""
     assert COMPOSE.count("env_file:") == 1
     assert "env_file:" in _service("worker")
+
+
+def test_only_the_mcp_server_is_optional() -> None:
+    assert COMPOSE.count("profiles:") == 1
+    assert "profiles: [mcp]" in _service("mcp")
+
+
+def test_the_mcp_server_gets_every_setting_it_uses_and_no_google_credential() -> None:
+    """Its dry run decides with the policy settings of the worker, so none may be forgotten."""
+    given = {name.lower() for name in re.findall(r"^      ([A-Z_]+):", _service("mcp"), re.M)}
+    assert given == set(Settings.model_fields) - NOT_FOR_THE_MCP_SERVER
+
+
+def test_the_mcp_server_never_migrates_the_database() -> None:
+    assert 'command: ["python", "-m", "assistant.mcp_server"]' in _service("mcp")
+    assert "service_completed_successfully" in _service("mcp")
+
+
+def test_the_services_without_a_login_can_change_nothing_in_their_container() -> None:
+    for name in ("dashboard", "mcp"):
+        assert "<<: *app\n" in _service(name), name
+        assert "mem_limit:" in _service(name), name
+    app = COMPOSE.split("\nx-app: &app\n")[1].split("\n\n")[0]
+    assert "<<: *locked-down" in app
+    assert "read_only: true" in app
+    locked_down = COMPOSE.split("\nx-locked-down: &locked-down\n")[1].split("\n\n")[0]
+    assert "cap_drop: [ALL]" in locked_down
+    assert "no-new-privileges:true" in locked_down
+
+
+def test_the_mcp_server_is_reached_and_checked_at_its_published_port() -> None:
+    assert "MCP_HOST: 0.0.0.0\n" in _service("mcp")  # else only the container itself
+    assert 'MCP_PORT: "8765"\n' in _service("mcp")
+    assert "http://127.0.0.1:8765/healthz" in _service("mcp")
 
 
 def test_the_image_and_the_checkout_use_the_same_python() -> None:

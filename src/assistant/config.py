@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import time
 from enum import StrEnum
 from functools import lru_cache
@@ -20,6 +21,9 @@ MAX_MEETING_MINUTES = 480
 # use, and small enough for every calculation with them (dates, and the workflow engine's fields).
 _MAX_SECONDS = 30 * 24 * 3600
 _MAX_ATTEMPTS = 1_000_000
+
+# A name as a Host header has it, without the port.
+_HOST_NAME = re.compile(r"[a-z0-9._-]+|\[[0-9a-f:.]+\]")
 
 
 class SendMode(StrEnum):
@@ -173,6 +177,10 @@ class Settings(BaseSettings):
     # service name for a metrics scraper. "*" allows any host.
     dashboard_allowed_hosts: str = "localhost,127.0.0.1,[::1],dashboard"
     metrics_port: int = 9464
+    # The optional MCP server (it has no login). Host names without ports, as for the dashboard.
+    mcp_host: str = "127.0.0.1"  # the address it listens on
+    mcp_port: int = Field(default=8765, ge=1, le=65535)
+    mcp_allowed_hosts: str = "localhost,127.0.0.1,[::1]"
     log_level: str = "INFO"
 
     @field_validator("gmail_address", "manager_email")
@@ -303,10 +311,24 @@ class Settings(BaseSettings):
             raise ValueError("DASHBOARD_ALLOWED_HOSTS must name at least one host (or *)")
         return self
 
+    @model_validator(mode="after")
+    def _check_mcp_server(self) -> Settings:
+        if not self.mcp_host.strip():
+            raise ValueError("MCP_HOST must be an address to listen on")
+        if not self.mcp_hosts() or not all(map(_HOST_NAME.fullmatch, self.mcp_hosts())):
+            raise ValueError(
+                "MCP_ALLOWED_HOSTS must be host names without scheme and port, an IPv6 address in "
+                "brackets (there is no *)"
+            )
+        return self
+
     def dashboard_hosts(self) -> frozenset[str]:
-        """The allowed Host names, lower case, without ports."""
-        names = (name.strip().lower() for name in self.dashboard_allowed_hosts.split(","))
-        return frozenset(name for name in names if name)
+        """The Host names the dashboard answers to, lower case, without ports."""
+        return _host_names(self.dashboard_allowed_hosts)
+
+    def mcp_hosts(self) -> frozenset[str]:
+        """The Host names the MCP server answers to, lower case, without ports."""
+        return _host_names(self.mcp_allowed_hosts)
 
     def policy(self) -> PolicyConfig:
         return PolicyConfig(
@@ -327,6 +349,11 @@ class Settings(BaseSettings):
             alternatives=self.meeting_alternatives,
             search_days=self.meeting_search_days,
         )
+
+
+def _host_names(value: str) -> frozenset[str]:
+    names = (name.strip().lower() for name in value.split(","))
+    return frozenset(name for name in names if name)
 
 
 @lru_cache

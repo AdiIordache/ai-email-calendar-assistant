@@ -1,0 +1,42 @@
+"""What the targets of the ``Makefile`` would run, asked with ``make -n``: nothing is started."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parents[2]
+PROFILE = "docker compose --profile mcp"
+
+pytestmark = pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
+
+
+def _would_run(target: str) -> str:
+    environment = {"PATH": os.environ["PATH"]}
+    return subprocess.run(  # noqa: S603 (our own Makefile)
+        ["make", "-n", target],  # noqa: S607
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+def test_make_up_leaves_the_mcp_server_out() -> None:
+    assert "--profile" not in _would_run("up")
+
+
+def test_make_mcp_starts_the_stack_with_the_mcp_server() -> None:
+    assert f'up COMPOSE="{PROFILE}"' in _would_run("mcp")
+
+
+@pytest.mark.parametrize("target", ["down", "logs", "ps", "reset"])
+def test_a_started_mcp_server_is_stopped_and_shown_with_the_rest(target: str) -> None:
+    commands = [line for line in _would_run(target).splitlines() if "docker compose" in line]
+    assert commands
+    assert all(PROFILE in line for line in commands)

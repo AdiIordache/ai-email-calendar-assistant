@@ -11,7 +11,7 @@ Every module of the assistant and its evals, in the order to read them. The firs
 - Whether a mail may be sent now or already went out: `SideEffects.send` in `src/assistant/workflows/side_effects.py`; for a booking, `book_event` in `src/assistant/workflows/approval_steps.py`.
 - When calls to a failing service stop and start again: `admit`, `succeeded` and `failed` in `src/assistant/resilience/rules.py`.
 
-**Who may import whom.** The rules (`domain`, `mail`, `scheduling`, `pipeline`) do no I/O themselves and know the outside only through the interfaces in `ports.py`. The adapters (`google`, `llm`, `store`) implement those interfaces and do not import each other. Only `wiring.py`, `workflows/deps.py`, `worker` and `dashboard/app.py` choose an adapter and connect it; `tests/unit/test_layering.py` holds the full table and fails on any other import.
+**Who may import whom.** The rules (`domain`, `mail`, `scheduling`, `pipeline`) do no I/O themselves and know the outside only through the interfaces in `ports.py`. The adapters (`google`, `llm`, `store`) implement those interfaces and do not import each other. Only `wiring.py`, `workflows/deps.py`, `worker`, `dashboard/app.py` and `mcp_server/__main__.py` choose an adapter and connect it; `tests/unit/test_layering.py` holds the full table and fails on any other import.
 
 ## 1. What to do with an email
 
@@ -119,6 +119,11 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/dashboard/connections.py` | the breaker table on the overview |
 | `src/assistant/dashboard/present.py` | how values are shown |
 | `src/assistant/dashboard/security.py` | the security headers |
+| `src/assistant/mcp_server/tools.py` | the five read-only tools of the optional MCP server |
+| `src/assistant/mcp_server/triage.py` | its dry run: what the assistant would do with an email |
+| `src/assistant/mcp_server/results.py` | what the tools return, and how text from an email is cleaned |
+| `src/assistant/mcp_server/server.py` | registers the tools with the MCP SDK; the log line, the host check |
+| `src/assistant/mcp_server/__main__.py` | the command line; connects the database, read-only, and the model |
 
 ## 5. Measuring the model: the evals
 

@@ -2,7 +2,8 @@
 
 Rules are at the bottom and I/O is at the edge. The logic knows the outside world only through
 the interfaces in ``ports``; the adapters implement them; only the composition roots
-(``wiring``, ``workflows.deps``, ``worker``, ``dashboard.app``) choose an adapter and connect it.
+(``wiring``, ``workflows.deps``, ``worker``, ``dashboard.app``, ``mcp_server.__main__``) choose an
+adapter and connect it.
 
 The imports are read from the source with ``ast``, nothing is imported, and an import inside a
 function or under ``TYPE_CHECKING`` counts like any other. Names are relative to ``assistant``;
@@ -169,6 +170,46 @@ MAY_IMPORT: dict[str, set[str]] = {
         "resilience.rules",
         "store",
     },
+    # The optional MCP server: it reads the store and decides about an email without acting on it.
+    "mcp_server": set(),  # a new module here needs a row of its own
+    "mcp_server.results": {
+        "config",
+        "domain.models",
+        "llm.untrusted",
+        "logging_setup",
+        "monitoring.totals",
+    },
+    "mcp_server.triage": {
+        "bounded_wait",
+        "config",
+        "domain.models",
+        "mail",
+        "mcp_server.results",
+        "pipeline.decisions",
+        "ports",
+    },
+    "mcp_server.tools": {
+        "bounded_wait",
+        "config",
+        "domain",
+        "mcp_server.results",
+        "mcp_server.triage",
+        "monitoring.totals",
+        "pipeline.outgoing",
+        "ports",
+        "resilience.rules",
+    },
+    "mcp_server.server": {"config", "mcp_server.tools", "ports"},
+    # Its composition root connects the store and the model: no Google.
+    "mcp_server.__main__": {
+        "config",
+        "logging_setup",
+        "mcp_server",
+        "ports",
+        "store.breakers",
+        "store.postgres",
+        "wiring",
+    },
     "wiring": {"config", "llm.factory", "ports", "resilience"},
     "workflows.deps": ANYTHING,
     "worker": ANYTHING,
@@ -206,6 +247,16 @@ def test_every_import_follows_the_table() -> None:
         if not _is_allowed(module, imported) and (module, imported) not in EXCEPTIONS
     ]
     assert not broken, "\n".join(broken)
+
+
+def test_nothing_depends_on_the_optional_mcp_server() -> None:
+    importers = {
+        module
+        for module, path in _modules()
+        for imported in _imports(path.read_text(encoding="utf-8"))
+        if _covers("mcp_server", imported)
+    }
+    assert not [module for module in importers if not _covers("mcp_server", module)]
 
 
 def test_every_exception_is_still_needed() -> None:

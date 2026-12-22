@@ -258,6 +258,7 @@ async def create_pool(
     max_size: int = 5,
     timeout: float = 5.0,  # noqa: ASYNC109 (a pool setting: how long a caller waits for a connection)
     statement_timeout: float = 3.0,
+    read_only: bool = False,
 ) -> Pool:
     """Open a connection pool for the store, waiting until ``min_size`` connections exist.
 
@@ -275,13 +276,15 @@ async def create_pool(
     Every connection is checked before it is handed out, so one the server dropped is
     replaced instead of failing the next query. Every connection runs READ COMMITTED
     whatever the server's default: a stricter level answers the losers of a race with an
-    error.
+    error. With ``read_only`` PostgreSQL refuses every write of these connections.
     """
 
     async def configure(conn: AsyncConnection[Any]) -> None:
         if isinstance(conn, BoundedConnection):
             conn.answer_limit = answer_limit(statement_timeout)
         await conn.set_isolation_level(IsolationLevel.READ_COMMITTED)
+        if read_only:
+            await conn.set_read_only(True)
 
     try:
         pool: Pool = AsyncConnectionPool(

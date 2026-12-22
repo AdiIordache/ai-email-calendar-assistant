@@ -91,6 +91,7 @@ def test_the_override_only_changes_where_the_logs_go() -> None:
     services = re.findall(
         r"(?m)^  ([\w-]+):$", base.split("\nservices:\n")[1].split("\nvolumes:")[0]
     )
+    services.remove("mcp")  # optional, and not started in the cloud
     assert len(services) == 8
     assert re.findall(r"(?m)^  ([\w-]+):", text.split("\nservices:\n")[1]) == services
 

@@ -1,9 +1,11 @@
 # The whole system: the assistant (worker), the dashboard, Temporal (server + UI) and PostgreSQL.
-# Start it with `make up` (docs/running.md). The cloud deployment runs this same file on one VM.
+# Start it with `make up`; `make mcp` adds the optional MCP server (docs/running.md). The cloud
+# deployment runs this same file on one VM.
 # The Temporal part follows Temporal's official compose setup (temporalio/samples-server, MIT):
 # the server image plus a one-shot schema job, not the development-only single binary.
 #
-# The memory limits add up to about 3 GB with one worker, so everything fits on a 4 GB machine.
+# The memory limits add up to about 3 GB with one worker (the MCP server adds 256 MB), so everything
+# fits on a 4 GB machine.
 
 name: email-assistant
 
@@ -200,6 +202,69 @@ services:
     healthcheck:
       # By the service's own name, which stays allowed whatever DASHBOARD_ALLOWED_HOSTS says.
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://dashboard:8000/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+    mem_limit: 256m
+
+  # Optional, started by `make mcp`: read-only tools for an MCP client, without a login. It gets
+  # no Google credential, so it cannot act. The model key and the settings that decide about an
+  # email are for its dry run. A name without a value takes the value from .env, unless the shell that
+  # runs make sets it too.
+  mcp:
+    <<: *app
+    profiles: [mcp]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: *database-url
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "8765"
+      MCP_ALLOWED_HOSTS:
+      LOG_LEVEL:
+      GMAIL_ADDRESS:
+      MANAGER_EMAIL:
+      MANAGER_NAME:
+      MANAGER_TIMEZONE:
+      WORKING_HOURS_START:
+      WORKING_HOURS_END:
+      WORKING_DAYS:
+      DEFAULT_MEETING_MINUTES:
+      MEETING_BUFFER_MINUTES:
+      MEETING_ALTERNATIVES:
+      MEETING_SEARCH_DAYS:
+      INTERNAL_DOMAINS:
+      SALES_DECLINE_MODE:
+      AUTO_REPLY_MODE:
+      REQUIRE_APPROVAL_FOR_ALL_SENDS:
+      LABEL_PREFIX:
+      LLM_PROVIDER:
+      LLM_MODEL:
+      LLM_TIMEOUT_SECONDS:
+      LLM_ALLOW_DEV_BRIDGE:
+      ANTHROPIC_API_KEY:
+      OPENAI_API_KEY:
+      OPENAI_BASE_URL:
+      AZURE_OPENAI_ENDPOINT:
+      AZURE_OPENAI_API_KEY:
+      AZURE_OPENAI_API_VERSION:
+      LLM_FALLBACK_PROVIDER:
+      LLM_FALLBACK_MODEL:
+      LLM_FALLBACK_API_KEY:
+      LLM_FALLBACK_ENDPOINT:
+      CIRCUIT_FAILURE_THRESHOLD:
+      CIRCUIT_FAILURE_WINDOW_SECONDS:
+      CIRCUIT_RESET_SECONDS:
+      CIRCUIT_RESET_MAX_SECONDS:
+      CIRCUIT_ENDPOINT_ERROR_RESET_SECONDS:
+    command: ["python", "-m", "assistant.mcp_server"]
+    ports:
+      - "127.0.0.1:${MCP_PORT:-8765}:8765"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)"]
       interval: 10s
       timeout: 5s
       retries: 6
