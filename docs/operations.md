@@ -35,9 +35,9 @@ A step that is cut off is repeated by the next worker, and the ledger keeps it f
 The container's stop period must be longer than that (Docker's default is 10 seconds: set
 `stop_grace_period`).
 
-**Several workers:** `docker compose up --scale worker=3` works. They share the work, and one
-schedule serves them all. Each worker runs at most 4 steps at a time, so a backlog after an outage
-does not hit a provider all at once.
+**Several workers:** `make up SCALE=3` (plain `docker compose up --scale` skips the check of the
+configuration). They share the work, and one schedule serves them all. Each worker runs at most 4
+steps at a time, so a backlog after an outage does not hit a provider all at once.
 
 ## `--check`
 
@@ -65,6 +65,7 @@ from WARNING on whatever it says, because at DEBUG they write whole prompts.
 | Event | Meaning |
 |---|---|
 | `worker_started`, `worker_stopping`, `worker_stopped` | the life of the process |
+| `circuit_due_after_restart` | at the start: `dependency` was refused for a key or sign-in and is tried again at once |
 | `worker_failed` (CRITICAL) | the worker could not start or broke; `error` says why |
 | `poll_completed` | one finished poll, see below |
 | `list_new`, `route_message`, `save_cursor`, `give_up_on`, `record_failure` | one attempt of a step of the poll |
@@ -158,8 +159,8 @@ of the outage. An email workflow that is already running retries its step for
 `RETRY_BUDGET_SECONDS` (one hour), and once more for as long; after that, about two hours, the email
 gets the `NeedsReview` label.
 With `endpoint_error` a person must act: a rejected key, a missing model, an exhausted quota. Repair
-it, restart the worker if a variable changed, and see `docs/resilience.md` for closing a circuit
-by hand.
+it and restart the worker: a circuit open for this reason is then tried again at once, without the
+wait of up to 15 minutes. `docs/resilience.md` tells how to close a circuit by hand.
 
 **`poll_completed` stopped.** Is a worker running? Is the schedule `poll-inbox` paused, or a poll
 hanging (Temporal UI)? A hanging poll is ended after 3 hours; terminating it is safe, since the

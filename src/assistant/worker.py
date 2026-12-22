@@ -520,9 +520,19 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
         missing = await pending_migrations(c.pool)
         if missing:
             raise PermanentError(f"the database misses {', '.join(missing)}: {_MIGRATE_HINT}")
+        await retry_repaired_endpoints(c.breaker_store)
         client = await connect_temporal(settings)
         await ensure_schedule(client, settings)
         await serve(c.deps, c.breaker_store, client, stop, counters)
+
+
+async def retry_repaired_endpoints(store: BreakerStore) -> None:
+    """A rejected key or sign-in blocks its service for minutes, also after it was repaired. A
+    restart is how an operator says "repaired", so the next call may try at once."""
+    now = _utc_now()
+    for name in await store.snapshot():
+        if await store.end_endpoint_error_wait(name, now=now):
+            _log("circuit_due_after_restart", dependency=name)
 
 
 async def serve(
