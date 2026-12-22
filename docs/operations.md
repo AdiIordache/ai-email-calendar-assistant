@@ -35,10 +35,21 @@ overlap.
 before the first poll is not handled. There is no option to go back in time. Wait for the
 first `poll_completed` line with `"outcome": "ok"` before you send test mail.
 
-**Stop:** on SIGTERM or SIGINT the worker takes no new work and gives running steps 25 seconds.
-A step that is cut off is repeated by the next worker, and the ledger keeps it from acting twice.
-The container's stop period must be longer than that (Docker's default is 10 seconds: set
-`stop_grace_period`).
+**Stop:** on SIGTERM or SIGINT the worker
+
+1. takes no new work and gives running steps 25 seconds (`GRACEFUL_STOP`);
+2. cancels the steps that still run. A request to Google that is under way cannot be cut off, so the
+   process waits until it has ended: up to 60 seconds more when Google does not answer;
+3. tells Temporal about each cancelled step, so that another worker repeats it soon, and ends.
+
+The container's stop period must cover all of that: `stop_grace_period` is 95 seconds (Docker's
+default is 10). A normal stop takes a few seconds.
+
+A mail that went out in step 2 is not recorded, only its intent is. The repeated step therefore
+looks for it in the sent mail before it sends anything (`docs/workflow.md`, "Nothing happens twice").
+The same holds when the process is killed too early, but then Temporal hears nothing, and the step
+is repeated only after its time limit (150 seconds for mail and calendar). A booking killed in the
+middle of its insert also gives back the calendar lock while Google may still be working on it.
 
 **Several workers:** `make up SCALE=3` (plain `docker compose up --scale` skips the check of the
 configuration). They share the work, and one schedule serves them all. Each worker runs at most 4
