@@ -7,6 +7,7 @@ zone is used only for working hours, day boundaries and the slots handed back.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -37,6 +38,16 @@ _LONGEST_SLOT = timedelta(days=2)
 _SLOT_TIMES = "slot and event times"  # what the error about a naive datetime names
 
 
+@dataclass(frozen=True)
+class _Search:
+    """What every slot is checked against."""
+
+    now: datetime  # UTC
+    blocked: list[_Interval]
+    config: SchedulingConfig
+    zone: ZoneInfo  # the configured one
+
+
 def propose_slot(
     candidates: list[TimeSlot],
     busy: list[BusyEvent],
@@ -52,11 +63,15 @@ def propose_slot(
     working day, so they are spread out.
     """
     zone = ZoneInfo(config.timezone)
-    now_utc = _clamped(now, "now")
-    blocked = _blocked_intervals(busy, config, zone)
+    search = _Search(
+        now=_clamped(now, "now"),
+        blocked=_blocked_intervals(busy, config, zone),
+        config=config,
+        zone=zone,
+    )
     notes: list[str] = []
     for candidate in candidates:
-        reason = _rejection(candidate, blocked, now_utc, config, zone)
+        reason = _rejection(candidate, search)
         if reason is None:
             return SlotProposal(status=SlotStatus.PROPOSED_FREE, slot=candidate, notes=notes)
         notes.append(f"{_describe(candidate, zone)} {reason}")
@@ -67,8 +82,8 @@ def propose_slot(
     else:
         status = SlotStatus.NO_VALID_TIME
         duration = timedelta(minutes=config.default_meeting_minutes)
-    days = _search_days(candidates, now_utc, config, zone)
-    alternatives = _alternatives(days, duration, blocked, now_utc, config, zone)
+    days = _search_days(candidates, search.now, config, zone)
+    alternatives = _alternatives(days, duration, search)
     if not alternatives:
         notes.append(_nothing_found(duration, days))
     return SlotProposal(status=status, alternatives=alternatives, notes=notes)
@@ -158,21 +173,15 @@ def _conflicts(slot: TimeSlot, blocked: list[_Interval]) -> bool:
     return any(block_start < end and start < block_end for block_start, block_end in blocked)
 
 
-def _rejection(
-    slot: TimeSlot,
-    blocked: list[_Interval],
-    now_utc: datetime,
-    config: SchedulingConfig,
-    zone: ZoneInfo,
-) -> str | None:
+def _rejection(slot: TimeSlot, search: _Search) -> str | None:
     """Why the slot cannot be offered, worded for the manager's note; None when it can."""
-    if not _in_range(slot, zone):
+    if not _in_range(slot, search.zone):
         return "is out of range"
-    if _utc(slot.start) <= now_utc:
+    if _utc(slot.start) <= search.now:
         return "is in the past"
-    if not _in_working_time(slot, config, zone):
+    if not _in_working_time(slot, search.config, search.zone):
         return "is outside working hours"
-    if _conflicts(slot, blocked):
+    if _conflicts(slot, search.blocked):
         return "conflicts with an existing event"
     return None
 
@@ -191,40 +200,26 @@ def _search_days(
     return [first + timedelta(days=offset) for offset in range(max(0, count))]
 
 
-def _alternatives(
-    days: list[date],
-    duration: timedelta,
-    blocked: list[_Interval],
-    now_utc: datetime,
-    config: SchedulingConfig,
-    zone: ZoneInfo,
-) -> list[TimeSlot]:
-    if config.alternatives <= 0 or not timedelta(0) < duration <= _LONGEST_SLOT:
+def _alternatives(days: list[date], duration: timedelta, search: _Search) -> list[TimeSlot]:
+    wanted = search.config.alternatives
+    if wanted <= 0 or not timedelta(0) < duration <= _LONGEST_SLOT:
         return []
     found: list[TimeSlot] = []
     for day in days:
-        found += _alternatives_on(day, duration, blocked, now_utc, config, zone)
-        if len(found) >= config.alternatives:
-            return found[: config.alternatives]
+        found += _alternatives_on(day, duration, search)
+        if len(found) >= wanted:
+            return found[:wanted]
     return found
 
 
-def _alternatives_on(
-    day: date,
-    duration: timedelta,
-    blocked: list[_Interval],
-    now_utc: datetime,
-    config: SchedulingConfig,
-    zone: ZoneInfo,
-) -> list[TimeSlot]:
+def _alternatives_on(day: date, duration: timedelta, search: _Search) -> list[TimeSlot]:
     """The first free slot starting in each half of the working day; they never overlap."""
-    midday = _midday(config)
+    midday = _midday(search.config)
     morning: TimeSlot | None = None
-    for start in _grid(day, zone):
-        if start <= now_utc:
-            continue
-        slot = TimeSlot(start=start.astimezone(zone), end=(start + duration).astimezone(zone))
-        if not _in_working_time(slot, config, zone) or _conflicts(slot, blocked):
+    for start in _grid(day, search.zone):
+        end = start + duration
+        slot = TimeSlot(start=start.astimezone(search.zone), end=end.astimezone(search.zone))
+        if _rejection(slot, search) is not None:
             continue
         if slot.start.time() < midday:
             morning = morning or slot
