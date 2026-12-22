@@ -7,7 +7,7 @@ import asyncio
 import pytest
 from temporalio.testing import WorkflowEnvironment
 
-from assistant.domain.models import ApprovalStatus, Outcome
+from assistant.domain.models import ApprovalRequest, ApprovalStatus, Outcome
 from assistant.workflows.poller import RouteKind
 from tests.workflow.support import MANAGER, OWN
 
@@ -58,3 +58,29 @@ async def test_two_polls_at_once_read_one_answer_once(temporal: WorkflowEnvironm
 
     assert notices(inbox) == []
     assert len(inbox.world.calendar.created) == 1
+
+
+async def test_an_answer_its_run_acted_on_just_before_it_ended_is_not_called_late(
+    temporal: WorkflowEnvironment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two polls route one answer: this one read the request as pending, and the run was over
+    when it wanted to hand the answer on."""
+    async with asked_inbox(temporal) as (inbox, message_id):
+        reply = await inbox.manager_replies("APPROVE")
+        read = await inbox.request()
+        await inbox.poll()
+        await inbox.finished(message_id)
+        del inbox.store._ledger[f"{reply}:route"]  # type: ignore[attr-defined]
+
+        async def as_it_was(thread_id: str) -> ApprovalRequest:
+            return read
+
+        async def run_is_over(*_: object) -> bool:
+            return False
+
+        monkeypatch.setattr(inbox.store, "get_approval_by_thread", as_it_was)
+        monkeypatch.setattr(inbox.poller, "_signal", run_is_over)
+        again = await inbox.world.env.run(inbox.poller.route_message, reply)
+
+    assert again.kind is RouteKind.SIGNALLED
+    assert notices(inbox) == []

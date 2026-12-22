@@ -20,9 +20,12 @@ from assistant.domain.models import (
     ActionType,
     Email,
     LedgerState,
+    OutgoingEmail,
+    SentMessage,
     TemplateId,
 )
 from assistant.ports import PermanentError, TransientError
+from assistant.workflows.side_effects import OutdatedError, SideEffects
 from tests.builders import make_classification, make_email, make_signals
 
 from .support import MANAGER, MESSAGE_ID, SENDER, World
@@ -221,6 +224,60 @@ async def test_a_mail_that_shows_up_during_the_wait_is_not_sent_again(
     await effect()
 
     assert len(world.gmail.send_keys) == 1
+
+
+async def test_the_look_for_an_earlier_send_names_the_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without it only the newest sent mail is searched, and an older one would go out again."""
+    world = World()
+    email = world.deliver()
+    effect = await _template_reply(world, email)
+    world.gmail.fail_after_send(TransientError("timed out"))
+    with pytest.raises(ApplicationError):
+        await effect()
+    looked_in: list[str | None] = []
+    find_sent = world.gmail.find_sent
+
+    async def look(key: str, *, thread_id: str | None = None) -> SentMessage | None:
+        looked_in.append(thread_id)
+        return await find_sent(key, thread_id=thread_id)
+
+    monkeypatch.setattr(world.gmail, "find_sent", look)
+    await effect()
+
+    assert looked_in == [email.thread_id]
+
+
+async def test_the_check_runs_again_before_a_repeated_send() -> None:
+    """What was true at the first attempt, such as a free time, may not be true at the next."""
+    world = World()
+    mail = OutgoingEmail(to=SENDER, subject="s", body_text="b", message_id="<k@northwind.example>")
+    effects = SideEffects(world.store, world.gmail)
+    problems = iter([None, "taken"])
+
+    async def check() -> str | None:
+        return next(problems)
+
+    world.gmail.fail_next("send", TransientError("503"))
+    for _ in range(2):  # the failed send, then the first look
+        with pytest.raises(TransientError):
+            await effects.send(MESSAGE_ID, "drafted_reply", mail, check=check)
+    with pytest.raises(OutdatedError, match="taken"):
+        await effects.send(MESSAGE_ID, "drafted_reply", mail, check=check)
+
+    assert world.gmail.sent == []
+
+
+async def test_the_place_of_an_automatic_reply_is_closed_once_it_went_out() -> None:
+    world = World()
+    email = world.deliver()
+
+    await (await _template_reply(world, email))()
+
+    entry = await world.store.ledger_get(ids.auto_reply_key(email.thread_id))
+    assert entry is not None
+    assert entry.state is LedgerState.DONE
 
 
 async def test_a_refused_send_is_permanent() -> None:
