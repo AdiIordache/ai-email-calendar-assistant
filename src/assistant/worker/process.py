@@ -20,10 +20,10 @@ from datetime import UTC, datetime, timedelta
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from assistant.breakers import BreakerStore
 from assistant.config import LLMProvider, Settings
 from assistant.logging_setup import WEAK_VALUE_HINT, configure_logging, weak_secrets
 from assistant.ports import PermanentError, TransientError
+from assistant.resilience.rules import BreakerStore
 from assistant.worker.check import check
 from assistant.worker.connections import (
     MIGRATE_HINT,
@@ -48,7 +48,9 @@ MAX_CONCURRENT_ACTIVITIES = 4
 # A call to the development bridge waits up to half an hour for a person, holding its slot.
 _BRIDGE_CONCURRENT_ACTIVITIES = 50
 # How long a stopping worker lets its activities finish; what is cancelled then is retried by
-# another worker. The container needs a longer stop period than this.
+# another worker. A request to Google that is under way cannot be cancelled: the process waits for
+# it (``google.serial``), so the container's stop period must be longer than this and
+# ``GOOGLE_CALL_TIMEOUT_SECONDS`` together.
 GRACEFUL_STOP = timedelta(seconds=25)
 
 
@@ -130,7 +132,8 @@ async def serve(
     counters: Counters | None = None,
 ) -> None:
     """Run the workflows and activities, and the metrics endpoint, until ``stop`` is set. Then
-    take no new work and let the running activities finish within ``GRACEFUL_STOP``."""
+    take no new work, let the running activities finish within ``GRACEFUL_STOP`` and cancel the
+    rest."""
     settings = deps.settings
     counters = counters or Counters()
     metrics = Metrics(deps.store, breaker_store, counters, clock=deps.clock)

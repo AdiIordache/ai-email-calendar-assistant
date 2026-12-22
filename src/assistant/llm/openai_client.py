@@ -18,8 +18,13 @@ from openai.types.chat import ChatCompletion
 
 from assistant.domain.models import LLMRequest, LLMResponse, ModelUsage
 from assistant.llm.adapter_rules import output_token_ceiling, parse_json_object
-from assistant.llm.errors import QUOTA, provider_text, status_error
-from assistant.ports import ContentRefusedError, PermanentError, TransientError
+from assistant.llm.errors import provider_text, status_error
+from assistant.ports import (
+    ContentRefusedError,
+    EndpointProblem,
+    PermanentError,
+    TransientError,
+)
 
 # 429 codes (or types) that mean the money or quota is used up, not a passing rate limit.
 QUOTA_CODES = frozenset(
@@ -107,10 +112,10 @@ class OpenAILLMClient:
         )
 
 
-def _problem(exc: openai.APIStatusError) -> str | None:
+def _problem(exc: openai.APIStatusError) -> EndpointProblem | None:
     """An exhausted quota or spend limit, which only a person can lift."""
     if exc.status_code == 429 and (exc.code in QUOTA_CODES or exc.type in QUOTA_CODES):
-        return QUOTA
+        return EndpointProblem.QUOTA_EXHAUSTED
     return None
 
 

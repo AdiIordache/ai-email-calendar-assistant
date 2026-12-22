@@ -8,7 +8,6 @@ from datetime import timedelta
 from temporalio.api.workflowservice.v1 import DescribeNamespaceRequest
 from temporalio.service import RPCError
 
-from assistant.breakers import CALENDAR, LLM, LLM_FALLBACK
 from assistant.config import LLMProvider, Settings
 from assistant.domain.models import LLMRequest
 from assistant.google.auth import build_calendar_service
@@ -16,7 +15,9 @@ from assistant.google.calendar import CalendarAdapter
 from assistant.llm.factory import build_llm_client
 from assistant.logging_setup import WEAK_VALUE_HINT, JsonFormatter, secret_values, weak_secrets
 from assistant.ports import PermanentError, TransientError
-from assistant.resilience import Breakers, GuardedLLM
+from assistant.resilience.circuit import Breakers
+from assistant.resilience.guarded import GuardedLLM
+from assistant.resilience.rules import CALENDAR, LLM, LLM_FALLBACK
 from assistant.store.postgres import Pool
 from assistant.worker.connections import (
     MIGRATE_HINT,

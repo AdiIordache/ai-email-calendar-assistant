@@ -2,7 +2,7 @@
 
 Pure functions over the stored state of one breaker: no clock, no database, no SDK, so the
 dashboard can read the states cheaply. The two stores that keep the state (``BreakerStore``) are
-in ``assistant.store.breakers``, the breaker that guards the calls is in ``assistant.resilience``.
+in ``assistant.store.breakers``, the breaker around the calls is in ``circuit``.
 """
 
 from __future__ import annotations

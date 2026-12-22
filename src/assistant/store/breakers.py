@@ -1,6 +1,6 @@
 """Where the circuit breakers keep their state: in memory, or in the application database.
 
-Both apply the rules of ``assistant.breakers`` to one stored row, so they cannot behave
+Both apply the rules of ``assistant.resilience.rules`` to one stored row, so they cannot behave
 differently.
 """
 
@@ -14,9 +14,10 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from assistant import breakers
 from assistant.bounded_wait import answer_in_time
-from assistant.breakers import (
+from assistant.ports import TransientError
+from assistant.resilience import rules
+from assistant.resilience.rules import (
     Admission,
     BreakerMode,
     BreakerPolicy,
@@ -26,7 +27,6 @@ from assistant.breakers import (
     FailureKind,
     Transition,
 )
-from assistant.ports import TransientError
 from assistant.store.postgres import Pool, database_error
 from assistant.store.rules import require_aware, require_text
 
@@ -38,15 +38,13 @@ class MemoryBreakerStore(BreakerStore):
         self._rows: dict[str, BreakerStatus] = {}
 
     async def admit(self, name: str, *, now: datetime, policy: BreakerPolicy) -> Admission:
-        self._rows[name], admission = breakers.admit(self._row(name, now), now, policy)
+        self._rows[name], admission = rules.admit(self._row(name, now), now, policy)
         return admission
 
     async def record_success(
         self, name: str, *, now: datetime, trial_started_at: datetime | None
     ) -> Transition | None:
-        self._rows[name], transition = breakers.succeeded(
-            self._row(name, now), now, trial_started_at
-        )
+        self._rows[name], transition = rules.succeeded(self._row(name, now), now, trial_started_at)
         return transition
 
     async def record_failure(
@@ -61,17 +59,17 @@ class MemoryBreakerStore(BreakerStore):
         reason: str | None = None,
     ) -> Transition | None:
         current = self._row(name, now)
-        self._rows[name], transition = breakers.failed(
+        self._rows[name], transition = rules.failed(
             current, now, policy, trial_started_at, kind, wait_seconds, reason
         )
         return transition
 
     async def release_trial(self, name: str, *, now: datetime, trial_started_at: datetime) -> None:
         require_aware(trial_started_at=trial_started_at)
-        self._rows[name] = breakers.released(self._row(name, now), now, trial_started_at)
+        self._rows[name] = rules.released(self._row(name, now), now, trial_started_at)
 
     async def end_endpoint_error_wait(self, name: str, *, now: datetime) -> bool:
-        self._rows[name], ended = breakers.endpoint_wait_ended(self._row(name, now), now)
+        self._rows[name], ended = rules.endpoint_wait_ended(self._row(name, now), now)
         return ended
 
     async def snapshot(self) -> dict[str, BreakerStatus]:
@@ -84,7 +82,7 @@ class MemoryBreakerStore(BreakerStore):
     def _row(self, name: str, now: datetime) -> BreakerStatus:
         require_text(name=name)
         require_aware(now=now)
-        return self._rows.setdefault(name, breakers.new_row(now))
+        return self._rows.setdefault(name, rules.new_row(now))
 
 
 # Create the row if missing, then lock it: concurrent callers on any connection queue up on
@@ -138,18 +136,18 @@ class PostgresBreakerStore(BreakerStore):
     """
 
     def __init__(self, pool: Pool, *, timeout_seconds: float = 2.0) -> None:
-        breakers.require(breakers.is_positive(timeout_seconds), "timeout_seconds must be positive")
+        rules.require(rules.is_positive(timeout_seconds), "timeout_seconds must be positive")
         self._pool = pool
         self._timeout = timeout_seconds
 
     async def admit(self, name: str, *, now: datetime, policy: BreakerPolicy) -> Admission:
-        return await self._change("admit", name, now, lambda row: breakers.admit(row, now, policy))
+        return await self._change("admit", name, now, lambda row: rules.admit(row, now, policy))
 
     async def record_success(
         self, name: str, *, now: datetime, trial_started_at: datetime | None
     ) -> Transition | None:
         return await self._change(
-            "record_success", name, now, lambda row: breakers.succeeded(row, now, trial_started_at)
+            "record_success", name, now, lambda row: rules.succeeded(row, now, trial_started_at)
         )
 
     async def record_failure(
@@ -167,7 +165,7 @@ class PostgresBreakerStore(BreakerStore):
             "record_failure",
             name,
             now,
-            lambda row: breakers.failed(
+            lambda row: rules.failed(
                 row, now, policy, trial_started_at, kind, wait_seconds, reason
             ),
         )
@@ -178,12 +176,12 @@ class PostgresBreakerStore(BreakerStore):
             "release_trial",
             name,
             now,
-            lambda row: (breakers.released(row, now, trial_started_at), None),
+            lambda row: (rules.released(row, now, trial_started_at), None),
         )
 
     async def end_endpoint_error_wait(self, name: str, *, now: datetime) -> bool:
         return await self._change(
-            "end_endpoint_error_wait", name, now, lambda row: breakers.endpoint_wait_ended(row, now)
+            "end_endpoint_error_wait", name, now, lambda row: rules.endpoint_wait_ended(row, now)
         )
 
     async def snapshot(self) -> dict[str, BreakerStatus]:

@@ -16,7 +16,12 @@ from httplib2.error import ServerNotFoundError  # type: ignore[import-untyped]  
 
 from assistant.google.transport import RequestNotRepeated
 from assistant.http_errors import retry_after_seconds
-from assistant.ports import EndpointUnavailableError, PermanentError, TransientError
+from assistant.ports import (
+    EndpointProblem,
+    EndpointUnavailableError,
+    PermanentError,
+    TransientError,
+)
 
 # Reasons (error.errors[].reason or error.details[].reason) as Google's public error guides name
 # them; not verified against the live APIs. A rate limit passes within seconds or minutes.
@@ -75,7 +80,8 @@ def port_error(exc: Exception, call: str, *, quote: bool) -> PermanentError | Tr
         )
         return EndpointUnavailableError(
             f"{call} failed: Google refused the stored sign-in (OAuth error {code}); "
-            f"{hint}{_SIGN_IN_AGAIN}"
+            f"{hint}{_SIGN_IN_AGAIN}",
+            problem=EndpointProblem.AUTHENTICATION,
         )
     if isinstance(exc, _NETWORK_ERRORS):
         detail = repr(exc) if quote else type(exc).__name__
@@ -94,23 +100,28 @@ def _http_error(exc: Any, call: str, *, quote: bool) -> PermanentError | Transie
         message += f": {exc.reason}"
     wait = _retry_after(exc.resp)
 
-    problem = _endpoint_problem(status, reasons)
-    if problem is not None:
-        return EndpointUnavailableError(f"{message}; {problem}", retry_after_seconds=wait)
+    unavailable = _endpoint_problem(status, reasons)
+    if unavailable is not None:
+        problem, advice = unavailable
+        return EndpointUnavailableError(
+            f"{message}; {advice}", problem=problem, retry_after_seconds=wait
+        )
     rate_limited = status == 429 or (status == 403 and bool(reasons & _RATE_LIMIT_REASONS))
     if rate_limited or status == 408 or status >= 500:
         return TransientError(message, retry_after_seconds=wait)
     return GoogleClientError(message, status)
 
 
-def _endpoint_problem(status: int, reasons: set[str]) -> str | None:
-    """Why every request to this API fails for now, or None when only this one did."""
+def _endpoint_problem(status: int, reasons: set[str]) -> tuple[EndpointProblem, str] | None:
+    """Why every request to this API fails for now, with the words for the message, or None when
+    only this one did."""
     if status == 401:  # google-auth has already refreshed the token and repeated the request
-        return _SIGN_IN_AGAIN
+        return EndpointProblem.AUTHENTICATION, _SIGN_IN_AGAIN
     if status in (403, 429) and reasons & _QUOTA_REASONS:
-        return "the quota is exhausted"
+        return EndpointProblem.QUOTA_EXHAUSTED, "the quota is exhausted"
     if status == 403 and reasons & _API_DISABLED_REASONS:
-        return "enable the API in the Google Cloud project"
+        advice = "enable the API in the Google Cloud project"
+        return EndpointProblem.API_NOT_ENABLED, advice
     return None
 
 

@@ -20,13 +20,9 @@ from assistant.domain.models import (
     Outcome,
 )
 from assistant.ports import EndpointUnavailableError, TransientError
-from assistant.resilience import (
-    BreakerPolicy,
-    CircuitBreaker,
-    GuardedCalendar,
-    GuardedGmail,
-    GuardedLLM,
-)
+from assistant.resilience.circuit import CircuitBreaker
+from assistant.resilience.guarded import GuardedCalendar, GuardedGmail, GuardedLLM
+from assistant.resilience.rules import BreakerPolicy
 from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import Pool, PostgresStore
 from assistant.workflows import deps as deps_module

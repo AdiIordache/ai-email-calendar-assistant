@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from assistant.config import Settings
-from assistant.resilience import BreakerPolicy
+from assistant.resilience.rules import BreakerPolicy
 from tests.unit.resilience.support import POLICY
 
 

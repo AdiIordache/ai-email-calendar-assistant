@@ -30,14 +30,8 @@ from assistant.ports import (
     PermanentError,
     TransientError,
 )
-from assistant.resilience import (
-    Admission,
-    BreakerPolicy,
-    BreakerStatus,
-    CircuitBreaker,
-    CircuitOpenError,
-    CircuitState,
-)
+from assistant.resilience.circuit import CircuitBreaker, CircuitOpenError
+from assistant.resilience.rules import Admission, BreakerPolicy, BreakerStatus, CircuitState
 from assistant.store.breakers import MemoryBreakerStore
 from tests.unit.resilience.support import (
     POLICY,

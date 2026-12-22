@@ -18,14 +18,8 @@ from typing import cast
 import pytest
 
 from assistant.ports import EndpointUnavailableError, PermanentError, TransientError
-from assistant.resilience import (
-    BreakerMode,
-    BreakerStore,
-    CircuitBreaker,
-    CircuitOpenError,
-    CircuitState,
-    TransitionReason,
-)
+from assistant.resilience.circuit import CircuitBreaker, CircuitOpenError
+from assistant.resilience.rules import BreakerMode, BreakerStore, CircuitState, TransitionReason
 from assistant.store.breakers import MemoryBreakerStore, PostgresBreakerStore
 from assistant.store.postgres import Pool
 from tests.unit.resilience.support import (

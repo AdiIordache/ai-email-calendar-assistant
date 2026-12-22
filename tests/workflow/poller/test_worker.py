@@ -9,10 +9,12 @@ import os
 import signal
 import socket
 import sys
+import threading
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from datetime import timedelta
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 
@@ -34,17 +36,24 @@ from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+from assistant.domain.action_names import approval_request
+from assistant.domain.ids import ledger_key, workflow_id
 from assistant.domain.models import (
     ActionRecord,
     ActionStatus,
     ActionType,
     ApprovalMode,
     ApprovalStatus,
+    LedgerState,
     ModelUsage,
     Outcome,
+    OutgoingEmail,
+    SentMessage,
 )
+from assistant.google.fake_gmail import FakeGmail
+from assistant.google.serial import SerialCalls
 from assistant.ports import PermanentError, TransientError
-from assistant.resilience import GMAIL, CircuitState, TransitionReason
+from assistant.resilience.rules import GMAIL, CircuitState, TransitionReason
 from assistant.store.breakers import MemoryBreakerStore
 from assistant.wiring import build_breakers
 from assistant.worker import schedule as schedule_module
@@ -67,6 +76,7 @@ from tests.unit.dashboard.builders import approval, audit_entry
 from tests.workflow.support import ManualClock, World
 from tests.workflow.test_deps import COMPLETE
 
+from .harness import UniqueGmail, new_inbox
 from .slow_workflow import SlowWorkflow
 
 pytestmark = [pytest.mark.workflow, pytest.mark.asyncio(loop_scope="session")]
@@ -403,6 +413,80 @@ async def test_a_stop_lets_the_running_activity_finish(
     assert made[0]["max_concurrent_activities"] == MAX_CONCURRENT_ACTIVITIES
     events = [json.loads(r.getMessage())["event"] for r in caplog.records]
     assert events == ["worker_started", "worker_stopping", "worker_stopped"]
+
+
+class SlowSendGmail(UniqueGmail):
+    """Sends as the real adapter does, from a thread that nothing can stop: the mail goes out when
+    the test lets it, also when the caller was cancelled meanwhile."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._requests = SerialCalls()
+        self.sending, self.accepted = threading.Event(), threading.Event()
+
+    async def send(self, mail: OutgoingEmail) -> SentMessage:
+        self.send_keys.append(mail.message_id)
+
+        def request() -> SentMessage:
+            self.sending.set()
+            assert self.accepted.wait(30)
+            return asyncio.run(FakeGmail.send(self, mail))
+
+        return await self._requests.run(request)
+
+
+async def test_a_mail_under_way_when_the_worker_must_stop_goes_out_once(
+    temporal: WorkflowEnvironment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Longer than ``GRACEFUL_STOP``: the step is cancelled, but the process ends only after the
+    request has, and the next worker finds the mail instead of sending it again."""
+    monkeypatch.setattr("assistant.worker.process.GRACEFUL_STOP", timedelta(0))
+    # The test server keeps offering a cached run to the worker that is gone; a real one does not.
+    monkeypatch.setattr("assistant.worker.process.Worker", partial(Worker, max_cached_workflows=0))
+    queue = f"stop-{uuid.uuid4()}"
+    inbox = await new_inbox(temporal, temporal_task_queue=queue, metrics_port=0)
+    inbox.task_queue = queue
+    gmail = SlowSendGmail(inbox.settings.gmail_address, clock=inbox.world.clock)
+    inbox.gmail = inbox.world.gmail = gmail
+    inbox.rebuild(gmail=gmail)
+
+    def start(stop: asyncio.Event) -> asyncio.Task[None]:
+        return asyncio.create_task(
+            serve(inbox.world.deps, MemoryBreakerStore(), temporal.client, stop)
+        )
+
+    first = start(stop := asyncio.Event())
+    try:
+        await inbox.poll()  # the first one starts from "now"
+        message_id = inbox.deliver()
+        await inbox.poll()
+        assert await asyncio.to_thread(gmail.sending.wait, 30)
+        stop.set()
+        await asyncio.wait({first}, timeout=1)
+        assert not first.done()
+    finally:
+        gmail.accepted.set()
+        stop.set()
+        await asyncio.wait_for(first, 30)
+
+    [request_mail] = gmail.sent
+    action = approval_request((await inbox.request()).request_id)
+    entry = await inbox.store.ledger_get(ledger_key(message_id, action))
+    assert entry is not None
+    assert entry.state is LedgerState.IN_FLIGHT  # it went out, and nobody recorded it
+    run = temporal.client.get_workflow_handle(workflow_id(message_id))
+    [step] = (await run.describe()).raw_description.pending_activities
+    # Temporal hears of it at once and does not wait for the time limit of the step.
+    assert step.last_failure.application_failure_info.type == "WorkerShutdown"
+
+    second = start(stop := asyncio.Event())
+    try:
+        await inbox.handled(message_id, Outcome.AWAITING_APPROVAL)
+    finally:
+        stop.set()
+        await asyncio.wait_for(second, 30)
+    assert gmail.sent == [request_mail]
+    assert gmail.send_keys == [request_mail.message_id]
 
 
 async def test_the_bridge_gets_more_slots_so_waiting_answers_do_not_stop_the_poll() -> None:

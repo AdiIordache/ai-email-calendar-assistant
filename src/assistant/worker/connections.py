@@ -11,10 +11,10 @@ import psycopg
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 
-from assistant.breakers import BreakerStore
 from assistant.config import Settings
 from assistant.ports import PermanentError, TransientError
-from assistant.resilience import Breakers, OnChange
+from assistant.resilience.circuit import Breakers, OnChange
+from assistant.resilience.rules import BreakerStore
 from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import Pool, create_pool, database_error
 from assistant.wiring import build_breakers

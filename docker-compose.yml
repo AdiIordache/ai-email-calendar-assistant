@@ -177,8 +177,9 @@ services:
       retries: 6
       start_period: 60s
     restart: unless-stopped
-    # Running steps get 25 seconds to finish (docs/operations.md); Docker's default kills at 10.
-    stop_grace_period: 40s
+    # Running steps get 25 seconds to finish, and a request to Google that still runs then up to 60
+    # more (docs/operations.md); Docker's default kills at 10.
+    stop_grace_period: 95s
     mem_limit: 512m
 
   # The dashboard has no login, so it gets only what it reads: no Google and no model key.

@@ -18,11 +18,10 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from assistant.ports import TransientError
-from assistant.resilience import (
+from assistant.resilience.circuit import CircuitBreaker, CircuitOpenError
+from assistant.resilience.rules import (
     BreakerMode,
     BreakerStore,
-    CircuitBreaker,
-    CircuitOpenError,
     CircuitState,
     FailureKind,
     TransitionReason,

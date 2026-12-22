@@ -9,7 +9,9 @@ from pydantic import ValidationError
 
 from assistant.config import Settings
 from assistant.ports import LLMClient, PermanentError, TransientError
-from assistant.resilience import CircuitState, FailoverLLM, GuardedLLM, TransitionReason
+from assistant.resilience.failover import FailoverLLM
+from assistant.resilience.guarded import GuardedLLM
+from assistant.resilience.rules import CircuitState, TransitionReason
 from assistant.store.breakers import MemoryBreakerStore
 from assistant.wiring import build_breakers, build_resilient_llm
 from tests.unit.resilience.support import FakeClock, fail_times

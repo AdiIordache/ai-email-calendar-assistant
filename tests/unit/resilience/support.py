@@ -9,13 +9,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from assistant.ports import PermanentError, TransientError
-from assistant.resilience import (
+from assistant.resilience.circuit import CircuitBreaker
+from assistant.resilience.rules import (
     Admission,
     BreakerMode,
     BreakerPolicy,
     BreakerStatus,
     BreakerStore,
-    CircuitBreaker,
     FailureKind,
     Transition,
 )

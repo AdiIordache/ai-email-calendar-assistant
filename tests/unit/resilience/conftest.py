@@ -18,7 +18,8 @@ import pytest
 import pytest_asyncio
 
 from assistant.ports import PermanentError, TransientError
-from assistant.resilience import BreakerMode, BreakerStore, CircuitBreaker
+from assistant.resilience.circuit import CircuitBreaker
+from assistant.resilience.rules import BreakerMode, BreakerStore
 from assistant.store.breakers import MemoryBreakerStore, PostgresBreakerStore
 from assistant.store.migrate import migrate
 from assistant.store.postgres import create_pool

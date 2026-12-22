@@ -11,7 +11,11 @@ from prometheus_client import CollectorRegistry, Counter, Gauge, generate_latest
 from temporalio import activity
 from temporalio.worker import ActivityInboundInterceptor, ExecuteActivityInput, Interceptor
 
-from assistant.breakers import (
+from assistant.domain.models import ApprovalStatus
+from assistant.monitoring.metrics import MetricsCache, render_metrics
+from assistant.monitoring.totals import WINDOW, summarize
+from assistant.ports import PermanentError, StateReader, TransientError
+from assistant.resilience.rules import (
     CIRCUITS,
     BreakerMode,
     BreakerStatus,
@@ -19,10 +23,6 @@ from assistant.breakers import (
     CircuitState,
     TransitionReason,
 )
-from assistant.domain.models import ApprovalStatus
-from assistant.monitoring.metrics import MetricsCache, render_metrics
-from assistant.monitoring.totals import WINDOW, summarize
-from assistant.ports import PermanentError, StateReader, TransientError
 from assistant.workflows.poller import PollSummary
 
 

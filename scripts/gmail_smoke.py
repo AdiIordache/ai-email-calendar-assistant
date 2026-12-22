@@ -32,11 +32,11 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 from assistant.domain.models import OutgoingEmail, SentMessage
-from assistant.ports import GmailPort, PermanentError, TransientError
+from assistant.ports import KEY_HEADER, GmailPort, PermanentError, TransientError
 
 CHECKS: Final = (
     "first mail sent",
-    "X-Assistant-Key kept",
+    f"{KEY_HEADER} kept",
     "Auto-Submitted kept",
     "Message-ID set by Gmail",
     "mail to itself is in INBOX and SENT",
@@ -48,7 +48,7 @@ CHECKS: Final = (
 )
 FIND_TIMEOUT_SECONDS: Final = 60.0
 POLL_SECONDS: Final = 2.0
-_READ_HEADERS: Final = ("X-Assistant-Key", "Auto-Submitted", "Message-ID")
+_READ_HEADERS: Final = (KEY_HEADER, "Auto-Submitted", "Message-ID")
 _SUBJECT: Final = "Assistant smoke check"
 _BODY: Final = (
     "Automated smoke check of the AI email assistant's Gmail adapter, sent by\n"
@@ -114,7 +114,7 @@ def reply_mail(first: OutgoingEmail, sent: SentMessage, gmail_message_id: str) -
 
 
 def _key(mail: OutgoingEmail) -> str:
-    """The X-Assistant-Key the adapter sends with ``mail``: its message id without brackets."""
+    """The ``KEY_HEADER`` value the adapter sends with ``mail``: its message id without brackets."""
     return mail.message_id.removeprefix("<").removesuffix(">")
 
 
@@ -124,7 +124,7 @@ def describe(mail: OutgoingEmail) -> list[str]:
         "About to send:",
         f"  To: {mail.to}",
         f"  Subject: {mail.subject}",
-        f"  X-Assistant-Key: {_key(mail)}",
+        f"  {KEY_HEADER}: {_key(mail)}",
         f"  Thread: {mail.thread_id or '(a new thread)'}",
     ]
     if mail.in_reply_to:
@@ -189,11 +189,11 @@ async def _read(read: ReadMessage, message_id: str) -> tuple[Stored | None, str]
 
 def _stored_checks(stored: Stored, key: str, error: str) -> list[Check]:
     """What Gmail kept, added and labelled. ``error`` says why ``stored`` could not be read."""
-    kept_key = stored.header("x-assistant-key")
+    kept_key = stored.header(KEY_HEADER.lower())
     submitted = stored.header("auto-submitted")
     message_id = stored.header("message-id")
     return [
-        Check("X-Assistant-Key kept", kept_key == key, error or f"read back {kept_key!r}"),
+        Check(f"{KEY_HEADER} kept", kept_key == key, error or f"read back {kept_key!r}"),
         Check(
             "Auto-Submitted kept",
             submitted == "auto-replied",

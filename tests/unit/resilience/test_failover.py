@@ -15,14 +15,10 @@ from assistant.ports import (
     PermanentError,
     TransientError,
 )
-from assistant.resilience import (
-    CircuitBreaker,
-    CircuitOpenError,
-    FailoverLLM,
-    FailoverReason,
-    FailureKind,
-    GuardedLLM,
-)
+from assistant.resilience.circuit import CircuitBreaker, CircuitOpenError
+from assistant.resilience.failover import FailoverLLM, FailoverReason
+from assistant.resilience.guarded import GuardedLLM
+from assistant.resilience.rules import FailureKind
 from assistant.store.breakers import MemoryBreakerStore
 from tests.unit.resilience.support import POLICY, T0, FakeClock
 

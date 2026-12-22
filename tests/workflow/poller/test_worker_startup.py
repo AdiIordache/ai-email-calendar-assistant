@@ -19,7 +19,7 @@ from temporalio.client import ScheduleActionStartWorkflow, ScheduleOverlapPolicy
 from assistant.config import Settings
 from assistant.logging_setup import secret_values
 from assistant.ports import PermanentError, TransientError
-from assistant.resilience import BreakerPolicy, CircuitState, FailureKind, TransitionReason
+from assistant.resilience.rules import BreakerPolicy, CircuitState, FailureKind, TransitionReason
 from assistant.store.breakers import MemoryBreakerStore
 from assistant.worker.connections import connect_temporal
 from assistant.worker.metrics import Counters

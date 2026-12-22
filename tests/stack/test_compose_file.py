@@ -42,11 +42,14 @@ def test_the_worker_can_be_scaled() -> None:
 
 
 def test_the_worker_gets_longer_to_stop_than_it_needs() -> None:
+    """The steps get ``GRACEFUL_STOP``; a request to Google that runs even then is waited for."""
+    from assistant.ports import GOOGLE_CALL_TIMEOUT_SECONDS
     from assistant.worker.process import GRACEFUL_STOP
 
     period = re.search(r"stop_grace_period: (\d+)s", _service("worker"))
     assert period
-    assert int(period[1]) >= GRACEFUL_STOP.total_seconds() + 10
+    needed = GRACEFUL_STOP.total_seconds() + GOOGLE_CALL_TIMEOUT_SECONDS
+    assert int(period[1]) >= needed + 10  # and the rest: connections, the metrics endpoint
 
 
 def test_every_image_is_pinned_to_an_exact_version() -> None:

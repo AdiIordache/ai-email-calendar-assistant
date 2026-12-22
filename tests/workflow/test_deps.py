@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from assistant.ports import PermanentError
-from assistant.resilience import CircuitState, TransitionReason
+from assistant.resilience.rules import CircuitState, TransitionReason
 from assistant.workflows.deps import RETRY_JITTER_SECONDS, _retry_jitter, build_deps, log_transition
 from tests.builders import make_settings
 

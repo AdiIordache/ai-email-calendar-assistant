@@ -9,17 +9,19 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime
 
-from assistant.breakers import CALENDAR, GMAIL, LLM, LLM_FALLBACK, BreakerPolicy, BreakerStore
 from assistant.config import Settings
 from assistant.llm.factory import build_llm_client
 from assistant.ports import GOOGLE_CALL_TIMEOUT_SECONDS, LLMClient, PermanentError
-from assistant.resilience import (
-    Breakers,
-    CircuitBreaker,
-    FailoverLLM,
-    GuardedLLM,
-    OnChange,
-    utc_now,
+from assistant.resilience.circuit import Breakers, CircuitBreaker, OnChange, utc_now
+from assistant.resilience.failover import FailoverLLM
+from assistant.resilience.guarded import GuardedLLM
+from assistant.resilience.rules import (
+    CALENDAR,
+    GMAIL,
+    LLM,
+    LLM_FALLBACK,
+    BreakerPolicy,
+    BreakerStore,
 )
 
 

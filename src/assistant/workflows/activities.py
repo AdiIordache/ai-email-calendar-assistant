@@ -52,10 +52,7 @@ from assistant.ports import (
     NotFoundError,
     PermanentError,
 )
-from assistant.resilience import (
-    activity_retry_budget,
-    activity_retry_policy,
-)
+from assistant.resilience.retries import activity_retry_budget, activity_retry_policy
 from assistant.store.rules import as_utc, require_aware
 from assistant.workflows.side_effects import OutdatedError, SideEffects
 from assistant.workflows.steps import ERROR_CHARS, MessageDeletedError, Steps
