@@ -207,5 +207,67 @@ services:
     restart: unless-stopped
     mem_limit: 256m
 
+  # Optional, started by `make mcp`: read-only tools for an MCP client, without a login. It gets
+  # no Google credential, so it cannot act. The model key and the settings that decide about an
+  # email are for its dry run. A name without a value takes the value from .env.
+  mcp:
+    <<: *app
+    profiles: [mcp]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: *database-url
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "8765"
+      MCP_ALLOWED_HOSTS:
+      LOG_LEVEL:
+      GMAIL_ADDRESS:
+      MANAGER_EMAIL:
+      MANAGER_NAME:
+      MANAGER_TIMEZONE:
+      WORKING_HOURS_START:
+      WORKING_HOURS_END:
+      WORKING_DAYS:
+      DEFAULT_MEETING_MINUTES:
+      MEETING_BUFFER_MINUTES:
+      MEETING_ALTERNATIVES:
+      MEETING_SEARCH_DAYS:
+      INTERNAL_DOMAINS:
+      SALES_DECLINE_MODE:
+      AUTO_REPLY_MODE:
+      REQUIRE_APPROVAL_FOR_ALL_SENDS:
+      LABEL_PREFIX:
+      LLM_PROVIDER:
+      LLM_MODEL:
+      LLM_TIMEOUT_SECONDS:
+      LLM_ALLOW_DEV_BRIDGE:
+      ANTHROPIC_API_KEY:
+      OPENAI_API_KEY:
+      OPENAI_BASE_URL:
+      AZURE_OPENAI_ENDPOINT:
+      AZURE_OPENAI_API_KEY:
+      AZURE_OPENAI_API_VERSION:
+      LLM_FALLBACK_PROVIDER:
+      LLM_FALLBACK_MODEL:
+      LLM_FALLBACK_API_KEY:
+      LLM_FALLBACK_ENDPOINT:
+      CIRCUIT_FAILURE_THRESHOLD:
+      CIRCUIT_FAILURE_WINDOW_SECONDS:
+      CIRCUIT_RESET_SECONDS:
+      CIRCUIT_RESET_MAX_SECONDS:
+      CIRCUIT_ENDPOINT_ERROR_RESET_SECONDS:
+    command: ["python", "-m", "assistant.mcp_server"]
+    ports:
+      - "127.0.0.1:${MCP_PORT:-8765}:8765"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+    mem_limit: 256m
+
 volumes:
   pgdata:
