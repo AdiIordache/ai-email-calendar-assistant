@@ -14,7 +14,6 @@ import email
 import email.policy
 import http.client
 import json
-import logging
 import re
 import unicodedata
 from collections.abc import Callable, Mapping
@@ -31,10 +30,12 @@ from httplib2.error import ServerNotFoundError  # type: ignore[import-untyped]
 from assistant.domain.models import SYS_SENT, Email, NewMessages, OutgoingEmail, SentMessage
 from assistant.google.transport import RequestNotRepeated
 from assistant.ports import (
+    CursorExpiredError,
     EndpointUnavailableError,
     GmailPort,
     NotFoundError,
     PermanentError,
+    RecentMessages,
     TransientError,
 )
 
@@ -48,12 +49,8 @@ _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 _FIND_SENT_WINDOW: Final = timedelta(days=3)
 _FIND_SENT_MAX: Final = 100
 _FIND_SENT_PAGE: Final = 50
-logger = logging.getLogger(__name__)
-
-_MAX_PAGE_SIZE: Final = 500  # Gmail's limit for maxResults, also the full-sync cap
-# What a full sync lists when the history cursor has expired: recent inbox mail, plus the
-# manager's approval replies when the manager is the inbox itself (they carry only SENT).
-FULL_SYNC_QUERY: Final = 'newer_than:2d (in:inbox OR (in:sent subject:"Assistant approval"))'
+_MAX_PAGE_SIZE: Final = 500  # Gmail's limit for maxResults
+FULL_SYNC_MAX: Final = 2000  # messages one full sync lists; older ones are left out
 # Error reasons (error.errors[].reason or error.details[].reason) as the public Gmail API
 # error guide names them; not verified against live Gmail. A rate limit passes within
 # seconds or minutes; an exhausted daily quota fails every request until it resets.
@@ -83,6 +80,14 @@ def parse_history_cursor(cursor: str) -> int:
     if not (cursor.isascii() and cursor.isdigit()):
         raise PermanentError(f"invalid Gmail history cursor {cursor!r}: expected digits")
     return int(cursor)
+
+
+def full_sync_query(since: datetime) -> str:
+    """What a full sync lists: inbox mail, plus the manager's approval replies when the manager
+    is the inbox itself (they carry only SENT). Gmail takes whole seconds: rounded down, since
+    a message listed twice does no harm and one left out is lost."""
+    seconds = (since - _EPOCH) // timedelta(seconds=1)
+    return f'after:{seconds} (in:inbox OR (in:sent subject:"Assistant approval"))'
 
 
 def _decode_raw(raw: str) -> bytes:
@@ -447,16 +452,14 @@ class GmailAdapter(GmailPort):
         *,
         parser: Callable[..., Email],
         user_id: str = "me",
-        full_sync_query: str = FULL_SYNC_QUERY,
-        full_sync_max: int = _MAX_PAGE_SIZE,
+        full_sync_max: int = FULL_SYNC_MAX,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
-        if not 1 <= full_sync_max <= _MAX_PAGE_SIZE:
-            raise ValueError(f"full_sync_max must be 1 to {_MAX_PAGE_SIZE}, got {full_sync_max}")
+        if full_sync_max < 1:
+            raise ValueError(f"full_sync_max must be at least 1, got {full_sync_max}")
         self._service = service
         self._parser = parser
         self._user_id = user_id
-        self._full_sync_query = full_sync_query
         self._full_sync_max = full_sync_max
         self._clock = clock or _utc_now
         # One request at a time, in call order: held from before a request starts until its
@@ -515,7 +518,7 @@ class GmailAdapter(GmailPort):
             if exc.status != 404:
                 raise
             # Gmail no longer has the history behind this cursor (it keeps about a week).
-            return await self._full_sync()
+            raise CursorExpiredError(f"Gmail no longer knows the history cursor {start}") from exc
 
     async def _history_since(self, start: int) -> NewMessages:
         """Messages added after ``start``, drafts excluded; not filtered by INBOX on purpose:
@@ -545,38 +548,33 @@ class GmailAdapter(GmailPort):
                 return NewMessages(message_ids=_unique(message_ids), cursor=str(cursor))
             params["pageToken"] = page_token
 
-    async def _full_sync(self) -> NewMessages:
+    async def list_messages_since(self, since: datetime) -> RecentMessages:
         # Read the cursor first: a message arriving during the listing is then seen twice
         # (the store de-duplicates) rather than missed.
         profile = await self._profile()
         cap = self._full_sync_max
         message_ids: list[str] = []
-        params: dict[str, Any] = {
-            "userId": self._user_id,
-            "q": self._full_sync_query,
-            "maxResults": cap,
-        }
+        truncated = False
+        params: dict[str, Any] = {"userId": self._user_id, "q": full_sync_query(since)}
         while True:
+            params["maxResults"] = min(_MAX_PAGE_SIZE, cap - len(message_ids))
             listing = await self._execute(self._users().messages().list(**params), "messages.list")
             message_ids.extend(message["id"] for message in listing.get("messages", []))
             page_token = listing.get("nextPageToken")
-            if len(message_ids) >= cap and (page_token or len(message_ids) > cap):
+            if len(message_ids) >= cap:
                 # messages.list is newest first, so what is cut off is the oldest mail.
-                logger.warning(
-                    "Gmail full sync stopped at its cap of %d messages; older messages "
-                    "matching %r were not listed",
-                    cap,
-                    self._full_sync_query,
-                )
+                truncated = bool(page_token) or len(message_ids) > cap
                 message_ids = message_ids[:cap]
                 break
             if not page_token:
                 break
-            params |= {"pageToken": page_token, "maxResults": cap - len(message_ids)}
+            params["pageToken"] = page_token
         # messages.list order is undocumented but newest first in practice; reverse it so
         # the result is oldest first like the history listing.
-        return NewMessages(
-            message_ids=_unique(list(reversed(message_ids))), cursor=str(profile["historyId"])
+        return RecentMessages(
+            message_ids=_unique(list(reversed(message_ids))),
+            cursor=str(profile["historyId"]),
+            truncated=truncated,
         )
 
     async def get_message(self, message_id: str) -> Email:

@@ -41,6 +41,11 @@ class NotFoundError(PermanentError):
     was listed. Callers may skip it; every other PermanentError means something is wrong."""
 
 
+class CursorExpiredError(PermanentError):
+    """The mail server no longer knows this cursor: what came after it can only be found with
+    ``GmailPort.list_messages_since``."""
+
+
 class ContentRefusedError(PermanentError):
     """The model provider refused this content (content filter, refusal). Retrying the same
     provider cannot help; a different provider may answer."""
@@ -63,6 +68,12 @@ class EndpointUnavailableError(TransientError):
     transient error, but the circuit for that endpoint opens at once and for longer."""
 
 
+class RecentMessages(NewMessages):
+    """The answer to ``GmailPort.list_messages_since``."""
+
+    truncated: bool  # there was more mail than one listing may hold: the oldest is missing
+
+
 class GmailPort(Protocol):
     async def get_profile_address(self) -> str:
         """The address of the authenticated account, lower-cased."""
@@ -71,9 +82,15 @@ class GmailPort(Protocol):
     async def list_new_messages(self, cursor: str | None) -> NewMessages:
         """Ids of messages added to the mailbox since ``cursor``, oldest first, and the new cursor.
 
-        ``cursor=None`` starts from now and returns no messages. A cursor the server no
-        longer accepts triggers a full sync of recent inbox messages instead of an error.
+        ``cursor=None`` starts from now and returns no messages. CursorExpiredError when the
+        server no longer knows the cursor.
         """
+        ...
+
+    async def list_messages_since(self, since: datetime) -> RecentMessages:
+        """A full sync: the inbox messages received since then (to the second), oldest first,
+        with the cursor to go on from. Also the manager's approval replies written from the
+        inbox itself."""
         ...
 
     async def get_message(self, message_id: str) -> Email: ...

@@ -60,6 +60,7 @@ from assistant.ports import (
     GmailPort,
     LLMClient,
     PermanentError,
+    RecentMessages,
     TransientError,
 )
 
@@ -401,6 +402,9 @@ class GuardedGmail(GmailPort):
 
     async def list_new_messages(self, cursor: str | None) -> NewMessages:
         return await self._breaker.call(lambda: self._inner.list_new_messages(cursor))
+
+    async def list_messages_since(self, since: datetime) -> RecentMessages:
+        return await self._breaker.call(lambda: self._inner.list_messages_since(since))
 
     async def get_message(self, message_id: str) -> Email:
         return await self._breaker.call(lambda: self._inner.get_message(message_id))

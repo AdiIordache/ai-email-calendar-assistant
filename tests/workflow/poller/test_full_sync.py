@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import json
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -36,6 +36,10 @@ async def _inbox(
     await inbox.world.env.run(inbox.poller.list_new)
     clock.now = RECEIVED_AT
     return inbox, clock
+
+
+def _utc(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat()
 
 
 def _full_syncs(caplog: pytest.LogCaptureFixture) -> list[dict[str, Any]]:
@@ -126,8 +130,8 @@ async def test_the_next_long_stop_has_a_window_of_its_own(
         await inbox.poll()
 
     assert [line["since"] for line in _full_syncs(caplog)] == [
-        (RECEIVED_AT - timedelta(days=7)).isoformat(),
-        (RECEIVED_AT + timedelta(days=13)).isoformat(),
+        _utc(RECEIVED_AT - timedelta(days=7)),
+        _utc(RECEIVED_AT + timedelta(days=13)),
     ]
 
 
@@ -157,7 +161,7 @@ async def test_mail_from_before_the_first_start_stays_untouched(
 
     assert listed.message_ids == [after]
     [line] = _full_syncs(caplog)
-    assert (line["window_days"], line["since"]) == (7, first_start.isoformat())
+    assert (line["window_days"], line["since"]) == (7, _utc(first_start))
 
 
 async def test_an_installation_without_a_first_start_gets_the_time_of_its_next_poll(
@@ -217,7 +221,7 @@ async def test_a_full_sync_writes_one_json_line_without_mail_content(
         line.items()
         >= {
             "window_days": 7,
-            "since": (RECEIVED_AT - timedelta(days=7)).isoformat(),
+            "since": _utc(RECEIVED_AT - timedelta(days=7)),
             "listed": 2,
             "truncated": False,
         }.items()

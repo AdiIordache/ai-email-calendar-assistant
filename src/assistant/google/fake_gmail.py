@@ -27,6 +27,7 @@ from assistant.domain.models import (
     SentMessage,
 )
 from assistant.google.gmail import (
+    FULL_SYNC_MAX,
     KEY_HEADER,
     SYSTEM_LABELS,
     compose_message,
@@ -34,12 +35,19 @@ from assistant.google.gmail import (
     parse_history_cursor,
     recipient_address,
 )
-from assistant.ports import GmailPort, NotFoundError, PermanentError
+from assistant.ports import (
+    CursorExpiredError,
+    GmailPort,
+    NotFoundError,
+    PermanentError,
+    RecentMessages,
+)
 
 _PORT_METHODS: Final = frozenset(
     {
         "get_profile_address",
         "list_new_messages",
+        "list_messages_since",
         "get_message",
         "modify_labels",
         "send",
@@ -79,7 +87,7 @@ class FakeGmail(GmailPort):
         self._mailbox: dict[str, _Stored] = {}  # in arrival order
         self._added: list[tuple[int, str]] = []  # (history id, message id)
         self._history_id = 1000
-        self._expired_below = 0  # cursors below this fall back to a full sync
+        self._expired_below = 0  # cursors below this are no longer known
         self._label_names: dict[str, str] = {}  # case-folded user label -> first spelling
         self._failures: dict[str, deque[Exception]] = defaultdict(deque)
         self._error_after_send: Exception | None = None
@@ -189,14 +197,28 @@ class FakeGmail(GmailPort):
             return NewMessages(message_ids=[], cursor=current)
         start = parse_history_cursor(cursor)
         if start < self._expired_below:
-            synced = [mid for mid, stored in self._mailbox.items() if _in_full_sync(stored)]
-            return NewMessages(message_ids=synced, cursor=current)
+            raise CursorExpiredError(f"the history cursor {start} has expired")
         added = [
             message_id
             for history_id, message_id in self._added
             if history_id > start and _DRAFT not in self._mailbox[message_id].labels
         ]
         return NewMessages(message_ids=added, cursor=str(max(start, self._history_id)))
+
+    async def list_messages_since(self, since: datetime) -> RecentMessages:
+        """As the adapter's query: the date of an email is the time Gmail received it."""
+        self._raise_injected("list_messages_since")
+        bound = since.replace(microsecond=0)
+        found = [
+            message_id
+            for message_id, stored in self._mailbox.items()
+            if stored.email.date >= bound and _in_full_sync(stored)
+        ]
+        return RecentMessages(
+            message_ids=found[-FULL_SYNC_MAX:],
+            cursor=str(self._history_id),
+            truncated=len(found) > FULL_SYNC_MAX,
+        )
 
     async def get_message(self, message_id: str) -> Email:
         self._raise_injected("get_message")
@@ -325,8 +347,8 @@ def _base_subject(subject: str) -> str:
 
 
 def _in_full_sync(stored: _Stored) -> bool:
-    """What the adapter's default full-sync query matches, without its two-day window: the
-    inbox, and sent mail whose subject carries the approval tag."""
+    """What the adapter's full-sync query matches, without its time bound: the inbox, and sent
+    mail whose subject carries the approval tag."""
     approval = "assistant approval" in stored.email.subject.casefold()
     return SYS_INBOX in stored.labels or (SYS_SENT in stored.labels and approval)
 
