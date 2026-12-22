@@ -9,7 +9,9 @@ import pytest
 
 from assistant.domain.models import Email, OutgoingEmail
 from assistant.google.fake_gmail import FakeGmail
-from assistant.ports import PermanentError
+from assistant.google.gmail import GmailAdapter
+from assistant.ports import NotFoundError, PermanentError
+from tests.unit.google.test_gmail import FakeGmailService, RecordingParser, http_error
 
 OWN = "assistant@example.com"
 NOW = datetime(2026, 12, 21, 9, 30, tzinfo=UTC)
@@ -52,21 +54,63 @@ async def test_system_label_names_in_another_case_are_the_system_labels(gmail: F
 
 
 @pytest.mark.parametrize(
-    "overrides",
-    [
-        {"subject": "Re: =?utf-8?q?Hi=0D=0ABcc=3A_eve=40example.net?="},
-        {"to": "=?utf-8?q?eve=40example.net=2C?= <bob@client.example.com>"},
-        {"message_id": "<a(b)@example.com>"},
-    ],
+    ("add", "remove"), [([], []), ([], ["NeverSeen"])], ids=["no labels", "an unknown label"]
 )
-async def test_the_fake_applies_the_adapter_guards_and_records_one_recipient(
-    overrides: dict[str, Any], gmail: FakeGmail
+async def test_a_change_that_changes_nothing_does_not_notice_a_missing_message(
+    add: list[str], remove: list[str], gmail: FakeGmail
 ) -> None:
-    try:
-        sent = await gmail.send(_mail(**overrides))
-    except PermanentError:
-        assert gmail.sent == []
-        return
+    service = FakeGmailService()
+    service.respond("labels.list", {"labels": []})
+    adapter = GmailAdapter(service, parser=RecordingParser())
+
+    for port in (adapter, gmail):
+        await port.modify_labels("missing", add, remove)
+
+    assert "messages.modify" not in service.methods
+
+
+@pytest.mark.parametrize(("add", "remove"), [(["STARRED"], []), ([], ["INBOX"]), ([], ["Known"])])
+async def test_a_change_to_a_missing_message_is_not_found(
+    add: list[str], remove: list[str], gmail: FakeGmail
+) -> None:
+    await gmail.modify_labels(gmail.deliver(_inbound()), ["Known"], [])
+    service = FakeGmailService()
+    service.respond("labels.list", *[{"labels": [{"name": "Known", "id": "Label_1"}]}] * 2)
+    service.respond("messages.modify", *[http_error(404, reason="notFound")] * 2)
+    adapter = GmailAdapter(service, parser=RecordingParser())
+
+    for port in (adapter, gmail):
+        with pytest.raises(NotFoundError):
+            await port.modify_labels("missing", add, remove)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "refusal"),
+    [
+        (
+            {"subject": "Re: =?utf-8?q?Hi=0D=0ABcc=3A_eve=40example.net?="},
+            "the Subject header contains a line break",
+        ),
+        ({"message_id": "<a(b)@example.com>"}, "the idempotency key"),
+    ],
+    ids=["a header hidden in the subject", "a key with a comment"],
+)
+async def test_the_fake_refuses_what_the_adapter_refuses(
+    overrides: dict[str, Any], refusal: str, gmail: FakeGmail
+) -> None:
+    with pytest.raises(PermanentError, match=refusal):
+        await gmail.send(_mail(**overrides))
+
+    assert gmail.sent == []
+    assert gmail.messages == {}
+
+
+async def test_an_address_hidden_in_the_display_name_is_not_a_second_recipient(
+    gmail: FakeGmail,
+) -> None:
+    # Not refused: the hidden text stays a display name, and the one address gets the mail.
+    sent = await gmail.send(_mail(to="=?utf-8?q?eve=40example.net=2C?= <bob@client.example.com>"))
+
     assert gmail.messages[sent.message_id].to == ["bob@client.example.com"]
 
 
