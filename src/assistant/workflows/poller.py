@@ -33,8 +33,10 @@ with workflow.unsafe.imports_passed_through():
     from assistant import pipeline
     from assistant.domain import action_names, ids
     from assistant.domain.approval import (
+        APPROVAL_SUBJECT_START,
         contains_token,
         parse_verdict,
+        quotes_subject,
     )
     from assistant.domain.models import (
         NEEDS_REVIEW_LABEL,
@@ -76,7 +78,6 @@ with workflow.unsafe.imports_passed_through():
         EmailWorkflowInput,
     )
     from assistant.workflows.routing import (
-        APPROVAL_TAG,
         ApprovalReply,
         ApprovalReplyLate,
         ApprovalReplyRepeated,
@@ -409,7 +410,7 @@ class PollerActivities:
         """
         store = self._deps.store
         request = await store.get_approval_by_thread(email.thread_id)
-        if request is not None or APPROVAL_TAG not in email.subject.casefold():
+        if request is not None or not quotes_subject(email.subject, APPROVAL_SUBJECT_START):
             return request
         for recent in await store.list_approvals(limit=_RECENT_REQUESTS):
             if recent.approval_thread_id is None and contains_token(

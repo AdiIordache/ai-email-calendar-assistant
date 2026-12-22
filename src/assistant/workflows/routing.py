@@ -12,10 +12,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from assistant.domain.approval import (
+    APPROVAL_SUBJECT_START,
+    URGENT_SUBJECT_START,
     VERDICT_STATUS,
     contains_token,
     is_authentic_manager_reply,
     parse_verdict,
+    quotes_subject,
 )
 from assistant.domain.models import (
     SYS_INBOX,
@@ -31,9 +34,6 @@ from assistant.mail.quotes import strip_quoted_reply
 from assistant.ports import KEY_HEADER
 
 _DRAFT, _CHAT = "DRAFT", "CHAT"  # Gmail system labels
-# How the subjects of the assistant's own mail to the manager start (domain.approval), casefolded.
-_NOTICE_TAG = "[assistant] urgent:"
-APPROVAL_TAG = "[assistant approval "
 
 
 @dataclass(frozen=True)
@@ -147,13 +147,13 @@ def _answers_a_notice(email: Email, signals: Signals, manager: Manager) -> bool:
     """Whether the manager's mail system answered the assistant in a new thread. Only for
     proven manager mail: the subject alone would let anyone hide an email. A clear verdict that
     belongs to no known request stays a new email that somebody sees."""
-    subject = email.subject.casefold()
-    if _NOTICE_TAG not in subject and APPROVAL_TAG not in subject:
+    about_notice = quotes_subject(email.subject, URGENT_SUBJECT_START)
+    if not about_notice and not quotes_subject(email.subject, APPROVAL_SUBJECT_START):
         return False
     if not manager.wrote(email, signals):
         return False
     verdict = parse_verdict(strip_quoted_reply(email.body_text))
-    return _NOTICE_TAG in subject or verdict is ApprovalVerdict.UNCLEAR
+    return about_notice or verdict is ApprovalVerdict.UNCLEAR
 
 
 def decided_by(request: ApprovalRequest, email: Email) -> bool:

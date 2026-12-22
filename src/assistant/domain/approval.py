@@ -48,6 +48,10 @@ VERDICT_STATUS = {
     ApprovalVerdict.REJECT: ApprovalStatus.REJECTED,
 }
 
+# How the subjects of the mails to the manager start. Routing recognises answers by them.
+APPROVAL_SUBJECT_START = "[Assistant approval "  # then the token
+URGENT_SUBJECT_START = "[Assistant] URGENT:"
+
 _INSTRUCTION = "Reply APPROVE to proceed or REJECT to cancel."
 _FIELD_MAX_CHARS = 300
 
@@ -123,7 +127,12 @@ def _without_format_characters(text: str) -> str:
 
 def approval_subject(token: str, original_subject: str) -> str:
     """The subject of an approval request. Replies keep the subject, and with it the token."""
-    return f"[Assistant approval {token}] {single_line(original_subject)}".rstrip()
+    return f"{APPROVAL_SUBJECT_START}{token}] {single_line(original_subject)}".rstrip()
+
+
+def quotes_subject(subject: str, start: str) -> bool:
+    """Whether ``subject`` holds ``start``, as that of a reply, a forward or a bounce does."""
+    return start.casefold() in subject.casefold()
 
 
 def token_line(token: str) -> str:
@@ -208,7 +217,7 @@ def render_manager_notification(email: Email, decision: Decision) -> tuple[str, 
     """The (subject, body) of the note telling the manager an urgent email arrived."""
     shown = single_line(email.subject)
     shown = _LEADING_URGENT.sub("", shown) or shown  # the prefix below already says it
-    subject = f"[Assistant] URGENT: {shown}".rstrip()
+    subject = f"{URGENT_SUBJECT_START} {shown}".rstrip()
     links = _links_for(decision)
     lines = [
         "An urgent email arrived. The assistant has starred it in your inbox.",
