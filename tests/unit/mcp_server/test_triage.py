@@ -106,6 +106,7 @@ async def test_a_meeting_request_says_what_was_not_done() -> None:
     ]
     notes = " ".join(result["notes"])
     assert "Nothing was labelled, sent, booked or recorded" in notes
+    assert "limits on automatic mail per sender and thread were not checked" in notes
     assert "calendar was not read" in notes
     assert "would be drafted" in notes
 
@@ -144,6 +145,13 @@ async def test_long_findings_are_cut() -> None:
     found = (await call(tools, "triage_email", raw_message=raw))["signals"]["suspicious_links"]
     assert len(found) == 20
     assert max(map(len, found)) <= 300
+
+
+async def test_a_long_sender_domain_is_cut() -> None:
+    raw = f"From: a@{'b' * 60}.{'c.' * 200}example\nSubject: x\n\nHello"
+    tools = make_tools(llm=ScriptedLLM(answer(make_classification(), "classify")))
+    result = await call(tools, "triage_email", raw_message=raw)
+    assert len(result["signals"]["sender_domain"]) == 300
 
 
 # --------------------------------------------------------------------------- refusals
@@ -195,4 +203,4 @@ async def test_a_model_that_never_answers_is_given_up_on(monkeypatch: pytest.Mon
 
 
 def test_the_wait_leaves_room_for_the_fallback_model() -> None:
-    assert model_seconds(make_settings(llm_timeout_seconds=40)) > 80
+    assert 80 < model_seconds(make_settings(llm_timeout_seconds=40)) <= 90

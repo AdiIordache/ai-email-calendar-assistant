@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from assistant.domain.models import ActionRecord, CalendarEvent
-from assistant.mcp_server.tools import DATABASE_UNAVAILABLE
+from assistant.mcp_server.tools import DATABASE_UNAVAILABLE, STORE_SECONDS
 from assistant.ports import PermanentError, TransientError
 from tests.builders import make_settings
 from tests.unit.dashboard.builders import NOW, approval, audit_entry
@@ -76,6 +76,24 @@ async def test_no_result_holds_a_token_a_draft_an_event_or_a_secret() -> None:
         assert TOKEN not in text, name
 
 
+@pytest.mark.parametrize("hidden", [TOKEN, "PRIVATE-model-key"])
+@pytest.mark.parametrize("address", ["{}@example.com", "dana@{}.example.com"])
+async def test_a_token_or_a_secret_in_the_sender_address_is_hidden(
+    hidden: str, address: str
+) -> None:
+    store = await seeded([audit_entry("msg-1", from_address=address.format(hidden))])
+    tools = make_tools(store, settings=make_settings(**SECRETS))
+    for name in ("list_emails", "get_email"):
+        assert hidden not in json.dumps(await call(tools, name, **READS[name])), name
+
+
+async def test_a_token_split_by_a_hidden_character_is_hidden_too() -> None:
+    split = f"{TOKEN[:10]}\u200b{TOKEN[10:]}"
+    tools = make_tools(await seeded([audit_entry("msg-1", subject=split, summary=split)]))
+    email = await call(tools, "get_email", message_id="msg-1")
+    assert (email["subject"], email["summary"]) == ("[redacted]", "[redacted]")
+
+
 async def test_text_from_an_email_comes_on_one_short_line_without_hidden_characters() -> None:
     entry = audit_entry(
         "msg-1",
@@ -128,6 +146,10 @@ async def test_a_store_that_never_answers_is_given_up_on(
     async with asyncio.timeout(5):
         text = await error_text(make_tools(StalledStore()), name, **READS[name])
     assert DATABASE_UNAVAILABLE in text
+
+
+def test_the_longest_wait_for_the_store_is_seconds() -> None:
+    assert STORE_SECONDS <= 5
 
 
 async def test_an_unexpected_error_shows_nothing_of_itself(

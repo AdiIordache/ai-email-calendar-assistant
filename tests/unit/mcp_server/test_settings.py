@@ -27,6 +27,12 @@ def test_host_names_are_read_like_those_of_the_dashboard() -> None:
         ("mcp_host", " "),  # would mean every address of the machine
         ("mcp_allowed_hosts", " , "),
         ("mcp_allowed_hosts", "localhost,*"),  # would switch the check off
+        # No Host header ever matches these, so every request would be refused without a reason.
+        ("mcp_allowed_hosts", "http://localhost"),
+        ("mcp_allowed_hosts", "localhost:8765"),
+        ("mcp_allowed_hosts", "*.example"),
+        ("mcp_allowed_hosts", "::1"),
+        ("mcp_allowed_hosts", "localhost 127.0.0.1"),
     ],
 )
 def test_a_value_that_cannot_work_is_refused_by_name(name: str, value: object) -> None:

@@ -100,6 +100,24 @@ def test_the_mcp_server_never_migrates_the_database() -> None:
     assert "service_completed_successfully" in _service("mcp")
 
 
+def test_the_services_without_a_login_can_change_nothing_in_their_container() -> None:
+    for name in ("dashboard", "mcp"):
+        assert "<<: *app\n" in _service(name), name
+        assert "mem_limit:" in _service(name), name
+    app = COMPOSE.split("\nx-app: &app\n")[1].split("\n\n")[0]
+    assert "<<: *locked-down" in app
+    assert "read_only: true" in app
+    locked_down = COMPOSE.split("\nx-locked-down: &locked-down\n")[1].split("\n\n")[0]
+    assert "cap_drop: [ALL]" in locked_down
+    assert "no-new-privileges:true" in locked_down
+
+
+def test_the_mcp_server_is_reached_and_checked_at_its_published_port() -> None:
+    assert "MCP_HOST: 0.0.0.0\n" in _service("mcp")  # else only the container itself
+    assert 'MCP_PORT: "8765"\n' in _service("mcp")
+    assert "http://127.0.0.1:8765/healthz" in _service("mcp")
+
+
 def test_the_image_and_the_checkout_use_the_same_python() -> None:
     version = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")

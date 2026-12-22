@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -24,6 +26,11 @@ from tests.unit.store.test_create_pool import unused_local_port
 
 pytestmark = pytest.mark.postgres
 COMMAND = ["-m", "assistant.mcp_server"]
+INITIALIZE = {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {},
+    "clientInfo": {"name": "test", "version": "1"},
+}
 
 
 @pytest.fixture
@@ -97,6 +104,42 @@ async def test_a_client_that_starts_the_server_itself(
     )
     async with Client(server) as client:
         await _ask(client)
+
+
+def test_on_stdio_only_protocol_messages_go_to_stdout(
+    environment: dict[str, str], tmp_path: Path
+) -> None:
+    calls = [("get_email", {"message_id": "nobody"}), ("triage_email", {"raw_message": "x"})]
+    requests: list[dict[str, Any]] = [
+        {"id": 0, "method": "initialize", "params": INITIALIZE},
+        {"method": "notifications/initialized"},
+        *(
+            {"id": n, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+            for n, (name, arguments) in enumerate(calls, 1)
+        ),
+    ]
+    process = subprocess.Popen(  # noqa: S603 (our own interpreter)
+        [sys.executable, *COMMAND, "--stdio"],
+        env=environment,
+        cwd=tmp_path,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        assert process.stdin
+        assert process.stdout
+        for request in requests:
+            process.stdin.write(json.dumps({"jsonrpc": "2.0"} | request).encode() + b"\n")
+        process.stdin.flush()
+        answers = [json.loads(process.stdout.readline()) for _ in range(3)]
+        rest, log = process.communicate(timeout=10)  # closes stdin: the client leaves
+    finally:
+        process.kill()
+        process.wait()
+    assert {answer["id"] for answer in answers} == {0, 1, 2}
+    assert (process.returncode, rest) == (0, b"")
+    assert log.count(b'"event": "mcp_tool_call"') == 2
 
 
 async def test_the_database_refuses_a_write_of_a_read_only_pool(dsn: str) -> None:

@@ -8,6 +8,7 @@ import pytest
 
 from assistant.domain import action_names, ids
 from assistant.domain.models import ApprovalStatus, Outcome
+from assistant.mcp_server.tools import MAX_SCAN
 from assistant.pipeline.outgoing import NoticeKind
 from assistant.resilience.rules import CIRCUITS, BreakerPolicy, FailureKind
 from assistant.store.breakers import MemoryBreakerStore
@@ -115,11 +116,30 @@ async def test_the_pages_hold_every_matching_email_once(
 
 @pytest.mark.parametrize(
     "arguments",
-    [{"limit": 0}, {"limit": 101}, {"offset": -1}, {"label": "Q2"}, {"outcome": "lost"}],
+    [
+        {"limit": 0},
+        {"limit": 101},
+        {"offset": -1},
+        {"offset": 10**30},
+        {"label": "Q2"},
+        {"outcome": "lost"},
+    ],
 )
 async def test_arguments_outside_their_range_are_refused(arguments: dict[str, object]) -> None:
     text = await error_text(make_tools(), "list_emails", **arguments)
     assert next(iter(arguments)) in text
+
+
+async def test_a_page_holds_twenty_emails_unless_asked_otherwise() -> None:
+    tools = make_tools(await seeded([audit_entry(f"m{n}") for n in range(21)]))
+    page = await call(tools, "list_emails")
+    assert (len(page["emails"]), page["next_offset"]) == (20, 20)
+
+
+async def test_a_search_without_a_match_stops_and_says_where_to_go_on() -> None:
+    entries = [audit_entry(f"m{n}", labels=["SPAM"]) for n in range(MAX_SCAN + 1)]
+    page = await call(make_tools(await seeded(entries)), "list_emails", label="TASK")
+    assert page == {"emails": [], "next_offset": 5000}
 
 
 # --------------------------------------------------------------------------- get_email
