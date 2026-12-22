@@ -299,7 +299,10 @@ def test_any_text_renders_inert_and_reachable(
         display(subject) if subject.strip() else "(no subject)"
     )
     assert text(field(page, "Message id")) == text_of(display(message_id))
-    assert find(page, ".trace a")["href"] == TRACE_PREFIX + quote(workflow_id, safe="")
+    if workflow_id:
+        assert find(page, ".trace a")["href"] == TRACE_PREFIX + quote(workflow_id, safe="")
+    else:  # an email without a run, such as spam Gmail filed itself
+        assert text(find(page, ".trace")) == "No workflow ran for this email."
 
 
 def text_of(value: str) -> str:

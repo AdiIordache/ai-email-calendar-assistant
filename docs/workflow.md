@@ -141,6 +141,14 @@ This cannot become a mail loop: a well-behaved autoresponder does not answer mai
 stays in the thread meets rule 1; one that opens a new thread each time meets rule 2.
 `AUTO_REPLY_WINDOW_DAYS` (one reply per sender in 7 days) is gone; if it is still set, it is ignored.
 
+## Urgent notifications
+
+At most `NOTIFY_DAILY_LIMIT` (10) per sender address in any 24 hours, one row each in `notice_log`,
+taken atomically right before the send. None for bulk, auto-submitted or no-reply mail from outside;
+the same mail from an internal sender (DMARC pass), such as our own monitoring, does cause one. When
+no notice goes out the email is still labelled and starred, and `block_reasons` says why. Without the
+limit, a machine that answers every notification would get the next one for ever.
+
 ## Timeouts and retries
 
 Defaults; the variables are described in `docs/resilience.md`.
@@ -202,9 +210,10 @@ After a failure the entry holds the step and the error on one line. Actions done
 not be confirmed: after a timeout the mail may still have gone out.
 
 `block_reasons` says why a reply or booking that was due was held back ("bulk mail", "automatic reply
-limit reached", "one automatic reply per thread", "the approved time is no longer free", ...). The
+limit reached", "one automatic reply per thread", "urgent notice limit reached", "no urgent notice
+for automatic mail", "the approved time is no longer free", ...). The
 phrases are fixed in `assistant.pipeline`, never text from the mail or a provider. The dashboard shows
-them as "Held back because". It is empty when no reply was due.
+them as "Held back because". It is empty when nothing was held back.
 
 ## What an operator sees in the Temporal UI
 

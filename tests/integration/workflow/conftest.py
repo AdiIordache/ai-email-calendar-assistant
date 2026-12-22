@@ -33,7 +33,8 @@ async def pool(dsn: str) -> AsyncIterator[Pool]:
     pool = await create_pool(dsn)
     async with pool.connection() as conn:
         await conn.execute(
-            "TRUNCATE circuit_breakers, approvals, ledger, audit, auto_reply_log, slot_holds"
+            "TRUNCATE circuit_breakers, approvals, ledger, audit, auto_reply_log, "
+            "notice_log, slot_holds"
         )
     try:
         yield pool

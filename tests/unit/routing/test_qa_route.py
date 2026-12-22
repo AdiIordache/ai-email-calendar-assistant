@@ -171,8 +171,8 @@ def test_a_quoted_tag_does_not_hide_mail_that_is_not_provably_the_managers(subje
     assert [routed(unproven), routed(stranger)] == [NewEmail(), NewEmail()]
 
 
-def test_an_approve_outside_the_approval_thread_is_a_new_email_and_no_approval() -> None:
-    assert routed(answer()) == NewEmail()  # the overseer's decision 2
+def test_a_verdict_without_a_known_request_is_a_new_email_and_no_approval() -> None:
+    assert routed(answer()) == NewEmail()
 
 
 # --------------------------------------------------------------------------- repeated

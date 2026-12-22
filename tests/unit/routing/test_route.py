@@ -151,7 +151,7 @@ def test_the_request_and_its_notices_are_ignored_when_the_manager_is_the_inbox(
         (["DRAFT", "INBOX"], IgnoreReason.DRAFT),
         (["CHAT"], IgnoreReason.CHAT),
         (["SENT"], IgnoreReason.NOT_IN_INBOX),
-        (["SPAM"], IgnoreReason.NOT_IN_INBOX),
+        (["SPAM"], IgnoreReason.FILED_AS_SPAM),
         (["Receipts"], IgnoreReason.NOT_IN_INBOX),
         ([], IgnoreReason.NOT_IN_INBOX),
     ],

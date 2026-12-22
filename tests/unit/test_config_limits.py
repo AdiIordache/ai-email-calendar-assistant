@@ -51,3 +51,9 @@ def test_at_least_one_automatic_reply_a_day_is_allowed() -> None:
     assert _settings().auto_reply_daily_limit == 10
     with pytest.raises(ValueError, match="auto_reply_daily_limit"):
         _settings(auto_reply_daily_limit=0)
+
+
+def test_the_notification_limit_has_a_default_and_a_floor() -> None:
+    assert _settings().notify_daily_limit == 10
+    with pytest.raises(ValueError, match="notify_daily_limit"):
+        _settings(notify_daily_limit=0)

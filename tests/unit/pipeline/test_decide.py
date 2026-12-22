@@ -462,3 +462,27 @@ async def test_now_in_another_zone_means_the_same_instant() -> None:
     )
 
     assert in_berlin == in_new_york
+
+
+@pytest.mark.parametrize("fact", ["is_bulk", "is_auto_submitted", "sender_is_noreply"])
+@pytest.mark.parametrize("label", ["TASK", "MEETING_REQUEST"])
+async def test_the_entry_says_why_automatic_urgent_mail_caused_no_notice(
+    label: str, fact: str
+) -> None:
+    decided = await _decide(
+        make_classification(primary_label=label, urgent=True), signals=make_signals(**{fact: True})
+    )
+    assert "no urgent notice for automatic mail" in decided.held_back
+    calm = await _decide(
+        make_classification(primary_label=label), signals=make_signals(**{fact: True})
+    )
+    assert "no urgent notice for automatic mail" not in calm.held_back
+
+
+async def test_internal_automatic_urgent_mail_has_no_reason_for_a_missing_notice() -> None:
+    decided = await _decide(
+        make_classification(urgent=True),
+        signals=make_signals(sender_is_internal=True, is_auto_submitted=True),
+    )
+    assert ActionType.NOTIFY_MANAGER in [a.type for a in decided.plan.actions]
+    assert "no urgent notice for automatic mail" not in decided.held_back

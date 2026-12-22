@@ -164,7 +164,10 @@ def test_the_urgent_notification_keeps_forged_lines_on_labelled_lines() -> None:
     assert lines[0] == "An urgent email arrived. The assistant has starred it in your inbox."
     assert all(
         line == "" or line.startswith(("From: ", "Sender name: ", "Subject: ", "Summary: "))
-        for line in lines[1:]
+        for line in lines[2:]
+    )
+    assert lines[1].startswith(
+        "If there is a drafted reply, it comes as a separate approval request"
     )
     assert_no_part_reads_as_a_verdict(body)
 

@@ -23,7 +23,7 @@ from assistant.domain.models import (
     TemplateId,
 )
 from assistant.ports import PermanentError, TransientError
-from tests.unit.pipeline.support import make_classification, make_signals
+from tests.unit.pipeline.support import make_classification, make_email, make_signals
 
 from .support import MANAGER, MESSAGE_ID, SENDER, World
 
@@ -284,3 +284,23 @@ async def test_a_notification_to_the_manager_is_not_an_auto_reply() -> None:
 
     assert await world.store.last_auto_reply_at(MANAGER) is None
     assert await world.store.last_auto_reply_at(SENDER) is None
+
+
+async def test_urgent_notices_stop_at_the_daily_limit_of_the_sender() -> None:
+    world = World(notify_daily_limit=2)
+    urgent = make_classification(urgent=True)
+
+    async def notify(number: int, sender: str) -> str | None:
+        email = make_email(message_id=f"n{number}", thread_id=f"n{number}", from_address=sender)
+        decided = await world.env.run(world.activities.decide, email, make_signals(), urgent)
+        return await world.env.run(world.activities.notify_manager, email, decided.decision)
+
+    held = await asyncio.gather(*(notify(number, SENDER) for number in range(5)))
+    assert held.count(None) == len(world.gmail.sent) == 2
+    assert held.count("urgent notice limit reached") == 3
+    assert await notify(held.index(None), SENDER) is None  # a repeated step stays allowed
+    assert len(world.gmail.sent) == 2
+
+    assert await notify(8, "someone@else.example") is None
+    assert await notify(9, "a" * 1001 + "@x.example") == "the sender's address is too long"
+    assert len(world.gmail.sent) == 3

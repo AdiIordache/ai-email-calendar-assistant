@@ -48,7 +48,7 @@ Multi-inbox or multi-tenant use, attachment content analysis, following links, l
 Triggers:
 
 - **Poller**: a Temporal Schedule every `POLL_INTERVAL_SECONDS` starts a short poll workflow that lists new messages and routes each one.
-- **Manager reply**: an email in an approval thread; routed as a signal to the waiting run.
+- **Manager reply**: an email that answers an approval request, normally in its thread; routed as a signal to the waiting run.
 
 Operator surface (read-only): dashboard `GET /`, `GET /emails/{message_id}`, `GET /healthz`, `GET /metrics`; Temporal UI for traces. `make auth`, `make up`, `make eval`, `make deploy`, `make destroy`.
 
@@ -144,9 +144,9 @@ Each action has a mode, `auto` or `approval`, taken from configuration. Defaults
 | `SALES_OUTREACH` | apply label; template polite decline if replies are not blocked (auto, configurable); archive (auto) |
 | `TASK` | apply label; stays in inbox |
 | `INFO_ONLY` | apply label; if `is_financial_document`: add `Finance` label and archive (auto); template thank-you if `reply_kind=thank_you` and replies are not blocked (auto) |
-| `SPAM` | move to Spam (system label, removes from inbox); log; nothing else |
-| any non-spam with `urgent` | add `URGENT` label; star; notify manager (auto) |
-| `urgent` and internal sender | the notification carries a drafted acknowledgement; sent to the sender only after `APPROVE` (approval) |
+| `SPAM` | move to Spam (system label, removes from inbox); log; nothing else. Mail Gmail filed there itself gets the audit entry only, without a model call |
+| any non-spam with `urgent` | add `URGENT` label; star; notify manager (auto), except for bulk, auto-submitted and no-reply mail from a sender that is not internal, and at most `NOTIFY_DAILY_LIMIT` (10) times per sender in 24 hours |
+| `urgent` and internal sender | a drafted acknowledgement in an approval request of its own; the notification points to it; sent to the sender only after `APPROVE` (approval) |
 | `needs_review` | add `NeedsReview` label; no automatic sends |
 
 Gmail label names are the task's label names, with an optional prefix from configuration that the policy applies (the Gmail adapter uses the names as given). `SPAM` maps to Gmail's system Spam label because that name is reserved. Labels are applied per message.
@@ -175,7 +175,7 @@ An email agent has all three risky ingredients (private data, untrusted content,
 
 1. The run saves an `ApprovalRequest` (random token, the exact actions and parameters, expiry) and sends the manager a summary: what arrived, what will be done, the draft text, and "reply APPROVE or REJECT". The token is in the subject, because a reply always keeps the subject even when the mail client drops the quoted text, and again in the body.
 2. The run waits on a durable timer loop: reminder after `APPROVAL_REMINDER_HOURS`, expiry after `APPROVAL_EXPIRY_HOURS`. No worker is held.
-3. The poller recognises a reply when all hold: it is in an approval thread we created; its subject or body contains the token of the pending request for that thread (the known token is looked for; a token is never extracted from text, which the sender or the model could have written); it is from the manager (when the manager address is the inbox itself, the message has Gmail's `SENT` label, which inbound mail cannot have; otherwise Gmail's own DMARC result is pass, since SPF or DKIM alone are not tied to the From address). The first non-quoted, non-empty line decides: `APPROVE` or `REJECT`, case-insensitive. Anything else gets one clarification reply and the request stays pending.
+3. The poller recognises a reply when both proofs hold: its subject or body contains the token of the request (the known token is looked for; a token is never extracted from text, which the sender or the model could have written); it is from the manager (when the manager address is the inbox itself, the message has Gmail's `SENT` label, which inbound mail cannot have; otherwise Gmail's own DMARC result is pass, since SPF or DKIM alone are not tied to the From address). The first non-quoted, non-empty line decides: `APPROVE` or `REJECT`, case-insensitive. Anything else gets one clarification reply and the request stays pending. The request is found by the thread; when a mail client breaks threading, a clear `APPROVE` or `REJECT` with both proofs is obeyed in any thread. A message in an approval thread that lacks a proof is ignored.
 4. On `APPROVE` the run re-validates before acting (for a meeting: the slot is still free; for a reply that offers times: all of them are; otherwise nothing is booked or sent, the email is marked NeedsReview and the manager gets a short notice, because an approval covers exactly what was shown and a second automatic proposal could loop), executes, and records the outcome. On `REJECT` or expiry nothing is executed and the audit entry says why.
 
 Approval threads and the agent's own sent mail are never classified as new mail.

@@ -7,6 +7,8 @@
 <p class="trace">
 {% if trace %}
 <a href="{{ trace }}" rel="noreferrer">Step-by-step trace in the Temporal UI</a>
+{% elif not entry.workflow_id %}
+<span class="muted">No workflow ran for this email.</span>
 {% else %}
 <span class="muted">No Temporal UI address is configured.</span>
 {% endif %}

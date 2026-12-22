@@ -370,7 +370,7 @@ async def test_every_run_logs_one_poll_completed_line(
         "unclear": 0,
         "late": 0,
         "ignored": 1,
-        "ignored_reasons": {"not_in_inbox": 1},
+        "ignored_reasons": {"filed_as_spam": 1},
         "failed": 0,
         "more": False,
         "error": None,

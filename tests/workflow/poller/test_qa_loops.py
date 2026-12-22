@@ -173,16 +173,12 @@ async def test_the_inbox_owner_answers_the_notification(temporal: WorkflowEnviro
     assert len(inbox.gmail.sent) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="policy.py notifies the manager without a limit: mail that is not proven to come "
-    "from the manager cannot be ignored for its subject alone (anyone could hide a mail so), "
-    "so the stop has to be a limit on notifications",
-)
 async def test_the_managers_machine_without_dmarc_answers_in_new_threads(
     temporal: WorkflowEnvironment,
 ) -> None:
-    inbox = await started_inbox(temporal, llm=model())
+    """Its mail cannot be ignored for the subject alone, or anyone could hide a mail so. The
+    daily limit of notifications per sender is the stop."""
+    inbox = await started_inbox(temporal, llm=model(), notify_daily_limit=2)
     inbox.deliver(
         subject="[URGENT] outage",
         from_address="ops@three.example",
@@ -190,4 +186,36 @@ async def test_the_managers_machine_without_dmarc_answers_in_new_threads(
     )
     machine = Machine(inbox, MANAGER, new_thread=True, body="Away.", proven=False)
     counts = await _growth(inbox, machine)
-    assert counts[-1] == counts[-2], counts
+    assert counts == [1, 2, 3, 3, 3, 3]
+    [last] = [e for e in await inbox.store.list_audit(limit=1)]
+    assert last.block_reasons == ["urgent notice limit reached"]
+
+
+async def test_a_bounce_in_a_new_thread(temporal: WorkflowEnvironment) -> None:
+    inbox = await started_inbox(temporal, llm=model())
+    bounce = inbox.deliver(
+        subject="[URGENT] Delivery Status Notification: [Assistant] URGENT: outage",
+        from_address="mailer-daemon@googlemail.com",
+        headers=dmarc_pass("googlemail.com"),
+    )
+    async with inbox.worker():
+        await inbox.poll()
+        entry = await inbox.finished(bounce)
+    assert inbox.gmail.sent == []
+    assert entry.urgent
+    assert "no urgent notice for automatic mail" in entry.block_reasons
+
+
+async def test_internal_alerts_notify_up_to_the_daily_limit(temporal: WorkflowEnvironment) -> None:
+    inbox = await started_inbox(temporal, llm=model(), notify_daily_limit=2)
+    async with inbox.worker():
+        for _ in range(4):
+            alert = inbox.deliver(
+                subject="[URGENT] booking-api is down",
+                from_address="alerts@northwind.example",
+                headers=dmarc_pass("northwind.example") | {"auto-submitted": "auto-generated"},
+            )
+            await inbox.poll()
+            entry = await inbox.finished(alert)
+    assert len(inbox.gmail.sent_to(MANAGER)) == len(inbox.gmail.sent) == 2
+    assert "urgent notice limit reached" in entry.block_reasons

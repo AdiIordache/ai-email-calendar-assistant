@@ -1,8 +1,9 @@
 """What a mailbox change is: a new email, an answer to an approval request, or nothing.
 
-Pure: the caller looks up the approval request of the message's thread and acts on the
-result. A message in an approval thread is never a new email, so a forged approval is
-neither obeyed nor classified and answered.
+Pure: the caller looks up the approval request the message answers and acts on the result. An
+answer needs two proofs, the request's token and the manager as its sender; the thread is only
+the usual way to find the request. A message in an approval thread is never a new email, so a
+forged approval is neither obeyed nor classified and answered.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from assistant.domain.approval import contains_token, is_authentic_manager_reply
 from assistant.domain.models import (
     SYS_INBOX,
     SYS_SENT,
+    SYS_SPAM,
     ApprovalRequest,
     ApprovalStatus,
     ApprovalVerdict,
@@ -37,6 +39,7 @@ class IgnoreReason(StrEnum):
     DRAFT = "draft"
     CHAT = "chat"
     NOT_IN_INBOX = "not_in_inbox"
+    FILED_AS_SPAM = "filed_as_spam"  # by Gmail itself
     WRONG_SENDER = "wrong_sender"  # in an approval thread, not from the manager
     UNVERIFIED_SENDER = "unverified_sender"  # claims to be the manager, without proof
     MISSING_TOKEN = "missing_token"  # noqa: S105 (a reason, not a secret)
@@ -102,9 +105,9 @@ def route(
     pending: ApprovalRequest | None,
     in_notice_thread: bool = False,
 ) -> Route:
-    """Decide what ``email`` is. ``pending`` is the latest approval request of its thread, in
-    whatever status, or None when the thread is not an approval thread. ``in_notice_thread``:
-    the assistant opened the thread with another mail to the manager."""
+    """Decide what ``email`` is. ``pending`` is the approval request it answers, in whatever
+    status: the latest of its thread, or the one whose token it carries; None when there is none.
+    ``in_notice_thread``: the assistant opened the thread with another mail to the manager."""
     not_incoming = not_incoming_reason(email)
     if not_incoming is not None:
         return Ignore(not_incoming)
@@ -117,7 +120,8 @@ def route(
             manager_is_inbox=manager_is_inbox,
         )
     if SYS_INBOX not in email.label_ids:
-        return Ignore(IgnoreReason.NOT_IN_INBOX)
+        spam = SYS_SPAM in email.label_ids
+        return Ignore(IgnoreReason.FILED_AS_SPAM if spam else IgnoreReason.NOT_IN_INBOX)
     # The answer quotes the subject, so it would be urgent again and cause the next notice: a
     # machine that answers every mail, or a bounce, would keep that going for ever.
     if in_notice_thread or _answers_a_notice(
@@ -131,8 +135,8 @@ def _answers_a_notice(
     email: Email, signals: Signals, *, manager_address: str, manager_is_inbox: bool
 ) -> bool:
     """Whether the manager's mail system answered the assistant in a new thread. Only for
-    proven manager mail: the subject alone would let anyone hide an email. A clear verdict
-    outside the approval thread is never obeyed, but stays a new email that somebody sees."""
+    proven manager mail: the subject alone would let anyone hide an email. A clear verdict that
+    belongs to no known request stays a new email that somebody sees."""
     subject = email.subject.casefold()
     if _NOTICE_TAG not in subject and _APPROVAL_TAG not in subject:
         return False

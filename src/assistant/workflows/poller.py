@@ -33,9 +33,17 @@ from temporalio.service import RPCError, RPCStatusCode
 with workflow.unsafe.imports_passed_through():
     from assistant import pipeline
     from assistant.domain import ids
-    from assistant.domain.approval import contains_token
+    from assistant.domain.approval import (
+        contains_token,
+        is_authentic_manager_reply,
+        parse_verdict,
+    )
     from assistant.domain.models import (
         NEEDS_REVIEW_LABEL,
+        ActionRecord,
+        ActionStatus,
+        ActionType,
+        ApprovalMode,
         ApprovalRequest,
         ApprovalStatus,
         ApprovalVerdict,
@@ -43,12 +51,15 @@ with workflow.unsafe.imports_passed_through():
         LedgerState,
         Outcome,
         OutgoingEmail,
+        PrimaryLabel,
+        Signals,
     )
     from assistant.domain.templates import single_line
     from assistant.google.transport import DEFAULT_TIMEOUT_SECONDS as GOOGLE_CALL_TIMEOUT_SECONDS
+    from assistant.mail.parse import strip_quoted_reply
     from assistant.mail.signals import compute_signals
     from assistant.ports import NotFoundError, PermanentError, TransientError
-    from assistant.workflows.activities import Activities, RunOptions
+    from assistant.workflows.activities import Activities, RunOptions, storable_time
     from assistant.workflows.contracts import (
         APPROVAL_SIGNAL,
         EMAIL_WORKFLOW,
@@ -255,7 +266,7 @@ class PollerActivities(Activities):
             internal_domains=settings.internal_domain_list,
             own_address=settings.gmail_address,
         )
-        request = await self._request_answered_by(email)
+        request = await self._request_answered_by(email, signals)
         result = route(
             email,
             signals,
@@ -269,6 +280,8 @@ class PollerActivities(Activities):
                 await self._start(message_id)
                 return Routed(kind=RouteKind.STARTED)
             case Ignore(reason=reason):
+                if reason is IgnoreReason.FILED_AS_SPAM:
+                    await self._record_spam(email)
                 return Routed(kind=RouteKind.IGNORED, reason=reason.value)
         assert request is not None  # every other route is about it
         match result:
@@ -287,7 +300,39 @@ class PollerActivities(Activities):
                 await self._tell_late(current, email)
                 return Routed(kind=RouteKind.LATE)
 
-    async def _request_answered_by(self, email: Email) -> ApprovalRequest | None:
+    async def _request_answered_by(self, email: Email, signals: Signals) -> ApprovalRequest | None:
+        """The approval request the message answers: the one of its thread, unless the manager's
+        mail program broke the thread and the mail carries the token of another one."""
+        request = await self._request_of_thread(email)
+        if request is not None and contains_token(email.subject, email.body_text, request.token):
+            return request
+        return await self._request_by_token(email, signals) or request
+
+    async def _request_by_token(self, email: Email, signals: Signals) -> ApprovalRequest | None:
+        """The one request whose token this mail of the manager carries, for a clear verdict
+        only: a forwarded request, or a question about it, is no answer."""
+        settings, store = self._settings, self._deps.store
+        if not is_authentic_manager_reply(
+            email,
+            signals,
+            manager_address=settings.manager_address,
+            manager_is_inbox=settings.manager_is_inbox,
+        ):
+            return None
+        if parse_verdict(strip_quoted_reply(email.body_text)) is ApprovalVerdict.UNCLEAR:
+            return None
+        for requests in (
+            await store.list_approvals(ApprovalStatus.PENDING),
+            await store.list_approvals(limit=_RECENT_REQUESTS),
+        ):
+            named = [r for r in requests if contains_token(email.subject, email.body_text, r.token)]
+            if len(named) == 1:
+                return named[0]
+            if named:  # which one is meant is a guess
+                return None
+        return None
+
+    async def _request_of_thread(self, email: Email) -> ApprovalRequest | None:
         """The approval request of the message's thread.
 
         The thread is stored just after the request was mailed. A reply that arrives in
@@ -417,6 +462,32 @@ class PollerActivities(Activities):
     async def _remember(self, message_id: str, result: dict[str, Any]) -> None:
         await self._deps.store.mark_processed(message_id)
         await self._deps.store.ledger_complete(_route_key(message_id), result)
+
+    async def _record_spam(self, email: Email) -> None:
+        """The audit entry of a message Gmail filed as spam before the assistant saw it. Spam the
+        assistant moved there itself has an entry already."""
+        if await self._deps.store.get_audit(email.message_id) is not None:
+            return
+        now = self._deps.clock()
+        filed = ActionRecord(
+            type=ActionType.MOVE_TO_SPAM,
+            mode=ApprovalMode.AUTO,
+            status=ActionStatus.SKIPPED,
+            detail=pipeline.FILED_BY_GMAIL,
+        )
+        entry = pipeline.audit_entry(
+            pipeline.trim_email(email),
+            None,
+            workflow_id="",  # it had no run
+            actions=[filed],
+            usage=[],
+            outcome=Outcome.COMPLETED,
+            error=None,
+            now=now,
+            received_at=storable_time(email.date, now),
+        )
+        labels = [PrimaryLabel.SPAM.value]
+        await self._deps.store.upsert_audit(entry.model_copy(update={"labels": labels}))
 
     async def _record_failure(self, message_id: str, reason: str) -> None:
         label = self._settings.label_prefix + NEEDS_REVIEW_LABEL

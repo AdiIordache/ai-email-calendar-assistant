@@ -109,9 +109,10 @@ rely on its name and fields.
 Alert when no line with `"outcome": "ok"` appeared for several minutes. The line alone is not
 enough: polls also end during an outage. A poll with many failing messages can take long.
 
-The reasons for `ignored`: `own_mail`, `draft`, `chat`, `not_in_inbox`, `deleted`,
+The reasons for `ignored`: `own_mail`, `draft`, `chat`, `not_in_inbox`, `filed_as_spam` (by Gmail
+itself: it gets an audit entry with the label `SPAM` and nothing else), `deleted`,
 `automatic_reply`, `answer_to_notice` (an answer to an urgent notification, which nobody reads, or
-an automatic answer outside the approval thread: neither may cause the next notification), and for messages in an approval thread `wrong_sender`, `unverified_sender` and
+an unclear answer outside the approval thread: neither may cause the next notification), and for messages in an approval thread `wrong_sender`, `unverified_sender` and
 `missing_token`. Those last three may be somebody trying to forge an approval. They are neither
 obeyed nor answered.
 

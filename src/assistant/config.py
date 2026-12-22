@@ -133,6 +133,7 @@ class Settings(BaseSettings):
     auto_reply_mode: SendMode = SendMode.AUTO
     require_approval_for_all_sends: bool = False
     auto_reply_daily_limit: int = Field(default=10, ge=1)  # per sender, in any 24 hours
+    notify_daily_limit: int = Field(default=10, ge=1)  # urgent notices, counted the same way
     label_prefix: str = ""
 
     # Approval

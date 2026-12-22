@@ -24,7 +24,7 @@ from collections import defaultdict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, LiteralString
 
 import psycopg
 from psycopg import AsyncConnection, AsyncCursor, IsolationLevel
@@ -209,6 +209,8 @@ WITH reserved AS (
 SELECT EXISTS (SELECT 1 FROM reserved)
     OR EXISTS (SELECT 1 FROM auto_reply_log WHERE key = %(key)s) AS reserved
 """
+
+_RESERVE_NOTICE = _RESERVE_AUTO_REPLY.replace("auto_reply_log", "notice_log")
 
 _HOLD_SLOT = """
 INSERT INTO slot_holds (message_id, start_at, end_at, held_until)
@@ -625,13 +627,32 @@ class PostgresStore(Store):
     async def reserve_auto_reply(
         self, key: str, address: str, at: datetime, *, since: datetime, limit: int
     ) -> bool:
+        return await self._reserve(
+            "auto_reply", _RESERVE_AUTO_REPLY, key, address, at, since, limit
+        )
+
+    async def reserve_notice(
+        self, key: str, address: str, at: datetime, *, since: datetime, limit: int
+    ) -> bool:
+        return await self._reserve("notice", _RESERVE_NOTICE, key, address, at, since, limit)
+
+    async def _reserve(
+        self,
+        name: str,
+        query: LiteralString,
+        key: str,
+        address: str,
+        at: datetime,
+        since: datetime,
+        limit: int,
+    ) -> bool:
         address = address.lower()
         require_key(key=key, address=address)
         require_aware(at=at, since=since)
         params = {"key": key, "address": address, "at": at, "since": since, "limit": limit}
-        async with self._read_committed("reserve_auto_reply") as cursor:
-            await cursor.execute(_LOCK_NAME, {"name": f"auto_reply:{address}"})
-            await cursor.execute(_RESERVE_AUTO_REPLY, params)
+        async with self._read_committed(f"reserve_{name}") as cursor:
+            await cursor.execute(_LOCK_NAME, {"name": f"{name}:{address}"})
+            await cursor.execute(query, params)
             row = await cursor.fetchone()
         return row is not None and bool(row["reserved"])
 

@@ -203,6 +203,8 @@ def render_manager_notification(email: Email, decision: Decision) -> tuple[str, 
     lines = [
         "An urgent email arrived. The assistant has starred it in your inbox.",
         *_warning(decision),
+        "If there is a drafted reply, it comes as a separate approval request: answer that one. "
+        "Answers to this message are not read.",
         "",
         *_about(email, links),
         _field("Summary", decision.summary, links=links),

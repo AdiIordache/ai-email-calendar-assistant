@@ -121,6 +121,10 @@ def test_temporal_href_is_withheld_for_a_base_that_is_not_an_http_url(base: str)
     assert temporal_href(base, "default", "email-1") is None
 
 
+def test_temporal_href_is_withheld_for_an_email_without_a_run() -> None:
+    assert temporal_href("http://localhost:8080", "default", "") is None
+
+
 # --------------------------------------------------------------------------- names and tones
 
 

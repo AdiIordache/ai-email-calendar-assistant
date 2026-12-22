@@ -89,9 +89,10 @@ def email_href(message_id: str) -> str:
 
 
 def temporal_href(base_url: str, namespace: str, workflow_id: str) -> str | None:
-    """The Temporal UI page of one run, or None when ``base_url`` is not an http(s) URL."""
+    """The Temporal UI page of one run, or None when ``base_url`` is not an http(s) URL or the
+    email had no run."""
     parts = urlsplit(base_url)
-    if parts.scheme not in {"http", "https"} or not parts.netloc:
+    if not workflow_id or parts.scheme not in {"http", "https"} or not parts.netloc:
         return None
     return (
         f"{base_url.rstrip('/')}/namespaces/{quote(namespace, safe='')}"
