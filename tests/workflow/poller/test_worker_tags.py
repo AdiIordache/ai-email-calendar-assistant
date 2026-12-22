@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -9,22 +10,25 @@ import uuid
 from typing import Any
 
 import pytest
+import pytest_asyncio
 from temporalio.api.enums.v1 import IndexedValueType
 from temporalio.api.operatorservice.v1 import (
     ListSearchAttributesRequest,
     ListSearchAttributesResponse,
 )
+from temporalio.api.sdk.v1 import WorkflowMetadata
 from temporalio.client import Client
+from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.testing import WorkflowEnvironment
 
 from assistant.worker import check
 from assistant.worker.search_attributes import runs_can_be_tagged, tagging_problem
 from assistant.workflows.poller import PollerActivities
-from tests.builders import make_classification, make_settings
+from tests.builders import make_classification, make_draft, make_settings
 from tests.workflow.support import RoleLLM
 
-from .harness import started_inbox
+from .harness import meeting, started_inbox
 
 pytestmark = [pytest.mark.workflow, pytest.mark.asyncio(loop_scope="session")]
 
@@ -158,13 +162,50 @@ async def test_another_worker_starts_runs_without_attributes(temporal: WorkflowE
 # --------------------------------------------------------------------------- a real server
 
 
-async def test_a_real_server_says_which_attributes_it_has() -> None:
+@pytest_asyncio.fixture(loop_scope="session")
+async def server() -> Client:
     address = os.environ.get("TEST_TEMPORAL_ADDRESS", "")
     if not address:
         pytest.skip("TEST_TEMPORAL_ADDRESS is not set: the test server cannot list attributes")
-    client = await Client.connect(address, namespace=f"missing-{uuid.uuid4()}")
+    return await Client.connect(address, data_converter=pydantic_data_converter)
 
-    problem = await tagging_problem(client)  # the namespace does not exist
+
+async def test_a_namespace_a_real_server_does_not_know(server: Client) -> None:
+    config = server.config() | {"namespace": f"missing-{uuid.uuid4()}"}
+
+    problem = await tagging_problem(Client(**config))  # type: ignore[arg-type]
 
     assert problem is not None
     assert "NOT_FOUND" in problem
+
+
+async def test_a_real_server_finds_a_run_by_its_attributes_and_shows_its_card(
+    server: Client,
+) -> None:
+    problem = await tagging_problem(server)
+    if problem is not None:  # not created here: the namespace may be somebody's
+        pytest.skip(problem)
+    inbox = await started_inbox(
+        WorkflowEnvironment.from_client(server),
+        llm=RoleLLM(meeting().model_copy(update={"urgent": True}), make_draft()),
+    )
+    inbox.poller = PollerActivities(inbox.world.deps, tag_runs=True)
+    message_id = inbox.deliver(subject="[Pay](https://evil.example/x) `now`")
+    handle = server.get_workflow_handle(f"email-{message_id}")
+    async with inbox.worker():
+        await inbox.poll()
+        await inbox.asked(message_id)
+        query = (
+            'AgentOutcome="awaiting_approval" AND AgentApproval="pending" AND AgentUrgent=true '
+            f'AND AgentCategory="MEETING_REQUEST" AND WorkflowId="{handle.id}"'
+        )
+        async with asyncio.timeout(30):  # the list is written a moment after the run
+            while (await server.count_workflows(query)).count != 1:  # noqa: ASYNC110
+                await asyncio.sleep(0.1)
+        metadata = await handle.query("__temporal_workflow_metadata", result_type=WorkflowMetadata)
+        summary = await (await handle.describe()).static_summary()
+
+    assert "- **Label:** MEETING_REQUEST, URGENT\n" in metadata.current_details
+    assert "- **Approval:** pending since 20" in metadata.current_details
+    assert "evil.example" not in metadata.current_details
+    assert summary == "`sophie.laurent@fernhill.example`: `[Pay]([link] 'now'`"
