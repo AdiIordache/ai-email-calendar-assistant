@@ -58,6 +58,7 @@ from evals.loader import EvalCase, EvalContext, Expected
 from evals.report import render_markdown
 
 MAX_REASON_CHARS = 300
+# Look-alikes for the characters that would open a tag, a link or code in a Markdown report.
 _NO_MARKUP = str.maketrans("<>[]`", "\u2039\u203a()'")
 # The prompt asks for two to five sentences; the pipeline itself sets no limit.
 MAX_DRAFT_CHARS = 2_000
@@ -68,6 +69,10 @@ REQUEST_SUFFIX = ".request.json"
 ANSWER_SUFFIX = ".answer.json"
 EXPORT_README = "README.txt"
 INDEX_SUFFIX = ".index.json"
+DEFAULT_CONCURRENCY = 4  # model calls at once
+_CHARS_PER_TOKEN = 4  # a rule of thumb for English text and JSON
+_TOKENS_PER_MTOK = 1_000_000
+_NAMES_SHOWN = 5
 
 EXPORT_INSTRUCTIONS = """\
 How to answer these requests
@@ -187,7 +192,11 @@ class Prepared:
 
     @property
     def request_sha256(self) -> str:
-        return hashlib.sha256(self.request.model_dump_json().encode()).hexdigest()
+        return _request_hash(self.request)
+
+
+def _request_hash(request: LLMRequest) -> str:
+    return hashlib.sha256(request.model_dump_json().encode()).hexdigest()
 
 
 class _RequestCaptured(Exception):
@@ -367,7 +376,7 @@ async def run_all(
     settings: Settings,
     context: EvalContext,
     *,
-    concurrency: int = 4,
+    concurrency: int = DEFAULT_CONCURRENCY,
     on_result: Callable[[CaseRun], None] | None = None,
 ) -> list[CaseRun]:
     """Run ``cases`` with at most ``concurrency`` at once; the result keeps their order.
@@ -388,6 +397,8 @@ async def run_all(
 async def _in_parallel[T, R](
     items: Sequence[T], work: Callable[[T], Awaitable[R]], concurrency: int
 ) -> list[R]:
+    """The results of ``work`` in the order of ``items``. After a BudgetExceededError no new
+    item is started; the ones in progress finish before it is raised."""
     if concurrency < 1:
         raise ValueError(f"concurrency must be at least 1, got {concurrency}")
     results: dict[int, R] = {}
@@ -460,7 +471,7 @@ async def run_drafts(
     settings: Settings,
     context: EvalContext,
     *,
-    concurrency: int = 4,
+    concurrency: int = DEFAULT_CONCURRENCY,
     on_result: Callable[[CaseRun], None] | None = None,
 ) -> list[CaseRun]:
     """Draft the replies still missing in ``runs``; same rules as ``run_all``."""
@@ -516,6 +527,8 @@ def _is_invisible(char: str) -> bool:
 
 
 class Tokens(BaseModel):
+    """Input and output tokens of one call or of a whole run."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     input: int = 0
@@ -536,13 +549,13 @@ class Prices:
     def cost(self, tokens: Tokens) -> float:
         return (
             tokens.input * self.input_usd_per_mtok + tokens.output * self.output_usd_per_mtok
-        ) / 1_000_000
+        ) / _TOKENS_PER_MTOK
 
 
 def estimate_input_tokens(request: LLMRequest) -> int:
-    """A rough estimate, four characters to a token; no provider's tokenizer is used."""
+    """A rough estimate from the number of characters; no provider's tokenizer is used."""
     schema = json.dumps(request.json_schema)
-    return (len(request.system) + len(request.user) + len(schema)) // 4
+    return (len(request.system) + len(request.user) + len(schema)) // _CHARS_PER_TOKEN
 
 
 class Budget:
@@ -566,6 +579,7 @@ class Budget:
         return None if self._prices is None else self._prices.cost(self.spent)
 
     def charge(self, *, input_tokens: int, output_tokens: int) -> None:
+        """Add what one call used. Never raises: the answer is paid for and must be kept."""
         self.spent = Tokens(
             input=self.spent.input + input_tokens, output=self.spent.output + output_tokens
         )
@@ -636,6 +650,7 @@ class ResultsFile:
 
     @classmethod
     def load(cls, path: Path) -> ResultsFile:
+        """The results stored at ``path``; RunnerError when there are none that can be read."""
         try:
             return cls(path, RunResults.model_validate_json(path.read_bytes()))
         except OSError as error:
@@ -713,20 +728,21 @@ def _check_known(results: RunResults, case_ids: Mapping[str, object]) -> None:
 
 def _some(names: Sequence[str]) -> str:
     """The first few names; the rest as a count."""
-    shown = ", ".join(names[:5])
-    return shown if len(names) <= 5 else f"{shown} and {len(names) - 5} more"
+    shown = ", ".join(names[:_NAMES_SHOWN])
+    more = len(names) - _NAMES_SHOWN
+    return f"{shown} and {more} more" if more > 0 else shown
 
 
-# --------------------------------------------------------------------------- prompts and answers
-#
-# as files: what is written here is read by another process, and what that process writes
-# is untrusted, since it has read untrusted email.
+# --------------------------------------------------------------------------- answer files
+
+# The requests written here are answered by another process. What it writes back is untrusted,
+# since it has read untrusted email.
 
 
 def opaque_id(request: LLMRequest) -> str:
     """The name of a request in an export: a hash, because case ids describe the case and
     would give whoever answers a hint that no live model gets."""
-    return f"r-{hashlib.sha256(request.model_dump_json().encode()).hexdigest()[:12]}"
+    return f"r-{_request_hash(request)[:12]}"
 
 
 def answer_path(folder: Path, request: LLMRequest) -> Path:

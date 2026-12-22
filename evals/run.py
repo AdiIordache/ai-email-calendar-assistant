@@ -34,6 +34,7 @@ from assistant.ports import LLMClient, PermanentError
 from evals.combine import combine, render_combined
 from evals.loader import EVALS_DIR, EvalCase, EvalContext, load_cases, load_context
 from evals.runner import (
+    DEFAULT_CONCURRENCY,
     FILES_PROVIDER,
     INDEX_SUFFIX,
     AnswerFile,
@@ -46,6 +47,7 @@ from evals.runner import (
     ResultsFile,
     RunnerError,
     RunResults,
+    Tokens,
     answer_path,
     check_request_files,
     check_same_run,
@@ -103,7 +105,7 @@ def main(
                 return app.combine(args.names, args.name, args.report)
             case "report":
                 return app.report(app.load(args.name).results, args.report)
-            case _:
+            case _:  # run
                 settings = _live_settings(settings_factory)
                 return asyncio.run(app.run(args, settings, client_factory(settings)))
     except (RunnerError, PermanentError) as error:
@@ -190,6 +192,7 @@ class _App:
     # ----------------------------------------------------------------- files
 
     async def export(self, out: Path) -> int:
+        """Write the classification requests of all cases for another process to answer."""
         requests = {case.case_id: (await self._prepare(case)).request for case in self._cases}
         write_requests(out, requests)
         print(f"{len(requests)} requests (prompt version {PROMPT_VERSION}) written to {out}")
@@ -199,6 +202,8 @@ class _App:
     async def import_answers(
         self, name: str, answers: Path, model: str, report: Path | None
     ) -> int:
+        """Grade the answers to an export. An earlier import of this name is replaced, its
+        drafts included; a live run, which cost money, is not."""
         path = self._path(name)
         if path.exists() and ResultsFile.load(path).results.provider != FILES_PROVIDER:
             raise RunnerError(f"run {name} is a live run: import under another name")
@@ -218,6 +223,7 @@ class _App:
         return self.report(file.results, report)
 
     async def export_drafts(self, name: str, out: Path) -> int:
+        """Write the reply-draft requests that follow from the classifications of a run."""
         results = self.load(name).results
         requests = await self._draft_requests(results, results.provider, results.model)
         write_requests(out, requests)
@@ -225,6 +231,7 @@ class _App:
         return OK
 
     async def import_drafts(self, name: str, answers: Path, model: str, report: Path | None) -> int:
+        """Check the drafted replies and add them to the run they were exported from."""
         file = self.load(name)
         requests = await self._draft_requests(file.results, FILES_PROVIDER, model)
         self._check_answers(answers, requests)
@@ -248,23 +255,12 @@ class _App:
             spent=file.results.spent,
         )
         todo = unfinished(file.results, self._cases)
-        cap = settings.llm_max_spend_usd
         estimate = sum([estimate_input_tokens((await self._prepare(c)).request) for c in todo])
         print(f"{len(todo)} cases to run with {file.results.model} ({file.results.provider})")
         print(f"input: about {estimate} tokens (an estimate: characters / 4); output comes on top")
         if args.drafts:
             print("drafted replies are a second call for some cases and also come on top")
-        if prices is None:
-            print("no prices given: LLM_MAX_SPEND_USD is not enforced, only --max-total-tokens is")
-        else:
-            cost = prices.input_usd_per_mtok * estimate / 1_000_000
-            used = budget.cost_usd or 0.0
-            print(f"input cost: about ${cost:.2f}; already used: ${used:.2f}; cap: ${cap:.2f}")
-            if used + cost > cap:
-                raise RunnerError(
-                    f"the input alone is estimated to pass the cap of ${cap:.2f} "
-                    "(LLM_MAX_SPEND_USD)"
-                )
+        _check_input_cost(estimate, prices, budget, cap=settings.llm_max_spend_usd)
         if not args.yes:
             print("nothing was sent; add --yes to start")
             return USAGE
@@ -359,6 +355,20 @@ def _prices(input_price: float | None, output_price: float | None) -> Prices | N
     return Prices(input_usd_per_mtok=input_price, output_usd_per_mtok=output_price)
 
 
+def _check_input_cost(estimate: int, prices: Prices | None, budget: Budget, *, cap: float) -> None:
+    """Print what the input will cost; RunnerError when that alone would pass ``cap``."""
+    if prices is None:
+        print("no prices given: LLM_MAX_SPEND_USD is not enforced, only --max-total-tokens is")
+        return
+    cost = prices.cost(Tokens(input=estimate))
+    used = budget.cost_usd or 0.0
+    print(f"input cost: about ${cost:.2f}; already used: ${used:.2f}; cap: ${cap:.2f}")
+    if used + cost > cap:
+        raise RunnerError(
+            f"the input alone is estimated to pass the cap of ${cap:.2f} (LLM_MAX_SPEND_USD)"
+        )
+
+
 # --------------------------------------------------------------------------- arguments
 
 
@@ -383,7 +393,9 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--yes", action="store_true", help="start; without it only show the cost")
     run.add_argument("--resume", action="store_true", help="continue an unfinished run")
     run.add_argument("--drafts", action="store_true", help="also draft and check the replies")
-    run.add_argument("--concurrency", type=_positive_int, default=4, help="calls at once")
+    run.add_argument(
+        "--concurrency", type=_positive_int, default=DEFAULT_CONCURRENCY, help="calls at once"
+    )
     run.add_argument("--max-total-tokens", type=_positive_int, help="stop after this many")
     run.add_argument("--input-usd-per-mtok", type=_price, help="price per million input tokens")
     run.add_argument("--output-usd-per-mtok", type=_price, help="price per million output tokens")

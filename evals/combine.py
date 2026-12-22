@@ -40,10 +40,13 @@ class CombinedCase(BaseModel):
 
     @property
     def flips(self) -> bool:
+        """Passed in some runs and failed in others."""
         return len(set(self.passed)) > 1
 
 
 class Combined(BaseModel):
+    """Several runs of one model taken together; saved as JSON next to the runs' results."""
+
     model_config = ConfigDict(frozen=True)
 
     provider: str

@@ -55,7 +55,7 @@ async def run(argv: list[str] | None = None) -> int:
                     return await _answer(conn, args.id, args.file, args.model)
                 case "answer-dir":
                     return await _answer_dir(conn, args.dir, args.model)
-                case _:
+                case _:  # status
                     return await _status(conn)
     except (PermanentError, TransientError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -103,6 +103,7 @@ async def _answer(conn: Connection, rid: str, path: Path, model: str) -> int:
 
 
 async def _answer_dir(conn: Connection, folder: Path, model: str) -> int:
+    """Store every answer in the folder; one that is refused does not stop the others."""
     paths = await asyncio.to_thread(lambda: sorted(folder.glob(f"*{ANSWER_SUFFIX}")))
     failures = 0
     for path in paths:

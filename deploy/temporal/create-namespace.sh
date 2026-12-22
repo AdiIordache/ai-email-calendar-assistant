@@ -48,6 +48,8 @@ stored_retention() {
     sed -n 's/.*"workflowExecutionRetentionTtl": *"\([^"]*\)".*/\1/p'
 }
 
+# When describe fails, the namespace is missing or the server is still busy. Creating it settles
+# the first case; for the second both are tried again.
 attempt=1
 until description="$(temporal operator namespace describe -n "$NAMESPACE" --address "$ADDRESS" -o json 2>/dev/null)"; do
   if temporal operator namespace create -n "$NAMESPACE" --retention "${RETENTION_DAYS}d" \
