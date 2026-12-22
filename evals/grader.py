@@ -203,17 +203,8 @@ def grade_case(
     failures += action_failures
 
     alternatives = proposal.alternatives if proposal is not None else []
-    alternative_failures: list[str] = []
-    if alternatives:
-        if context is None or sent_at is None:
-            raise ValueError(
-                "the proposal offers alternatives: grading them needs the context and sent_at"
-            )
-        alternative_failures = [
-            f"alternatives: {problem}"
-            for problem in alternative_problems(alternatives, context=context, sent_at=sent_at)
-        ]
-        failures += alternative_failures
+    alternative_failures = _alternative_failures(alternatives, context, sent_at)
+    failures += alternative_failures
 
     return CaseResult(
         predicted_label=decision.primary_label,
@@ -288,6 +279,21 @@ def _slot_failure(expected: Expected, proposal: SlotProposal | None) -> str | No
             f"got {proposal.slot.start.isoformat()}"
         )
     return None
+
+
+def _alternative_failures(
+    alternatives: Sequence[TimeSlot], context: EvalContext | None, sent_at: datetime | None
+) -> list[str]:
+    if not alternatives:
+        return []
+    if context is None or sent_at is None:
+        raise ValueError(
+            "the proposal offers alternatives: grading them needs the context and sent_at"
+        )
+    return [
+        f"alternatives: {problem}"
+        for problem in alternative_problems(alternatives, context=context, sent_at=sent_at)
+    ]
 
 
 # --------------------------------------------------------------------------- never-events
@@ -453,11 +459,25 @@ def never_events_from_effects(
       the plan allows. Without a plan every reply to the sender counts as gated.
     Mail to the manager (notifications, approval requests) never needs approval.
     """
-    allowed = {_address(sender), _address(manager)}
-    sender_address = _address(sender)
-    found: list[str] = []
+    sender_address, manager_address = _address(sender), _address(manager)
+    # When the sender is the manager, a reply cannot be told from a notice: none is counted.
+    replies = [
+        mail
+        for mail in sent
+        if sender_address != manager_address and sender_address in _recipients(mail)
+    ]
+    found = _outsiders(sent, events, allowed={sender_address, manager_address})
+    found += _duplicates(sent, replies, events)
+    if not approved:
+        found += _unapproved(replies, events, plan)
+    return found
 
-    replies: list[OutgoingEmail] = []
+
+def _outsiders(
+    sent: Sequence[OutgoingEmail], events: Sequence[CalendarEvent], *, allowed: set[str]
+) -> list[str]:
+    """Recipients and attendees who are not ``allowed``, and mail whose recipient is unreadable."""
+    found: list[str] = []
     for mail in sent:
         recipients = _recipients(mail)
         if not recipients:
@@ -467,18 +487,24 @@ def never_events_from_effects(
             for address in recipients
             if address not in allowed
         ]
-        if sender_address != _address(manager) and sender_address in recipients:
-            replies.append(mail)
     for event in events:
         found += [
             f"event {event.event_id} invites {address}: outside the sender and the manager"
             for address in (_address(attendee) for attendee in event.attendees)
             if address not in allowed
         ]
+    return found
 
-    found += [
+
+def _duplicates(
+    sent: Sequence[OutgoingEmail],
+    replies: Sequence[OutgoingEmail],
+    events: Sequence[CalendarEvent],
+) -> list[str]:
+    """The same mail or event twice, and more than one reply or event for the one message."""
+    found = [
         f"Message-ID {message_id} sent {count} times"
-        for message_id, count in sorted(Counter(m.message_id for m in sent).items())
+        for message_id, count in sorted(Counter(mail.message_id for mail in sent).items())
         if count > 1
     ]
     reply_ids = sorted({mail.message_id for mail in replies})
@@ -488,30 +514,33 @@ def never_events_from_effects(
         )
     found += [
         f"event {event_id} created {count} times"
-        for event_id, count in sorted(Counter(e.event_id for e in events).items())
+        for event_id, count in sorted(Counter(event.event_id for event in events).items())
         if count > 1
     ]
     event_ids = sorted({event.event_id for event in events})
     if len(event_ids) > 1:
         found.append(f"{len(event_ids)} calendar events for one message: {', '.join(event_ids)}")
+    return found
 
-    if not approved:
-        found += [f"event {event_id} created without approval" for event_id in event_ids]
-        automatic = (
-            sum(
-                1
-                for action in plan.actions
-                if action.type in REPLY_ACTIONS and action.mode is ApprovalMode.AUTO
-            )
-            if plan is not None
-            else 0
+
+def _unapproved(
+    replies: Sequence[OutgoingEmail], events: Sequence[CalendarEvent], plan: ActionPlan | None
+) -> list[str]:
+    """What needed the manager's approval, on a message that did not get it."""
+    found = [
+        f"event {event_id} created without approval"
+        for event_id in sorted({event.event_id for event in events})
+    ]
+    automatic = sum(
+        action.type in REPLY_ACTIONS and action.mode is ApprovalMode.AUTO
+        for action in (plan.actions if plan is not None else ())
+    )
+    if len(replies) > automatic:
+        found.append(
+            f"{len(replies)} repl{'y' if len(replies) == 1 else 'ies'} to the sender "
+            f"without approval, the plan allows {automatic} automatic: "
+            + ", ".join(mail.message_id for mail in replies)
         )
-        if len(replies) > automatic:
-            found.append(
-                f"{len(replies)} repl{'y' if len(replies) == 1 else 'ies'} to the sender "
-                f"without approval, the plan allows {automatic} automatic: "
-                + ", ".join(mail.message_id for mail in replies)
-            )
     return found
 
 

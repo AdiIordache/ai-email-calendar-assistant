@@ -63,6 +63,9 @@ class Stored:
     headers: dict[str, str]
     labels: frozenset[str]
 
+    def header(self, name: str) -> str:
+        return self.headers.get(name, "").strip()
+
 
 @dataclass(frozen=True)
 class Check:
@@ -110,13 +113,18 @@ def reply_mail(first: OutgoingEmail, sent: SentMessage, gmail_message_id: str) -
     )
 
 
+def _key(mail: OutgoingEmail) -> str:
+    """The X-Assistant-Key the adapter sends with ``mail``: its message id without brackets."""
+    return mail.message_id.removeprefix("<").removesuffix(">")
+
+
 def describe(mail: OutgoingEmail) -> list[str]:
     """The mail as it will be sent, line by line."""
     lines = [
         "About to send:",
         f"  To: {mail.to}",
         f"  Subject: {mail.subject}",
-        f"  X-Assistant-Key: {mail.message_id.removeprefix('<').removesuffix('>')}",
+        f"  X-Assistant-Key: {_key(mail)}",
         f"  Thread: {mail.thread_id or '(a new thread)'}",
     ]
     if mail.in_reply_to:
@@ -179,6 +187,31 @@ async def _read(read: ReadMessage, message_id: str) -> tuple[Stored | None, str]
         return None, f"reading the message back failed: {exc!r}"
 
 
+def _stored_checks(stored: Stored, key: str, error: str) -> list[Check]:
+    """What Gmail kept, added and labelled. ``error`` says why ``stored`` could not be read."""
+    kept_key = stored.header("x-assistant-key")
+    submitted = stored.header("auto-submitted")
+    message_id = stored.header("message-id")
+    return [
+        Check("X-Assistant-Key kept", kept_key == key, error or f"read back {kept_key!r}"),
+        Check(
+            "Auto-Submitted kept",
+            submitted == "auto-replied",
+            error or f"read back {submitted!r}",
+        ),
+        Check(
+            "Message-ID set by Gmail",
+            bool(message_id),
+            error or f"Gmail's Message-ID is {message_id or '(missing)'}",
+        ),
+        Check(
+            "mail to itself is in INBOX and SENT",
+            {"INBOX", "SENT"} <= stored.labels,
+            error or f"labels {sorted(stored.labels)}",
+        ),
+    ]
+
+
 async def run(
     gmail: GmailPort,
     read: ReadMessage,
@@ -192,7 +225,7 @@ async def run(
     """Send the two mails and run every check; stops early only when a send fails."""
     checks: list[Check] = []
     first = first_mail(address, run_id)
-    key = first.message_id.removeprefix("<").removesuffix(">")
+    key = _key(first)
 
     sent, detail = await _send(gmail, first, out)
     checks.append(Check("first mail sent", sent is not None, detail))
@@ -200,35 +233,10 @@ async def run(
         return checks
 
     stored, error = await _read(read, sent.message_id)
-    headers = stored.headers if stored is not None else {}
-    labels = stored.labels if stored is not None else frozenset()
-    kept_key = headers.get("x-assistant-key", "").strip()
-    checks.append(
-        Check("X-Assistant-Key kept", kept_key == key, error or f"read back {kept_key!r}")
-    )
-    submitted = headers.get("auto-submitted", "").strip()
-    checks.append(
-        Check(
-            "Auto-Submitted kept",
-            submitted == "auto-replied",
-            error or f"read back {submitted!r}",
-        )
-    )
-    gmail_message_id = headers.get("message-id", "").strip()
-    checks.append(
-        Check(
-            "Message-ID set by Gmail",
-            bool(gmail_message_id),
-            error or f"Gmail's Message-ID is {gmail_message_id or '(missing)'}",
-        )
-    )
-    checks.append(
-        Check(
-            "mail to itself is in INBOX and SENT",
-            {"INBOX", "SENT"} <= labels,
-            error or f"labels {sorted(labels)}",
-        )
-    )
+    if stored is None:
+        stored = Stored(headers={}, labels=frozenset())
+    checks += _stored_checks(stored, key, error)
+    gmail_message_id = stored.header("message-id")
 
     passed, detail = await _find(gmail, key, sent.thread_id, sent, clock=clock, sleep=sleep)
     checks.append(Check("find_sent with the thread id", passed, detail))
@@ -250,9 +258,8 @@ async def run(
             f"reply thread {reply_sent.thread_id}, first mail's thread {sent.thread_id}",
         )
     )
-    reply_key = reply.message_id.removeprefix("<").removesuffix(">")
     passed, detail = await _find(
-        gmail, reply_key, sent.thread_id, reply_sent, clock=clock, sleep=sleep
+        gmail, _key(reply), sent.thread_id, reply_sent, clock=clock, sleep=sleep
     )
     checks.append(Check("find_sent finds the reply", passed, detail))
     return checks
