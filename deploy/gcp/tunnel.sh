@@ -16,8 +16,9 @@ ports=("$DASHBOARD_PORT" "$TEMPORAL_UI_PORT")
 say "Dashboard:    http://localhost:$DASHBOARD_PORT"
 say "Temporal UI:  http://localhost:$TEMPORAL_UI_PORT"
 if [ "${1:-}" = --db ]; then
-  ports+=("$POSTGRES_PORT")
-  say "PostgreSQL:   localhost:$POSTGRES_PORT (user assistant, database assistant)"
+  db_port="$(port_value POSTGRES_PORT "$ENV_FILE")"
+  ports+=("$db_port")
+  say "PostgreSQL:   localhost:$db_port (user assistant, database assistant)"
 fi
 forwards=()
 for port in "${ports[@]}"; do forwards+=(-L "127.0.0.1:$port:127.0.0.1:$port"); done

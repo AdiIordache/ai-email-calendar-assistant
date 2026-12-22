@@ -72,7 +72,6 @@ load_deployment() {
   ALERT_EMAIL="$(env_value ALERT_EMAIL "$ENV_FILE")"
   DASHBOARD_PORT="$(port_value DASHBOARD_PORT "$ENV_FILE")"
   TEMPORAL_UI_PORT="$(port_value TEMPORAL_UI_PORT "$ENV_FILE")"
-  POSTGRES_PORT="$(port_value POSTGRES_PORT "$ENV_FILE")"
   # On the command line, where they win over a terraform.tfvars that somebody left here.
   TF_VARS=(
     "-var=project_id=$PROJECT" "-var=region=$REGION" "-var=zone=$ZONE"

@@ -154,3 +154,11 @@ def test_the_terraform_code_is_valid(run: Run, scratch: Path) -> None:
     assert init.returncode == 0, init.stderr
     result = run("terraform", f"-chdir={GCP}", "validate", env=env)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_make_help_lists_the_cloud_targets_next_to_the_others(run: Run) -> None:
+    result = run("make", "help")
+    assert result.returncode == 0, result.stderr
+    names = {line.split()[0] for line in result.stdout.splitlines()}
+    assert {"up", "deploy", "deploy-check", "destroy", "tunnel", "cloud-status"} <= names
+    assert not [name for name in names if "/" in name or "Makefile" in name]
