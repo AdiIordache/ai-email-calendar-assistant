@@ -7,6 +7,7 @@ from temporalio.testing import WorkflowEnvironment
 
 from assistant.domain.models import Email
 from assistant.ports import TransientError
+from assistant.workflows.contracts import email_workflow_id
 
 from .harness import new_inbox, started_inbox
 from .test_poll_new_mail import task_llm
@@ -72,3 +73,38 @@ async def test_routing_one_message_is_limited_to_minutes(temporal: WorkflowEnvir
         if event.activity_task_scheduled_event_attributes.activity_type.name == "route_message"
     ]
     assert limits == [120]
+
+
+async def test_a_start_repeated_after_a_crash_does_not_run_a_finished_email_again(
+    temporal: WorkflowEnvironment,
+) -> None:
+    """The worker dies after the start and before the ledger row; the run ends meanwhile."""
+    inbox = await started_inbox(temporal, llm=task_llm())
+    cursor = await inbox.store.get_cursor()
+    message_id = inbox.deliver()
+    async with inbox.worker():
+        await inbox.poll()
+        await inbox.finished(message_id)
+        handle = temporal.client.get_workflow_handle(email_workflow_id(message_id))
+        first = (await handle.describe()).run_id
+        del inbox.store._ledger[f"{message_id}:route"]  # type: ignore[attr-defined]
+        assert cursor is not None
+        await inbox.store.set_cursor(cursor)
+        await inbox.poll()
+
+    assert (await handle.describe()).run_id == first
+
+
+async def test_giving_up_keeps_the_record_of_an_email_that_was_handled(
+    temporal: WorkflowEnvironment,
+) -> None:
+    """The run was started and only noting that failed, until the poll gave up."""
+    inbox = await started_inbox(temporal, llm=task_llm())
+    message_id = inbox.deliver()
+    async with inbox.worker():
+        await inbox.poll()
+        entry = await inbox.finished(message_id)
+        await inbox.world.env.run(inbox.poller.record_failure, message_id, "HTTP 500")
+
+    assert await inbox.store.get_audit(message_id) == entry
+    assert "NeedsReview" not in inbox.gmail.labels_of(message_id)

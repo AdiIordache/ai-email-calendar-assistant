@@ -9,6 +9,7 @@ import os
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -18,7 +19,13 @@ from assistant import worker
 from assistant.config import Settings
 from assistant.logging_setup import secret_values
 from assistant.ports import PermanentError, TransientError
-from assistant.resilience import CircuitState, TransitionReason
+from assistant.resilience import (
+    BreakerPolicy,
+    CircuitState,
+    FailureKind,
+    MemoryBreakerStore,
+    TransitionReason,
+)
 from tests.unit.pipeline.support import make_settings
 from tests.workflow.test_deps import COMPLETE
 
@@ -103,12 +110,11 @@ async def test_the_reason_why_the_database_refuses_is_logged() -> None:
     assert b"planted-db" not in out
 
 
-async def test_the_process_counts_failovers_and_circuits_at_any_log_level(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``run`` hands its counters to the dependencies; the log is not involved."""
-    monkeypatch.setattr(logging.getLogger("assistant"), "level", logging.CRITICAL)
-    counted: list[bytes] = []
+@pytest.fixture
+def started(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """``run`` with everything outside the process replaced; ``counted`` is filled when it gets
+    as far as serving."""
+    fake = SimpleNamespace(missing=[], counted=[], breakers=MemoryBreakerStore(), schedules=0)
 
     @asynccontextmanager
     async def dependencies(_: Settings, **callbacks: Any) -> AsyncIterator[None]:
@@ -118,28 +124,69 @@ async def test_the_process_counts_failovers_and_circuits_at_any_log_level(
         )
         yield None
 
-    async def no_pool(*_: Any, **__: Any) -> Any:
-        return SimpleNamespace(close=no_pool)
+    async def pool(*_: Any, **__: Any) -> Any:
+        return SimpleNamespace(close=nothing)
 
-    async def nothing(*_: Any) -> Any:
-        return []
+    async def nothing(*_: Any) -> None:
+        return None
+
+    async def missing(_: Any) -> list[str]:
+        return list(fake.missing)
+
+    async def schedule(*_: Any) -> None:
+        fake.schedules += 1
 
     async def serve(*args: Any) -> None:
         counters = next(arg for arg in args if isinstance(arg, worker.Counters))
-        counted.append(counters.exposition())
+        fake.counted.append(counters.exposition().decode().splitlines())
 
     monkeypatch.setattr(worker, "build_deps", dependencies)
-    monkeypatch.setattr(worker, "create_pool", no_pool)
-    monkeypatch.setattr(worker, "pending_migrations", nothing)
+    monkeypatch.setattr(worker, "create_pool", pool)
+    monkeypatch.setattr(worker, "PostgresBreakerStore", lambda _: fake.breakers)
+    monkeypatch.setattr(worker, "pending_migrations", missing)
     monkeypatch.setattr(worker, "connect_temporal", nothing)
-    monkeypatch.setattr(worker, "ensure_schedule", nothing)
+    monkeypatch.setattr(worker, "ensure_schedule", schedule)
     monkeypatch.setattr(worker, "serve", serve)
-    # Connections holds the (absent) dependencies without looking at them.
+    return fake
+
+
+async def test_the_process_counts_failovers_and_circuits_at_any_log_level(
+    started: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``run`` hands its counters to the dependencies; the log is not involved."""
+    monkeypatch.setattr(logging.getLogger("assistant"), "level", logging.CRITICAL)
     await worker.run(make_settings(**COMPLETE), asyncio.Event())
 
-    lines = counted[0].decode().splitlines()
+    [lines] = started.counted
     assert "assistant_model_failovers_total 1.0" in lines
     assert (
         'assistant_circuit_changes_total{dependency="llm",reason="threshold",state="open"} 1.0'
         in lines
     )
+
+
+async def test_a_missing_migration_stops_the_start(started: SimpleNamespace) -> None:
+    started.missing = ["0007_slot_holds.sql"]
+    with pytest.raises(PermanentError, match=r"0007_slot_holds\.sql"):
+        await worker.run(make_settings(**COMPLETE), asyncio.Event())
+    assert (started.schedules, started.counted) == (0, [])
+
+
+async def test_a_restart_tries_a_repaired_sign_in_at_once(started: SimpleNamespace) -> None:
+    """The circuit of a mistyped token stays open for 15 minutes in the database. Restarting is
+    how the operator says that it was repaired; an outage keeps its timing."""
+    settings = make_settings(**COMPLETE)
+    store: MemoryBreakerStore = started.breakers
+    now = datetime.now(UTC)
+    policy = BreakerPolicy.from_settings(settings, call_timeout_seconds=60)
+    for name, kind in (("gmail", FailureKind.ENDPOINT_ERROR), ("llm", FailureKind.TRANSIENT)):
+        for _ in range(settings.circuit_failure_threshold):
+            await store.record_failure(
+                name, now=now, policy=policy, trial_started_at=None, kind=kind
+            )
+
+    await worker.run(settings, asyncio.Event())
+
+    later = datetime.now(UTC)
+    assert (await store.admit("gmail", now=later, policy=policy)).is_trial
+    assert not (await store.admit("llm", now=later, policy=policy)).admitted
