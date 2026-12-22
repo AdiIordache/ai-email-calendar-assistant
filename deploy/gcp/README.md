@@ -1,0 +1,141 @@
+# Deployment to Google Cloud
+
+One command puts the whole stack of `docker-compose.yml` on one Compute Engine VM: the worker, the
+dashboard, Temporal with its UI, and PostgreSQL. Nothing on it can be reached from the internet.
+
+## Before you start
+
+- A Google Cloud project with **billing enabled**, where you are Owner. Without Owner you need the
+  rights to create what is listed below, plus `roles/iap.tunnelResourceAccessor`,
+  `roles/compute.osAdminLogin` and `roles/iam.serviceAccountUser` for the SSH connection.
+- The [gcloud CLI](https://cloud.google.com/sdk/docs/install), signed in with `gcloud auth login`, and
+  [Terraform](https://developer.hashicorp.com/terraform/install) 1.9 or newer.
+- A complete `.env` (`docs/running.md`, "Before the first start"). For the cloud, also:
+  - `GCP_PROJECT_ID`, and `GCP_REGION` and `GCP_ZONE` if you want another place;
+  - your own `POSTGRES_PASSWORD` and `APP_DB_PASSWORD`, one `openssl rand -hex 24` each. The database
+    keeps the passwords it is created with, so set them before the first deployment;
+  - optional: `ALERT_EMAIL`, who is told when the assistant stops reading the inbox, and
+    `GCP_MACHINE_TYPE`.
+- **One inbox, one stack.** Run `make down` first if the assistant runs on your machine. Two copies on
+  one inbox both answer every email.
+
+## The commands
+
+```
+make deploy     # create everything, or roll out the last commit
+make tunnel     # the dashboard and the Temporal UI on localhost, until Ctrl-C
+make destroy    # remove everything, the database included (asks for the project id)
+```
+
+| Command | What it does |
+|---|---|
+| `make deploy-check` | only tests `.env`, the sign-in, the project and its billing; changes nothing |
+| `make cloud-status` | the VM, its containers, and the result of the last start |
+| `make cloud-logs`, `make cloud-logs SINCE=1h` | the worker's latest 100 log lines from Cloud Logging |
+| `make tunnel ARGS=--db` | also forwards PostgreSQL |
+
+The tunnel uses the ports in `.env`, so the addresses are the same as with `make up`:
+http://localhost:8000 and http://localhost:8080 unless you changed them.
+
+`make deploy` tests the set-up, runs Terraform, uploads `.env` and the last commit, and waits until the
+VM has built the image, started the stack and passed `make stack-check`. The first time takes several
+minutes.
+
+## A new version
+
+Commit, then run `make deploy` again. It deploys **the last commit**, and warns when there are changes
+that are not committed. A change of `.env` is rolled out the same way. The VM and its disk stay, so the
+database survives; the containers restart, which takes about a minute, and mail that arrives meanwhile is
+handled afterwards. To go back, check out the older commit and deploy it. Database migrations are not
+undone.
+
+A change that would replace the VM (another project, region or zone) is refused, because the database
+is on the VM's disk. `ARGS=--allow-replace` accepts the loss.
+
+## What gets created
+
+| Resource | For |
+|---|---|
+| VM `email-assistant`, `e2-standard-2`, Debian 12, 20 GB disk | the stack; the database is a Docker volume on this disk |
+| network, subnet, one firewall rule | SSH from Google's IAP range `35.235.240.0/20`, nothing else |
+| service account | the identity of the VM, with four narrow roles |
+| Secret Manager secret | your `.env` file |
+| private Cloud Storage bucket | the release: `git archive` of the last commit |
+| log-based metric, alert policy, email channel (with `ALERT_EMAIL`) | an alert when no poll of the inbox succeeded for 15 minutes |
+
+It also enables six Google APIs in the project; `make destroy` leaves them enabled.
+
+**Why 8 GB of memory.** The containers may use up to 3 GB. A rollout builds the image while they run,
+next to the system and Docker itself, and on 4 GB that leaves no margin. For a test,
+`GCP_MACHINE_TYPE=e2-medium` (4 GB) costs half: the stack needs only about 0.7 GB when idle.
+
+**Cost.** A rough estimate, not a quote: about 65 to 75 US dollars a month in Frankfurt, nearly all of
+it for the VM, plus the disk and the external address (a few dollars each). With `e2-medium` it is
+about half. Check the [calculator](https://cloud.google.com/products/calculator) for today's prices. The
+model provider bills separately.
+
+## Security
+
+- **No way in from the internet.** The one firewall rule admits SSH from Identity-Aware Proxy, which
+  checks your Google account first. SSH keys of the project are blocked; OS Login decides who may sign
+  in. The dashboard and the Temporal UI have no login, so they listen on the VM's loopback address only.
+- **The external address is for outgoing traffic** (images, Gmail, Calendar, the model). Cloud NAT would
+  do the same without an address, but costs more and adds two resources.
+- **Secrets** go from your `.env` to Secret Manager, and from there to `/opt/assistant/.env` on the VM,
+  readable by root only. They are never in the Terraform state, the VM's metadata or the release. Each
+  deployment disables the older versions.
+- **Least privilege.** The VM may write logs and metrics, read that one secret and that one bucket.
+  Containers cannot use this identity: a firewall rule on the VM keeps them from the metadata server.
+
+The Terraform state is a file in this folder, ignored by git. It holds no secret, but `make deploy`,
+`tunnel` and `destroy` need it: keep the folder.
+
+## Logs and the alert
+
+Docker sends the logs of every container to Cloud Logging (`gcplogs` driver). In the Logs Explorer:
+
+```
+logName:"gcplogs-docker-driver" AND jsonPayload.container.name:"email-assistant-worker"
+```
+
+The driver delivers a JSON line as text in `jsonPayload.message`, so search it with
+`jsonPayload.message:"poll_completed"`. What the lines mean: `docs/operations.md`.
+
+The alert counts successful polls instead of checking a page: nothing is public, so an uptime check from
+outside has nothing to call. A poll that ends badly does not count, so the alert also fires while Gmail
+refuses the sign-in.
+
+## When something is wrong
+
+| You see | Do |
+|---|---|
+| `FAILED ...` lines before anything starts | correct what they name; `make deploy-check` tests it again |
+| `assistant-startup: failed: make-up` | the output of the VM names the variable or the service; correct `.env`, `make deploy` |
+| `assistant-startup: failed: stack-check` | the stack runs, but a test of it failed; the output shows which. Often the Google sign-in: `make auth`, put the new line into `.env`, `make deploy` |
+| `failed: fetch-configuration` or `fetch-release` | the uploads did not arrive in time: `make deploy` again |
+| the VM does not finish in time | `make cloud-status`; the whole output is in `gcloud compute instances get-serial-port-output email-assistant --zone=<zone>` |
+| Terraform stops half-way | repair the cause and run `make deploy` again: it continues |
+| `No SSH connection to the VM` | your account lacks one of the roles in "Before you start" |
+
+On the VM (`gcloud compute ssh email-assistant --zone=<zone> --tunnel-through-iap`) everything is in
+`/opt/assistant/current`, and `sudo docker compose -p email-assistant ps` shows the containers. After a
+reboot the stack starts by itself.
+
+## Limits, and how to grow
+
+One VM is a deliberate choice for one inbox. It has these limits:
+
+- **No high availability.** While the VM is down, mail waits; it is handled after the restart.
+- **The database is on the VM's disk**, without a backup. Before a risky change, make a snapshot:
+  `gcloud compute disks snapshot email-assistant --zone=<zone>`.
+- **The Terraform state is a local file.** For a team, add a `backend "gcs"` block to `versions.tf`.
+
+Each part can be replaced by a managed one without a change of the code:
+
+| Need | Step |
+|---|---|
+| backups, a standby database | Cloud SQL for PostgreSQL (`DATABASE_URL`) |
+| no Temporal server to run | Temporal Cloud (`TEMPORAL_ADDRESS`, `TEMPORAL_API_KEY`) |
+| no VM, more workers | the worker as a Cloud Run worker pool, the dashboard as a service behind IAP |
+
+Reading the inbox without polling (Gmail push through Pub/Sub) would need new code.
