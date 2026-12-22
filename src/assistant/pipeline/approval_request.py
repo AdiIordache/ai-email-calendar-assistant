@@ -39,8 +39,6 @@ def calendar_event(
     slot gets the same id (Calendar answers 409, which counts as success), while a slot
     proposed again after a conflict gets a new one.
     """
-    require_aware(slot.start, "the slot start")
-    require_aware(slot.end, "the slot end")
     meeting = decision.meeting
     key = json.dumps([email.message_id, slot.start.astimezone(UTC).isoformat()])
     topic = capped_line(meeting.topic if meeting else "", EVENT_SUMMARY_CHARS)

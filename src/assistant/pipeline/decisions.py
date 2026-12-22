@@ -176,7 +176,6 @@ async def _find_slot(
     A meeting request without meeting details is treated as one without a usable time:
     the reply asks the sender for times rather than booking anything.
     """
-    require_aware(email.date, "the email date")
     candidates: list[TimeSlot] = []
     notes = [NO_MEETING_DETAILS_NOTE]
     with _dates_in_range():

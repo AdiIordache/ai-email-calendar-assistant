@@ -52,7 +52,7 @@ VERDICT_STATUS = {
 APPROVAL_SUBJECT_START = "[Assistant approval "  # then the token
 URGENT_SUBJECT_START = "[Assistant] URGENT:"
 
-_INSTRUCTION = "Reply APPROVE to proceed or REJECT to cancel."
+HOW_TO_ANSWER = "Reply APPROVE to proceed or REJECT to cancel."
 _FIELD_MAX_CHARS = 300
 
 _PURPOSE_WORDS = {
@@ -191,7 +191,7 @@ def render_approval_request(
         lines += [f"| {single_line(line)}" for line in request.draft_body.splitlines()]
     lines += [
         "",
-        _INSTRUCTION,
+        HOW_TO_ANSWER,
         f"This request expires on {_moment(request.expires_at, zone)}.",
         token_line(request.token),
     ]

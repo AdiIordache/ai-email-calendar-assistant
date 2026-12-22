@@ -99,6 +99,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "domain",
         "mail",
         "pipeline.audit",
+        "pipeline.outgoing",
         "pipeline.reasons",
         "pipeline.trim",
         "ports",

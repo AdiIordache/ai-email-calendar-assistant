@@ -13,7 +13,6 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
-from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 from temporalio import activity
@@ -41,14 +40,12 @@ from assistant.domain.models import (
     LedgerState,
     NewMessages,
     Outcome,
-    OutgoingEmail,
     PrimaryLabel,
     Signals,
 )
-from assistant.domain.templates import single_line
 from assistant.mail.quotes import strip_quoted_reply
 from assistant.mail.signals import compute_signals
-from assistant.pipeline import reasons
+from assistant.pipeline import outgoing, reasons
 from assistant.pipeline.audit import AuditInput, audit_entry
 from assistant.pipeline.trim import trim_email
 from assistant.ports import (
@@ -449,14 +446,9 @@ class PollerActivities:
         number = await self._clarification_number(request, reply)
         if number is None:
             return
-        expires = request.expires_at.astimezone(ZoneInfo(self._settings.manager_timezone))
-        lines = [
-            "I could not read your answer, so nothing was done yet.",
-            "Reply with only APPROVE or only REJECT on the first line.",
-            f"The request expires on {expires:%Y-%m-%d %H:%M %Z}.",
-        ]
+        mail = outgoing.clarification_mail(request, reply, number, settings=self._settings)
         action = action_names.approval_clarification(number, request.request_id)
-        await self._answer(request, reply, action, lines)
+        await self._effects.send(request.message_id, action, mail)
 
     async def _clarification_number(self, request: ApprovalRequest, reply: Email) -> int | None:
         """Which question this reply gets: the one it already has, else the next free one,
@@ -474,32 +466,8 @@ class PollerActivities:
 
     async def _tell_late(self, request: ApprovalRequest, reply: Email) -> None:
         """One notice per request, however many answers follow."""
-        closed = request.status if request.status is not ApprovalStatus.PENDING else "closed"
-        lines = [
-            f"This approval request was already {closed} when your answer arrived.",
-            "Your answer changed nothing. If something still has to be done, "
-            "please handle the email yourself.",
-        ]
+        mail = outgoing.late_answer_mail(request, reply, settings=self._settings)
         action = action_names.approval_late(request.request_id)
-        await self._answer(request, reply, action, lines)
-
-    async def _answer(
-        self, request: ApprovalRequest, reply: Email, action: str, lines: list[str]
-    ) -> None:
-        """A short mail in the approval thread, where an answer to it is recognised."""
-        _, _, domain = self._settings.gmail_address.rpartition("@")
-        parent = reply.rfc822_message_id
-        subject = single_line(reply.subject)
-        mail = OutgoingEmail(
-            to=self._settings.manager_address,
-            subject=subject if subject.casefold().startswith("re:") else f"Re: {subject}",
-            body_text="\n".join(lines),
-            message_id=ids.outgoing_message_id(request.message_id, action, domain),
-            thread_id=reply.thread_id,
-            in_reply_to=parent,
-            references=[parent] if parent else [],
-            auto_submitted=True,
-        )
         await self._effects.send(request.message_id, action, mail)
 
     # ----------------------------------------------------------------- bookkeeping

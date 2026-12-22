@@ -2,7 +2,7 @@
 
 Recipients come from two places only: the parsed sender (``email.from_address``, never
 Reply-To or an address in the text) and the configured manager. Subjects are one line,
-reply headers carry only well-formed message ids (always the other side's: Gmail
+a reply to the sender carries only well-formed message ids (always the other side's: Gmail
 replaces the Message-ID of what we send), and ``OutgoingEmail.message_id`` is derived
 from the email and the action, so a retried send carries the same idempotency key.
 
@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 from assistant.config import Settings
 from assistant.domain import action_names, ids
 from assistant.domain.approval import (
+    HOW_TO_ANSWER,
     approval_subject,
     render_approval_request,
     render_manager_notification,
@@ -28,6 +29,7 @@ from assistant.domain.models import (
     ActionRecord,
     ActionType,
     ApprovalRequest,
+    ApprovalStatus,
     Decision,
     Email,
     OutgoingEmail,
@@ -35,7 +37,7 @@ from assistant.domain.models import (
     SlotProposal,
     TemplateId,
 )
-from assistant.domain.templates import render_template, reply_subject
+from assistant.domain.templates import render_template, reply_subject, single_line
 from assistant.ports import PermanentError
 
 _ACTION_WORDS = {
@@ -139,18 +141,67 @@ def approval_notice(
     )
 
 
+def clarification_mail(
+    request: ApprovalRequest, reply: Email, number: int, *, settings: Settings
+) -> OutgoingEmail:
+    """The ``number``-th question to the manager, whose ``reply`` was neither yes nor no."""
+    lines = [
+        "I could not read your answer, so nothing was done yet.",
+        "Reply with only APPROVE or only REJECT on the first line.",
+        f"The request expires on {_expiry(request, settings)}.",
+    ]
+    action = action_names.approval_clarification(number, request.request_id)
+    return _answer_to_manager(request, reply, action, lines, settings)
+
+
+def late_answer_mail(
+    request: ApprovalRequest, reply: Email, *, settings: Settings
+) -> OutgoingEmail:
+    """The note that the manager's ``reply`` came after the request was closed."""
+    closed = request.status if request.status is not ApprovalStatus.PENDING else "closed"
+    lines = [
+        f"This approval request was already {closed} when your answer arrived.",
+        "Your answer changed nothing. If something still has to be done, "
+        "please handle the email yourself.",
+    ]
+    action = action_names.approval_late(request.request_id)
+    return _answer_to_manager(request, reply, action, lines, settings)
+
+
+def _answer_to_manager(
+    request: ApprovalRequest, reply: Email, action: str, lines: list[str], settings: Settings
+) -> OutgoingEmail:
+    """A short mail in the approval thread, where an answer to it is recognised."""
+    parent = reply.rfc822_message_id
+    subject = single_line(reply.subject)
+    return OutgoingEmail(
+        to=settings.manager_address,
+        subject=subject if subject.casefold().startswith("re:") else f"Re: {subject}",
+        body_text="\n".join(lines),
+        message_id=_message_id(request.message_id, action, settings),
+        thread_id=reply.thread_id,
+        in_reply_to=parent,
+        references=[parent] if parent else [],
+        auto_submitted=True,
+    )
+
+
+def _expiry(request: ApprovalRequest, settings: Settings) -> str:
+    expires = request.expires_at.astimezone(ZoneInfo(settings.manager_timezone))
+    return f"{expires:%Y-%m-%d %H:%M %Z}"
+
+
 def _notice_text(
     kind: NoticeKind, request: ApprovalRequest, actions: list[ActionRecord], settings: Settings
 ) -> str:
     """Fixed words, times and action names only: no text from the email or the model."""
-    expires = request.expires_at.astimezone(ZoneInfo(settings.manager_timezone))
-    until = f"{expires:%Y-%m-%d %H:%M %Z}"
+    until = _expiry(request, settings)
     listing = [f"- {_ACTION_WORDS.get(a.type, a.type.value)}: {a.status.value}" for a in actions]
     match kind:
         case NoticeKind.REMINDER:
             lines = [
                 "Reminder: this approval request is still waiting for your answer.",
-                "Reply APPROVE to proceed or REJECT to cancel.",
+                HOW_TO_ANSWER,
                 f"It expires on {until}.",
             ]
         case NoticeKind.EXPIRED:
@@ -205,7 +256,7 @@ def _reply(
         to=sender_address(email),
         subject=subject,
         body_text=body,
-        message_id=_message_id(email, action, settings),
+        message_id=_message_id(email.message_id, action, settings),
         thread_id=email.thread_id,
         in_reply_to=parent,
         references=list(dict.fromkeys(references)),
@@ -224,7 +275,7 @@ def _to_manager(
         to=manager,
         subject=_header_text(subject),
         body_text=body,
-        message_id=_message_id(email, action, settings),
+        message_id=_message_id(email.message_id, action, settings),
         auto_submitted=True,
     )
 
@@ -279,13 +330,13 @@ def sender_address(email: Email) -> str:
     return address
 
 
-def _message_id(email: Email, action: str, settings: Settings) -> str:
-    """The idempotency key of the mail that ``action`` sends about ``email``."""
+def _message_id(source_message_id: str, action: str, settings: Settings) -> str:
+    """The idempotency key of the mail that ``action`` sends about that message."""
     local, at, domain = settings.gmail_address.rpartition("@")
     try:
         if not (local and at):
             raise ValueError("no local part")
-        return ids.outgoing_message_id(email.message_id, action, domain)
+        return ids.outgoing_message_id(source_message_id, action, domain)
     except ValueError as err:
         raise PermanentError("GMAIL_ADDRESS is not an address to build a Message-ID with") from err
 
