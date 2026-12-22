@@ -39,6 +39,18 @@ env_value() {
   printf '%s' "$value"
 }
 
+# port_value NAME FILE: a host port as compose sees it: from .env, else the default written in
+# docker-compose.yml. So the tunnel always asks for the port that is published on the VM.
+port_value() {
+  local port
+  port="$(env_value "$1" "$2")"
+  if [ -z "$port" ]; then
+    port="$(sed -n "s/.*\${$1:-\([0-9][0-9]*\)}.*/\1/p" "$ROOT/docker-compose.yml" | sort -u)"
+  fi
+  [[ "$port" =~ ^[0-9]+$ ]] || die "$1 is not a port number."
+  printf '%s' "$port"
+}
+
 # make_release REPOSITORY ARCHIVE: packs the committed HEAD, so .env and other untracked files
 # cannot be in it. The top folder is named after the commit; the VM takes the version from there.
 make_release() {
@@ -58,12 +70,9 @@ load_deployment() {
   ZONE="${ZONE:-$REGION-a}"
   MACHINE_TYPE="$(env_value GCP_MACHINE_TYPE "$ENV_FILE")"
   ALERT_EMAIL="$(env_value ALERT_EMAIL "$ENV_FILE")"
-  DASHBOARD_PORT="$(env_value DASHBOARD_PORT "$ENV_FILE")"
-  DASHBOARD_PORT="${DASHBOARD_PORT:-8000}"
-  TEMPORAL_UI_PORT="$(env_value TEMPORAL_UI_PORT "$ENV_FILE")"
-  TEMPORAL_UI_PORT="${TEMPORAL_UI_PORT:-8080}"
-  POSTGRES_PORT="$(env_value POSTGRES_PORT "$ENV_FILE")"
-  POSTGRES_PORT="${POSTGRES_PORT:-55432}"
+  DASHBOARD_PORT="$(port_value DASHBOARD_PORT "$ENV_FILE")"
+  TEMPORAL_UI_PORT="$(port_value TEMPORAL_UI_PORT "$ENV_FILE")"
+  POSTGRES_PORT="$(port_value POSTGRES_PORT "$ENV_FILE")"
   # On the command line, where they win over a terraform.tfvars that somebody left here.
   TF_VARS=(
     "-var=project_id=$PROJECT" "-var=region=$REGION" "-var=zone=$ZONE"

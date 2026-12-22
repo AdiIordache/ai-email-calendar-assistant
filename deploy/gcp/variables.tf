@@ -42,11 +42,9 @@ variable "alert_email" {
 variable "dashboard_port" {
   description = "Port of the dashboard on the VM's loopback address. Only used in the tunnel command."
   type        = number
-  default     = 8000
 }
 
 variable "temporal_ui_port" {
   description = "Port of the Temporal UI on the VM's loopback address. Only used in the tunnel command."
   type        = number
-  default     = 8080
 }

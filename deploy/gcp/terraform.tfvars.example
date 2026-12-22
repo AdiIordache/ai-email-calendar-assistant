@@ -5,3 +5,7 @@ region       = "europe-west3"
 zone         = "europe-west3-a"
 machine_type = "e2-standard-2"
 alert_email  = ""
+
+# The ports of docker-compose.yml (DASHBOARD_PORT, TEMPORAL_UI_PORT), for the tunnel command.
+dashboard_port   = 8000
+temporal_ui_port = 8080
