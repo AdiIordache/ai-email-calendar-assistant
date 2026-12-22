@@ -1,9 +1,9 @@
 """The state of the circuit breakers and the two stores that keep it (docs/resilience.md).
 
 The rules are pure functions over one stored row, shared by the in-memory and the PostgreSQL
-store. This module imports no SDK, so the dashboard can read the states cheaply; the breaker
-itself, which guards the calls, is in ``assistant.resilience``, and every name here can be
-imported from there too.
+store. This module imports no Google, model or Temporal SDK, so the dashboard can read the
+states cheaply. The breaker itself, which guards the calls, is in ``assistant.resilience``,
+which also re-exports the names its users need.
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ ENDPOINT_UNAVAILABLE = "endpoint unavailable"
 
 
 def require(condition: bool, message: str) -> None:
+    """``ValueError`` with ``message`` unless the condition holds."""
     if not condition:
         raise ValueError(message)
 
@@ -647,7 +648,7 @@ class PostgresBreakerStore(BreakerStore):
         gives a silent server 10 more seconds to confirm the cancellation of a query.
         """
         task = asyncio.create_task(work)
-        self._running.add(task)  # keep a reference until it is done
+        self._running.add(task)  # the event loop keeps only a weak reference
         task.add_done_callback(self._ended)
         try:
             await asyncio.wait({task}, timeout=self._timeout)
@@ -664,7 +665,7 @@ class PostgresBreakerStore(BreakerStore):
     def _ended(self, task: asyncio.Task[Any]) -> None:
         self._running.discard(task)
         if not task.cancelled():
-            task.exception()  # seen: an abandoned operation's error is not news
+            task.exception()  # read it, or asyncio logs it as never retrieved
 
 
 def _status_from_row(row: dict[str, Any]) -> BreakerStatus:

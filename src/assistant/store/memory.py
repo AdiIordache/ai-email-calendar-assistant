@@ -1,12 +1,12 @@
-"""The application store in memory, for workflow and unit tests in other slices.
+"""The application store in memory, for tests that need no database.
 
 Same protocol and semantics as ``PostgresStore``: one behavioural test suite runs against
 both, and the same rules refuse what PostgreSQL would refuse (``require_key``,
 ``require_text``, ``require_aware``, ``encode_json``). Values are kept as JSON text and
 models rebuilt on every read, so callers never share mutable objects with the store.
 
-No method but ``lock`` awaits, so each runs to completion without interleaving; that makes the store
-safe for concurrent tasks on one event loop (it is not meant for threads).
+No method but ``lock`` awaits, so each runs to completion without interleaving. That makes
+the store safe for concurrent tasks on one event loop, not for threads.
 """
 
 from __future__ import annotations
@@ -47,6 +47,8 @@ _DIGITS = re.compile(r"[0-9]+")
 
 @dataclass(frozen=True)
 class _Intent:
+    """A ledger row without its key."""
+
     kind: str
     result: str | None = None  # JSON text once completed
 

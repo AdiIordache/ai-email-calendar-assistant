@@ -233,6 +233,7 @@ class CircuitBreaker:
         return self._policy
 
     async def call[T](self, fn: Callable[[], Awaitable[T]]) -> T:
+        """The result or the error of ``fn``, or ``CircuitOpenError`` without calling it."""
         now = self._now()
         admission: Admission | None = None
         admitting = self._start(self._store.admit(self._name, now=now, policy=self._policy))
@@ -311,7 +312,7 @@ class CircuitBreaker:
         """Run a store operation as a task of its own. Awaited through ``asyncio.shield`` it
         finishes even if the caller is cancelled meanwhile, so no trial's lease is left behind."""
         task = asyncio.create_task(work)
-        self._bookkeeping.add(task)  # keep a reference until it is done
+        self._bookkeeping.add(task)  # the event loop keeps only a weak reference
         task.add_done_callback(self._bookkeeping.discard)
         return task
 
@@ -454,6 +455,8 @@ _FAILOVER_ERRORS: tuple[type[Exception], ...] = (ContentRefusedError, *_DEPENDEN
 
 
 class FailoverReason(StrEnum):
+    """Why the primary model could not serve a request."""
+
     TRANSIENT = "transient"
     CIRCUIT_OPEN = "circuit_open"
     ENDPOINT_ERROR = "endpoint_error"

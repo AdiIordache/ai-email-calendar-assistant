@@ -196,6 +196,11 @@ async def connections(
     on_circuit_change: OnChange | None = None,
     on_failover: Callable[[str], None] | None = None,
 ) -> AsyncIterator[Connections]:
+    """Everything built from the settings, closed again at the end of the block.
+
+    ``PermanentError`` for a setting that cannot work, ``TransientError`` when the database
+    cannot be reached; nothing else is connected to here.
+    """
     async with AsyncExitStack() as stack:
         try:
             building = build_deps(
@@ -247,6 +252,7 @@ async def connect_temporal(settings: Settings) -> Client:
 
 
 def poll_schedule(settings: Settings) -> Schedule:
+    """One poll per interval, never two at a time: a poll that is due meanwhile is skipped."""
     return Schedule(
         action=ScheduleActionStartWorkflow(
             POLL_WORKFLOW,
@@ -584,6 +590,7 @@ async def serve(
 
 @contextmanager
 def stop_on_signal(stop: asyncio.Event) -> Iterator[None]:
+    """Set ``stop`` on SIGTERM and SIGINT, instead of ending the process at once."""
     loop, signals = asyncio.get_running_loop(), (signal.SIGTERM, signal.SIGINT)
     for number in signals:
         loop.add_signal_handler(number, stop.set)
@@ -655,6 +662,7 @@ async def _check_database(pool: Pool) -> str:
 
 
 async def check_temporal(settings: Settings) -> str:
+    """Connect and read the namespace; the detail for the line of ``--check``."""
     client = await connect_temporal(settings)
     request = DescribeNamespaceRequest(namespace=client.namespace)
     try:
@@ -683,6 +691,7 @@ async def _check_calendar(settings: Settings, breakers: Breakers) -> str:
 
 
 async def read_calendar_zone(settings: Settings, breakers: Breakers) -> str | None:
+    """The time zone set in the calendar, or None when Google names none."""
     calendar = CalendarAdapter(
         build_calendar_service(settings), calendar_id=settings.google_calendar_id
     )

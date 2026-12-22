@@ -46,7 +46,7 @@ from assistant.store.connection import BoundedConnection, answer_limit, bounded_
 type Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 _CURSOR_KEY = "gmail_history_cursor"
-_FIRST_TIME_PREFIX = "first_time:"  # of the other names in kv
+_FIRST_TIME_PREFIX = "first_time:"  # keeps these names apart from the cursor in kv
 
 # Characters PostgreSQL cannot hold in text or jsonb.
 _UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
@@ -236,7 +236,8 @@ AND NOT EXISTS (SELECT 1 FROM approvals WHERE approvals.message_id = slot_holds.
 """
 
 _TRY_LOCK_NAME = "SELECT pg_try_advisory_xact_lock(hashtextextended(%(name)s, 0))"
-# Between two tries for a lock another process holds. Trying, rather than waiting in the
+
+# Seconds between two tries for a lock another process holds. Trying, rather than waiting in the
 # server, keeps the wait independent of the statement and answer limits of the connection.
 _LOCK_POLL_SECONDS = 0.1
 
@@ -260,6 +261,7 @@ async def in_process_lock(
 
 
 def lock_busy(name: str) -> TransientError:
+    """The error of both stores for a lock that did not come free in time."""
     return TransientError(f"lock {name!r} is busy: another step holds it")
 
 

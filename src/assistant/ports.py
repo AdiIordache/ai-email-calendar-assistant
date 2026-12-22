@@ -75,6 +75,8 @@ class RecentMessages(NewMessages):
 
 
 class GmailPort(Protocol):
+    """The monitored mailbox."""
+
     async def get_profile_address(self) -> str:
         """The address of the authenticated account, lower-cased."""
         ...
@@ -93,11 +95,23 @@ class GmailPort(Protocol):
         inbox itself."""
         ...
 
-    async def get_message(self, message_id: str) -> Email: ...
+    async def get_message(self, message_id: str) -> Email:
+        """The parsed message. NotFoundError when it was deleted since it was listed."""
+        ...
 
-    async def modify_labels(self, message_id: str, add: list[str], remove: list[str]) -> None: ...
+    async def modify_labels(self, message_id: str, add: list[str], remove: list[str]) -> None:
+        """Add and remove labels, by name. Safe to repeat; removing a label the message does
+        not have, or that does not exist, changes nothing. NotFoundError when the message is
+        gone."""
+        ...
 
-    async def send(self, mail: OutgoingEmail) -> SentMessage: ...
+    async def send(self, mail: OutgoingEmail) -> SentMessage:
+        """Send the mail with its idempotency key in the X-Assistant-Key header.
+
+        Not safe to repeat: after a TransientError the mail may have gone out, so ask
+        ``find_sent`` first.
+        """
+        ...
 
     async def find_sent(self, key: str, *, thread_id: str | None = None) -> SentMessage | None:
         """A message this account already sent with this idempotency key (the X-Assistant-Key
@@ -106,6 +120,8 @@ class GmailPort(Protocol):
 
 
 class CalendarPort(Protocol):
+    """The manager's calendar."""
+
     async def list_events(self, start: datetime, end: datetime) -> list[BusyEvent]:
         """Events overlapping the window, recurring events expanded."""
         ...
@@ -120,6 +136,8 @@ class CalendarPort(Protocol):
 
 
 class LLMClient(Protocol):
+    """One model at one provider."""
+
     async def complete(self, request: LLMRequest) -> LLMResponse:
         """One model call returning JSON that matches ``request.json_schema``.
 
@@ -129,9 +147,22 @@ class LLMClient(Protocol):
 
 
 class Store(Protocol):
+    """The application's own state, shared by every worker and the dashboard.
+
+    Each method is atomic, also across processes. Times must be timezone-aware and come back
+    in UTC. A value the database cannot hold (a naive time, a NUL character, a key that is too
+    long) is a PermanentError, an unreachable database is a TransientError.
+    """
+
     # cursor
-    async def get_cursor(self) -> str | None: ...
-    async def set_cursor(self, cursor: str) -> None: ...
+    async def get_cursor(self) -> str | None:
+        """The position in the mailbox to list from, or None before the first poll."""
+        ...
+
+    async def set_cursor(self, cursor: str) -> None:
+        """Store the position. A numeric one never moves back, so a late poll cannot undo a
+        newer one."""
+        ...
 
     # times that must not move
     async def first_time(self, name: str, at: datetime) -> datetime:
@@ -157,20 +188,37 @@ class Store(Protocol):
         """
         ...
 
-    async def ledger_get(self, key: str) -> LedgerEntry | None: ...
+    async def ledger_get(self, key: str) -> LedgerEntry | None:
+        """The entry, IN_FLIGHT or DONE, without recording an intent."""
+        ...
 
     # approvals
-    async def save_approval(self, request: ApprovalRequest) -> None: ...
+    async def save_approval(self, request: ApprovalRequest) -> None:
+        """Insert the request, or replace it while it is pending; a decided one stays as it is.
+
+        A save without a thread keeps the thread already known. PermanentError when the token
+        belongs to another request.
+        """
+        ...
+
     async def get_approval(self, request_id: str) -> ApprovalRequest | None: ...
     async def get_approval_by_token(self, token: str) -> ApprovalRequest | None: ...
     async def get_approval_by_thread(self, thread_id: str) -> ApprovalRequest | None:
         """The most recent approval request whose approval thread is ``thread_id``."""
         ...
 
-    async def set_approval_thread(self, request_id: str, thread_id: str) -> None: ...
+    async def set_approval_thread(self, request_id: str, thread_id: str) -> None:
+        """Record the thread of the approval email, also on a decided request. PermanentError
+        for an unknown request."""
+        ...
+
     async def set_approval_status(
         self, request_id: str, status: ApprovalStatus, decided_at: datetime | None
-    ) -> None: ...
+    ) -> None:
+        """Decide a pending request. The first decision stays, a later one is ignored.
+        PermanentError for an unknown request, or for PENDING, which is no decision."""
+        ...
+
     async def list_approvals(
         self, status: ApprovalStatus | None = None, limit: int | None = None
     ) -> list[ApprovalRequest]:
@@ -178,15 +226,21 @@ class Store(Protocol):
         ...
 
     # audit
-    async def upsert_audit(self, entry: AuditEntry) -> None: ...
+    async def upsert_audit(self, entry: AuditEntry) -> None:
+        """Store the message's one entry, unless the stored one has a later ``updated_at``."""
+        ...
+
     async def get_audit(self, message_id: str) -> AuditEntry | None: ...
     async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
-        """Newest first."""
+        """Most recently updated first."""
         ...
 
     # automatic replies per address (compared without regard to case)
     async def last_auto_reply_at(self, address: str) -> datetime | None: ...
-    async def record_auto_reply(self, address: str, at: datetime) -> None: ...
+    async def record_auto_reply(self, address: str, at: datetime) -> None:
+        """Count a reply that has no key; the same address and time again is the same reply."""
+        ...
+
     async def count_auto_replies(self, address: str, since: datetime) -> int:
         """How many automatic replies the address got after ``since``."""
         ...

@@ -22,6 +22,8 @@ _TONES = {CircuitState.CLOSED: "ok", CircuitState.OPEN: "bad", CircuitState.HALF
 
 @dataclass(frozen=True)
 class Connection:
+    """One row of the table, in words the template shows as they are."""
+
     name: str
     state: str
     tone: str

@@ -29,6 +29,7 @@ from assistant.ports import PermanentError
 
 _HIDDEN = "[redacted]"
 _REMOVED = "[removed]"
+# The settings that hold a secret, by the end of their name.
 _SECRET_FIELD = re.compile(r"(?:_key|_secret|_token)$")
 # Names under which an event would carry a secret itself, whatever it looks like.
 _SECRET_NAME = re.compile(r"(?i)(?:api_?key|secret|password|_token)$")
@@ -59,6 +60,7 @@ _TOKENS = [
         (r"(\bRef: )[\w-]{16,}", rf"\1{_HIDDEN}"),
     )
 ]  # fmt: skip
+# Characters that end an address that is not in quotes.
 _BREAKS = r"\s<>\"'(),:;@\[\]"
 # Starts only where a word starts, so a long text without an "@" is read once.
 _ADDRESS = re.compile(rf"(?:\"[^\"@]{{1,200}}\"|(?<![^{_BREAKS}])[^{_BREAKS}]+)(?:@|%40)(?=[\w.-])")
@@ -191,6 +193,7 @@ class JsonFormatter(logging.Formatter):
         return self._clean(value)
 
     def redact(self, text: str) -> str:
+        """``text`` without known secrets, anything shaped like one, and the names in addresses."""
         text = self._secrets.sub(_HIDDEN, text)
         for pattern, replacement in _TOKENS:
             text = pattern.sub(replacement, text)
