@@ -311,8 +311,10 @@ setting where one is named:
   the stored position and first-start time belong to the old one.
 - **A long outage ends in manual review.** Time without a running worker counts toward a step's
   retry budget; after two budgets the email is labelled `NeedsReview`.
-- **A send that could not be confirmed** after a timeout is recorded as failed and is not
-  repeated blindly.
+- **An interrupted send can be uncertain.** The mail is looked up in Gmail and sent again only when it
+  is missing twice. If the retries end first, it is recorded as failed although it may have gone out.
+  A mail outside a thread is searched among the newest 100 sent mails of the last three days; one
+  that is no longer there would be sent twice.
 - **A refused approval answer is not answered.** One without the token or without proof that the
   manager sent it is only counted in the log.
 - **A killed worker costs minutes.** Another worker repeats its step only after that step's time
