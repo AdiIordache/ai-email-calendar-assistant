@@ -84,7 +84,7 @@ def _draft(purpose: DraftPurpose) -> str:
 
 
 def test_the_prompt_version_is_pinned() -> None:
-    assert PROMPT_VERSION == "v4"
+    assert PROMPT_VERSION == "v5"
 
 
 @pytest.mark.parametrize("model", [Classification, ReplyDraft], ids=lambda m: m.__name__)

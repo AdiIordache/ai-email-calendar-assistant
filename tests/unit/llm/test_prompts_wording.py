@@ -51,3 +51,11 @@ def test_a_forwarded_invoice_is_still_a_financial_document() -> None:
     text = system or " ".join(Path(prompts.__file__).read_text().replace("\\\n", "").split())
 
     assert "carries it as its attachment or forwards it in full" in text
+
+
+def test_internal_is_described_as_the_code_decides_it() -> None:
+    # mail.signals: one of the configured domains, and the receiving server's DMARC result is pass.
+    prompt = " ".join(CLASSIFY_SYSTEM_PROMPT.split())
+
+    assert "domains and passed the DMARC check" in prompt
+    assert "authentication not failed" not in prompt

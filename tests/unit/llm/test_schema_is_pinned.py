@@ -19,7 +19,7 @@ from assistant.llm.schema import strict_json_schema
 
 # PROMPT_VERSION -> model name -> SHA-256 of the strict schema, keys sorted.
 PINNED = {
-    "v4": {
+    "v5": {
         "Classification": "daf18008d1081d4878224de5510514b5ec2bf37329ef25e258548dcc43fc33e3",
         "ReplyDraft": "81c52ea84a85561b09fef044d1083fa985a11cfb118664192abc2dd6c9d8a325",
     },
