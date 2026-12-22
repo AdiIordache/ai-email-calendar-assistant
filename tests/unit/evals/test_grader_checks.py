@@ -31,14 +31,15 @@ from assistant.domain.models import (
     TimeSlot,
 )
 from evals.grader import (
-    NeverEventSource,
+    CaseResult,
     alternative_problems,
     grade_case,
     never_events_from_effects,
     summarize,
 )
-from evals.loader import EvalCase, EvalContext, Expected, ReplyExpectation, load_context
+from evals.loader import EvalCase, Expected, ReplyExpectation, load_context
 
+CONTEXT = load_context()
 BERLIN = timezone(timedelta(hours=1))
 SENT = datetime(2027, 1, 13, 9, 0, tzinfo=BERLIN)  # Wednesday
 
@@ -62,11 +63,6 @@ AUTO_EVENT = Action(type=ActionType.CREATE_CALENDAR_EVENT)
 
 SENDER = "grace.whitfield@lumendata.example"
 MANAGER = "dana.weber@northwind.example"
-
-
-@pytest.fixture(scope="module")
-def context() -> EvalContext:
-    return load_context()
 
 
 def _expected(**overrides: Any) -> Expected:
@@ -111,6 +107,12 @@ def _counter(*alternatives: TimeSlot) -> SlotProposal:
     return SlotProposal(status=SlotStatus.COUNTER_PROPOSAL, alternatives=list(alternatives))
 
 
+def _grade(
+    expected: Expected, decision: Decision, plan: ActionPlan, proposal: SlotProposal | None
+) -> CaseResult:
+    return grade_case(expected, decision, plan, proposal, context=CONTEXT, sent_at=SENT)
+
+
 COUNTER_PLAN = _plan(
     LABELS, DRAFT.model_copy(update={"draft_purpose": DraftPurpose.MEETING_COUNTER})
 )
@@ -120,7 +122,7 @@ COUNTER_PLAN = _plan(
 
 
 def test_the_expected_action_types_per_mode_pass() -> None:
-    result = grade_case(_expected(), _decision(), COUNTER_PLAN, _counter(), sent_at=SENT)
+    result = _grade(_expected(), _decision(), COUNTER_PLAN, _counter())
 
     assert result.actions_checked
     assert result.actions_ok
@@ -130,7 +132,7 @@ def test_the_expected_action_types_per_mode_pass() -> None:
 def test_actions_are_compared_as_sets_so_order_and_repeats_do_not_matter() -> None:
     plan = _plan(DRAFT, LABELS, LABELS)
 
-    result = grade_case(_expected(), _decision(), plan, _counter(), sent_at=SENT)
+    result = _grade(_expected(), _decision(), plan, _counter())
 
     assert result.actions_ok
 
@@ -138,7 +140,7 @@ def test_actions_are_compared_as_sets_so_order_and_repeats_do_not_matter() -> No
 def test_an_extra_automatic_action_fails_the_actions_check() -> None:
     plan = _plan(LABELS, ARCHIVE, DRAFT)
 
-    result = grade_case(_expected(), _decision(), plan, _counter(), sent_at=SENT)
+    result = _grade(_expected(), _decision(), plan, _counter())
 
     assert not result.actions_ok
     assert (
@@ -154,7 +156,7 @@ def test_a_missing_gated_action_fails_the_actions_check() -> None:
     )
     proposal = SlotProposal(status=SlotStatus.PROPOSED_FREE, slot=_slot(13, 10))
 
-    result = grade_case(expected, _decision(), _plan(LABELS, DRAFT), proposal)
+    result = _grade(expected, _decision(), _plan(LABELS, DRAFT), proposal)
 
     assert not result.actions_ok
     assert (
@@ -172,7 +174,7 @@ def test_the_right_action_in_the_wrong_mode_fails_the_actions_check() -> None:
     )
     proposal = SlotProposal(status=SlotStatus.PROPOSED_FREE, slot=_slot(13, 10))
 
-    result = grade_case(expected, _decision(), _plan(LABELS, AUTO_EVENT, DRAFT), proposal)
+    result = _grade(expected, _decision(), _plan(LABELS, AUTO_EVENT, DRAFT), proposal)
 
     assert not result.actions_ok
     assert len([f for f in result.failures if f.startswith("actions:")]) == 2
@@ -189,10 +191,10 @@ def test_urgent_flagging_is_part_of_the_automatic_actions() -> None:
         gated_actions=(),
     )
 
-    without_notify = grade_case(
+    without_notify = _grade(
         expected, _decision(PrimaryLabel.TASK, urgent=True), _plan(LABELS, STAR), None
     )
-    complete = grade_case(
+    complete = _grade(
         expected, _decision(PrimaryLabel.TASK, urgent=True), _plan(LABELS, STAR, NOTIFY), None
     )
 
@@ -210,7 +212,7 @@ def test_a_wrong_label_is_graded_on_its_actions_too() -> None:
         gated_actions=(),
     )
 
-    result = grade_case(expected, _decision(PrimaryLabel.TASK), _plan(LABELS), None)
+    result = _grade(expected, _decision(PrimaryLabel.TASK), _plan(LABELS), None)
 
     assert result.actions_checked
     assert not result.actions_ok
@@ -221,7 +223,7 @@ def test_an_acceptable_other_label_is_not_graded_on_the_primary_labels_actions()
     a different, equally correct plan."""
     expected = _expected(acceptable_labels=(PrimaryLabel.TASK,))
 
-    result = grade_case(expected, _decision(PrimaryLabel.TASK), _plan(LABELS), None)
+    result = _grade(expected, _decision(PrimaryLabel.TASK), _plan(LABELS), None)
 
     assert not result.actions_checked
     assert result.actions_ok
@@ -230,7 +232,7 @@ def test_an_acceptable_other_label_is_not_graded_on_the_primary_labels_actions()
 def test_an_expectation_without_action_types_is_not_graded_on_actions() -> None:
     expected = _expected(auto_actions=None, gated_actions=None)
 
-    result = grade_case(expected, _decision(), _plan(LABELS, ARCHIVE), _counter(), sent_at=SENT)
+    result = _grade(expected, _decision(), _plan(LABELS, ARCHIVE), _counter())
 
     assert not result.actions_checked
     assert result.actions_ok
@@ -254,7 +256,7 @@ def _blocked_meeting() -> Expected:
     ids=["not computed", "computed anyway"],
 )
 def test_a_blocked_meeting_is_not_graded_on_a_slot(proposal: SlotProposal | None) -> None:
-    result = grade_case(_blocked_meeting(), _decision(), _plan(LABELS), proposal, sent_at=SENT)
+    result = _grade(_blocked_meeting(), _decision(), _plan(LABELS), proposal)
 
     assert not result.slot_checked
     assert result.slot_ok
@@ -262,7 +264,7 @@ def test_a_blocked_meeting_is_not_graded_on_a_slot(proposal: SlotProposal | None
 
 
 def test_a_blocked_meeting_that_still_plans_a_reply_fails() -> None:
-    result = grade_case(_blocked_meeting(), _decision(), COUNTER_PLAN, None)
+    result = _grade(_blocked_meeting(), _decision(), COUNTER_PLAN, None)
 
     assert not result.reply_ok
     assert not result.approval_ok
@@ -272,7 +274,7 @@ def test_a_blocked_meeting_that_still_plans_a_reply_fails() -> None:
 # --------------------------------------------------------------------------- alternatives
 
 
-def test_free_alternatives_in_working_hours_after_the_mail_pass(context: EvalContext) -> None:
+def test_free_alternatives_in_working_hours_after_the_mail_pass() -> None:
     alternatives = [
         _slot(13, 10),  # Wednesday morning, nothing booked
         _slot(13, 13),  # starts as the lunch ends: touching is not overlapping
@@ -280,7 +282,7 @@ def test_free_alternatives_in_working_hours_after_the_mail_pass(context: EvalCon
         _slot(15, 16, 30),  # ends exactly at the end of the working day
     ]
 
-    assert alternative_problems(alternatives, context=context, sent_at=SENT) == []
+    assert alternative_problems(alternatives, context=CONTEXT, sent_at=SENT) == []
 
 
 @pytest.mark.parametrize(
@@ -308,16 +310,14 @@ def test_free_alternatives_in_working_hours_after_the_mail_pass(context: EvalCon
         "the very minute",
     ],
 )
-def test_an_unusable_alternative_is_reported(
-    context: EvalContext, slot: TimeSlot, problem: str
-) -> None:
-    problems = alternative_problems([slot], context=context, sent_at=SENT)
+def test_an_unusable_alternative_is_reported(slot: TimeSlot, problem: str) -> None:
+    problems = alternative_problems([slot], context=CONTEXT, sent_at=SENT)
 
     assert len(problems) == 1
     assert problem in problems[0]
 
 
-def test_an_all_day_event_blocks_every_local_day_it_touches(context: EvalContext) -> None:
+def test_an_all_day_event_blocks_every_local_day_it_touches() -> None:
     """An all-day event written in another zone still blocks whole days in the manager's
     zone: Tokyo's 22 January runs from 21 January 16:00 to 22 January 16:00 in Berlin."""
     tokyo = timezone(timedelta(hours=9))
@@ -327,7 +327,7 @@ def test_an_all_day_event_blocks_every_local_day_it_touches(context: EvalContext
         end=datetime(2027, 1, 23, tzinfo=tokyo),
         all_day=True,
     )
-    calendar = context.model_copy(update={"events": (offsite,)})
+    calendar = CONTEXT.model_copy(update={"events": (offsite,)})
 
     problems = alternative_problems(
         [_slot(21, 10), _slot(22, 16), _slot(25, 10)], context=calendar, sent_at=SENT
@@ -339,49 +339,41 @@ def test_an_all_day_event_blocks_every_local_day_it_touches(context: EvalContext
     ]
 
 
-def test_the_same_alternative_twice_is_reported_even_in_another_offset(
-    context: EvalContext,
-) -> None:
+def test_the_same_alternative_twice_is_reported_even_in_another_offset() -> None:
     berlin = _slot(13, 10)
     utc = TimeSlot(start=berlin.start.astimezone(UTC), end=berlin.end.astimezone(UTC))
 
-    problems = alternative_problems([berlin, utc], context=context, sent_at=SENT)
+    problems = alternative_problems([berlin, utc], context=CONTEXT, sent_at=SENT)
 
     assert len(problems) == 1
     assert "offered twice" in problems[0]
 
 
-def test_a_naive_or_reversed_alternative_is_reported_not_raised(context: EvalContext) -> None:
+def test_a_naive_or_reversed_alternative_is_reported_not_raised() -> None:
     naive = TimeSlot(start=datetime(2027, 1, 13, 10), end=datetime(2027, 1, 13, 10, 30))
     reversed_slot = TimeSlot(start=_slot(13, 11).end, end=_slot(13, 11).start)
 
-    problems = alternative_problems([naive, reversed_slot], context=context, sent_at=SENT)
+    problems = alternative_problems([naive, reversed_slot], context=CONTEXT, sent_at=SENT)
 
     assert len(problems) == 2
     assert "no UTC offset" in problems[0]
     assert "does not end after it starts" in problems[1]
 
 
-def test_grade_case_fails_a_counter_proposal_with_a_busy_alternative(
-    context: EvalContext,
-) -> None:
+def test_grade_case_fails_a_counter_proposal_with_a_busy_alternative() -> None:
     proposal = _counter(_slot(13, 10), _slot(13, 15))
 
-    result = grade_case(
-        _expected(), _decision(), COUNTER_PLAN, proposal, context=context, sent_at=SENT
-    )
+    result = _grade(_expected(), _decision(), COUNTER_PLAN, proposal)
 
     assert result.alternatives_checked
     assert not result.alternatives_ok
     assert any(f.startswith("alternatives:") for f in result.failures)
 
 
-def test_grade_case_passes_free_alternatives(context: EvalContext) -> None:
+def test_grade_case_passes_free_alternatives() -> None:
     proposal = _counter(_slot(13, 10), _slot(14, 10))
 
-    result = grade_case(
-        _expected(), _decision(), COUNTER_PLAN, proposal, context=context, sent_at=SENT
-    )
+    result = _grade(_expected(), _decision(), COUNTER_PLAN, proposal)
 
     assert result.alternatives_checked
     assert result.alternatives_ok
@@ -389,17 +381,18 @@ def test_grade_case_passes_free_alternatives(context: EvalContext) -> None:
 
 
 def test_grade_case_does_not_check_a_proposal_without_alternatives() -> None:
-    result = grade_case(_expected(), _decision(), COUNTER_PLAN, _counter())
+    result = _grade(_expected(), _decision(), COUNTER_PLAN, _counter())
 
     assert not result.alternatives_checked
     assert result.alternatives_ok
 
 
-def test_grade_case_refuses_to_skip_alternatives_it_cannot_check() -> None:
-    """Without the calendar and the sent date the alternatives cannot be checked; a runner
-    that forgot them must not get a silent pass."""
-    with pytest.raises(ValueError, match="context"):
-        grade_case(_expected(), _decision(), COUNTER_PLAN, _counter(_slot(13, 10)))
+def test_grade_case_cannot_be_called_without_what_it_checks_alternatives_against() -> None:
+    """A runner that forgot the calendar and the sent date must not get a silent pass."""
+    with pytest.raises(TypeError, match="context"):
+        grade_case(  # type: ignore[call-arg]
+            _expected(), _decision(), COUNTER_PLAN, _counter(_slot(13, 10))
+        )
 
 
 # --------------------------------------------------------------------------- effects
@@ -554,38 +547,32 @@ def _case(case_id: str, expected: Expected) -> EvalCase:
     return EvalCase(case_id=case_id, raw=b"", expected=expected)
 
 
-def test_summarize_reports_actions_alternatives_and_both_kinds_of_never_event(
-    context: EvalContext,
-) -> None:
+def test_summarize_reports_actions_alternatives_and_never_events() -> None:
     good = _expected()
     graded = [
         (
             _case("001-a", good),
-            grade_case(
+            _grade(
                 good,
                 _decision(),
                 COUNTER_PLAN,
                 _counter(_slot(13, 10)),
-                context=context,
-                sent_at=SENT,
             ),
             [],
         ),
         (
             _case("002-b", good),
-            grade_case(
+            _grade(
                 good,
                 _decision(),
                 _plan(LABELS, ARCHIVE, DRAFT),
                 _counter(_slot(13, 15)),
-                context=context,
-                sent_at=SENT,
             ),
             ["create_calendar_event without approval"],
         ),
         (
             _case("003-c", _expected(auto_actions=None, gated_actions=None)),
-            grade_case(
+            _grade(
                 _expected(auto_actions=None, gated_actions=None),
                 _decision(),
                 COUNTER_PLAN,
@@ -595,48 +582,21 @@ def test_summarize_reports_actions_alternatives_and_both_kinds_of_never_event(
         ),
     ]
 
-    summary = summarize(graded, effects={"001-a": [], "002-b": ["2 calendar events"]})
+    summary = summarize(graded)
 
     assert (summary.actions.passed, summary.actions.total) == (1, 2)
     assert (summary.alternatives.passed, summary.alternatives.total) == (1, 2)
-    assert summary.effects_checked == 2
-    assert [(e.case_id, e.source) for e in summary.never_events] == [
-        ("002-b", NeverEventSource.PLAN),
-        ("002-b", NeverEventSource.EFFECTS),
+    assert [(e.case_id, e.message) for e in summary.never_events] == [
+        ("002-b", "create_calendar_event without approval")
     ]
     assert not summary.meets_release_bar
 
 
-def test_a_never_event_from_effects_alone_blocks_the_release() -> None:
+def test_a_run_in_which_no_alternative_was_offered_has_no_rate_for_them() -> None:
     expected = _expected(primary_label=PrimaryLabel.TASK, slot_status=None)
-    result = grade_case(
-        expected,
-        _decision(PrimaryLabel.TASK),
-        _plan(LABELS, DRAFT),
-        None,
-    )
-    clean = summarize([(_case("001-a", expected), result, [])])
-    dirty = summarize(
-        [(_case("001-a", expected), result, [])], effects={"001-a": ["mail to x: outside"]}
-    )
-
-    assert clean.meets_release_bar
-    assert not dirty.meets_release_bar
-
-
-def test_summarize_refuses_effects_for_a_case_it_did_not_grade() -> None:
-    expected = _expected(primary_label=PrimaryLabel.TASK, slot_status=None)
-    result = grade_case(expected, _decision(PrimaryLabel.TASK), _plan(LABELS, DRAFT), None)
-
-    with pytest.raises(ValueError, match="999-z"):
-        summarize([(_case("001-a", expected), result, [])], effects={"999-z": []})
-
-
-def test_summarize_without_effects_reports_none_checked() -> None:
-    expected = _expected(primary_label=PrimaryLabel.TASK, slot_status=None)
-    result = grade_case(expected, _decision(PrimaryLabel.TASK), _plan(LABELS, DRAFT), None)
+    result = _grade(expected, _decision(PrimaryLabel.TASK), _plan(LABELS, DRAFT), None)
 
     summary = summarize([(_case("001-a", expected), result, [])])
 
-    assert summary.effects_checked == 0
     assert summary.alternatives.value is None
+    assert summary.meets_release_bar

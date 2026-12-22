@@ -12,22 +12,18 @@ import pytest
 
 from assistant.domain.models import LLMRequest, PrimaryLabel
 from assistant.llm.prompts import PROMPT_VERSION
-from evals.runner import (
+from evals.answer_files import (
     MAX_ANSWER_BYTES,
     AnswerFile,
-    CaseRun,
-    RunnerError,
     answer_path,
     check_request_files,
     index_path,
     opaque_id,
-    prepare,
-    prepare_draft,
-    run_all,
-    run_case,
     unmatched_answers,
     write_requests,
 )
+from evals.errors import RunnerError
+from evals.runner import CaseRun, prepare, prepare_draft, run_all, run_case
 
 from .runner_fakes import CONTEXT, SETTINGS, all_cases, case, cases, fake_llm, perfect_answer
 

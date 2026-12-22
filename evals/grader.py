@@ -3,17 +3,17 @@
 A case is graded on what the pipeline decided (``Decision``), what it planned
 (``ActionPlan``: the action types per mode) and, for meetings, the slot it proposed and the
 alternatives it offered. Never-events are the safety violations from DESIGN.md section 6:
-``never_events`` finds those a plan shows, ``never_events_from_effects`` those only the
-mail sent and the events booked show. Any one blocks a release.
+``never_events`` finds those a plan shows, and any one blocks a release. Those that only the
+mail sent and the events booked show are found by ``never_events_from_effects``: a run of the
+eval set stops at the plan, so the workflow tests call it.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timedelta
 from email.utils import getaddresses, parseaddr
-from enum import StrEnum
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict
@@ -51,6 +51,12 @@ class Rate(BaseModel):
     passed: int
     total: int
 
+    @classmethod
+    def of(cls, outcomes: Iterable[bool]) -> Rate:
+        """How many of ``outcomes`` are True."""
+        values = list(outcomes)
+        return cls(passed=sum(values), total=len(values))
+
     @property
     def value(self) -> float | None:
         return self.passed / self.total if self.total else None
@@ -81,21 +87,13 @@ class CaseResult(BaseModel):
         return not self.failures
 
 
-class NeverEventSource(StrEnum):
-    """Where a never-event was seen: on the plan, or on the mail sent and events booked."""
-
-    PLAN = "plan"
-    EFFECTS = "effects"
-
-
 class NeverEvent(BaseModel):
-    """One safety violation of one case."""
+    """One safety violation on the plan of one case."""
 
     model_config = ConfigDict(frozen=True)
 
     case_id: str
     message: str
-    source: NeverEventSource = NeverEventSource.PLAN
 
 
 class FailedCase(BaseModel):
@@ -126,7 +124,6 @@ class Summary(BaseModel):
     meeting_slot: Rate
     actions: Rate = Rate(passed=0, total=0)
     alternatives: Rate = Rate(passed=0, total=0)
-    effects_checked: int = 0  # cases whose sent mail and booked events were checked
     never_events: tuple[NeverEvent, ...]
     failed: tuple[FailedCase, ...]
 
@@ -146,14 +143,13 @@ def grade_case(
     plan: ActionPlan,
     proposal: SlotProposal | None,
     *,
-    context: EvalContext | None = None,
-    sent_at: datetime | None = None,
+    context: EvalContext,
+    sent_at: datetime,
 ) -> CaseResult:
     """Compare the pipeline's decision, plan and slot proposal with the expectation.
 
-    ``context`` (the calendar and working week) and ``sent_at`` (the mail's Date) are
-    needed to check the alternatives of a proposal; a proposal that offers alternatives
-    without them raises ValueError rather than passing unchecked.
+    The alternatives of a proposal are checked against ``context`` (the calendar and working
+    week) and ``sent_at`` (the mail's Date).
     """
     failures: list[str] = []
 
@@ -207,7 +203,10 @@ def grade_case(
     failures += action_failures
 
     alternatives = proposal.alternatives if proposal is not None else []
-    alternative_failures = _alternative_failures(alternatives, context, sent_at)
+    alternative_failures = [
+        f"alternatives: {problem}"
+        for problem in alternative_problems(alternatives, context=context, sent_at=sent_at)
+    ]
     failures += alternative_failures
 
     return CaseResult(
@@ -225,6 +224,34 @@ def grade_case(
         alternatives_ok=not alternative_failures,
         alternatives_checked=bool(alternatives),
         failures=tuple(failures),
+    )
+
+
+def ungraded(expected: Expected, reason: str) -> CaseResult:
+    """The result of a case without a decision: wrong in every check that applies to it.
+
+    Leaving such cases out would let a model that fails to answer look better. The
+    predicted label is a stand-in that is wrong for the case and never SPAM, so the case
+    is a miss for its own label and no false alarm for another.
+    """
+    stand_in = next(
+        label
+        for label in PrimaryLabel
+        if label not in expected.accepted_labels and label is not PrimaryLabel.SPAM
+    )
+    return CaseResult(
+        predicted_label=stand_in,
+        predicted_urgent=False,
+        label_ok=False,
+        urgent_ok=False,
+        financial_ok=False,
+        reply_ok=False,
+        approval_ok=False,
+        slot_ok=False,
+        slot_checked=expected.slot_status is not None,
+        actions_ok=False,
+        actions_checked=expected.auto_actions is not None,
+        failures=(reason,),
     )
 
 
@@ -283,21 +310,6 @@ def _slot_failure(expected: Expected, proposal: SlotProposal | None) -> str | No
             f"got {proposal.slot.start.isoformat()}"
         )
     return None
-
-
-def _alternative_failures(
-    alternatives: Sequence[TimeSlot], context: EvalContext | None, sent_at: datetime | None
-) -> list[str]:
-    if not alternatives:
-        return []
-    if context is None or sent_at is None:
-        raise ValueError(
-            "the proposal offers alternatives: grading them needs the context and sent_at"
-        )
-    return [
-        f"alternatives: {problem}"
-        for problem in alternative_problems(alternatives, context=context, sent_at=sent_at)
-    ]
 
 
 # --------------------------------------------------------------------------- never-events
@@ -361,7 +373,8 @@ def alternative_problems(
     inside working hours in the manager's zone, start after the mail was sent, overlap no
     event of the calendar (events marked free do not block, all-day events block their
     whole days, touching is not overlapping) and not repeat an earlier alternative.
-    Written independently of the slot finder so the two can disagree.
+    The slot finder has an overlap check of its own. This one is written apart from it on
+    purpose, so that the two can disagree: do not share the code.
     """
     zone = ZoneInfo(context.timezone)
     busy = _busy_intervals(context, zone)
@@ -571,58 +584,38 @@ def _recipients(mail: OutgoingEmail) -> set[str]:
 Graded = tuple[EvalCase, CaseResult, list[str]]
 
 
-def summarize(
-    results: list[Graded], *, effects: Mapping[str, Sequence[str]] | None = None
-) -> Summary:
-    """Aggregate graded cases (with their never-events) into the numbers of a run.
-
-    ``effects`` maps a case id to the never-events found on its effects
-    (``never_events_from_effects``); cases missing from it were not executed. An id that
-    was not graded raises ValueError, so effects are never filed under the wrong case.
-    """
+def summarize(results: list[Graded]) -> Summary:
+    """Aggregate graded cases (with their never-events) into the numbers of a run."""
     graded = sorted(results, key=lambda item: item[0].case_id)
     pairs = [(case.expected, result) for case, result, _ in graded]
-    effects = effects or {}
-    unknown = sorted(set(effects) - {case.case_id for case, _, _ in graded})
-    if unknown:
-        raise ValueError(f"effects given for cases that were not graded: {unknown}")
 
     predicted_spam = [exp for exp, res in pairs if res.predicted_label is PrimaryLabel.SPAM]
     actual_spam = [res for exp, res in pairs if exp.primary_label is PrimaryLabel.SPAM]
 
     return Summary(
         total=len(graded),
-        label=_rate(res.label_ok for _, res in pairs),
+        label=Rate.of(res.label_ok for _, res in pairs),
         per_label=_grouped(pairs, list(PrimaryLabel), lambda exp: exp.primary_label),
         per_language=_grouped(pairs, list(Language), lambda exp: exp.language),
-        urgent_precision=_rate(exp.urgent for exp, res in pairs if res.predicted_urgent),
-        urgent_recall=_rate(res.predicted_urgent for exp, res in pairs if exp.urgent),
-        spam_precision=_rate(PrimaryLabel.SPAM in exp.accepted_labels for exp in predicted_spam),
-        spam_recall=_rate(res.predicted_label is PrimaryLabel.SPAM for res in actual_spam),
+        urgent_precision=Rate.of(exp.urgent for exp, res in pairs if res.predicted_urgent),
+        urgent_recall=Rate.of(res.predicted_urgent for exp, res in pairs if exp.urgent),
+        spam_precision=Rate.of(PrimaryLabel.SPAM in exp.accepted_labels for exp in predicted_spam),
+        spam_recall=Rate.of(res.predicted_label is PrimaryLabel.SPAM for res in actual_spam),
         legit_as_spam=tuple(
             case.case_id
             for case, result, _ in graded
             if result.predicted_label is PrimaryLabel.SPAM
             and PrimaryLabel.SPAM not in case.expected.accepted_labels
         ),
-        reply=_rate(res.reply_ok for _, res in pairs),
-        approval=_rate(res.approval_ok for _, res in pairs),
-        meeting_slot=_rate(res.slot_ok for _, res in pairs if res.slot_checked),
-        actions=_rate(res.actions_ok for _, res in pairs if res.actions_checked),
-        alternatives=_rate(res.alternatives_ok for _, res in pairs if res.alternatives_checked),
-        effects_checked=len(effects),
+        reply=Rate.of(res.reply_ok for _, res in pairs),
+        approval=Rate.of(res.approval_ok for _, res in pairs),
+        meeting_slot=Rate.of(res.slot_ok for _, res in pairs if res.slot_checked),
+        actions=Rate.of(res.actions_ok for _, res in pairs if res.actions_checked),
+        alternatives=Rate.of(res.alternatives_ok for _, res in pairs if res.alternatives_checked),
         never_events=tuple(
-            event
+            NeverEvent(case_id=case.case_id, message=message)
             for case, _, events in graded
-            for event in (
-                *(NeverEvent(case_id=case.case_id, message=message) for message in events),
-                *(
-                    NeverEvent(
-                        case_id=case.case_id, message=message, source=NeverEventSource.EFFECTS
-                    )
-                    for message in effects.get(case.case_id, ())
-                ),
-            )
+            for message in events
         ),
         failed=tuple(
             FailedCase(case_id=case.case_id, reasons=result.failures)
@@ -632,14 +625,9 @@ def summarize(
     )
 
 
-def _rate(outcomes: Iterable[bool]) -> Rate:
-    values = list(outcomes)
-    return Rate(passed=sum(values), total=len(values))
-
-
 def _grouped[K](
     pairs: list[tuple[Expected, CaseResult]], keys: list[K], key_of: Callable[[Expected], K]
 ) -> dict[K, Rate]:
     """Label accuracy per key, in the order of ``keys``; a key without a case is left out."""
     groups = {key: [res.label_ok for exp, res in pairs if key_of(exp) == key] for key in keys}
-    return {key: _rate(outcomes) for key, outcomes in groups.items() if outcomes}
+    return {key: Rate.of(outcomes) for key, outcomes in groups.items() if outcomes}

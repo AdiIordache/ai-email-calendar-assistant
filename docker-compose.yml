@@ -66,7 +66,7 @@ services:
 
   temporal-schema:
     <<: *locked-down
-    image: temporalio/admin-tools:1.33.0
+    image: &admin-tools temporalio/admin-tools:1.33.0
     depends_on:
       postgresql:
         condition: service_healthy
@@ -106,7 +106,7 @@ services:
 
   temporal-namespace:
     <<: *locked-down
-    image: temporalio/admin-tools:1.33.0
+    image: *admin-tools
     depends_on:
       temporal:
         condition: service_healthy

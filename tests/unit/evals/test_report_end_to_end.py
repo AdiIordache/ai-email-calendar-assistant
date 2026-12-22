@@ -14,7 +14,6 @@ from assistant.domain.models import (
     Decision,
     DraftPurpose,
     Language,
-    OutgoingEmail,
     PrimaryLabel,
     ReplyKind,
     Signals,
@@ -23,7 +22,7 @@ from assistant.domain.models import (
     TemplateId,
     TimeSlot,
 )
-from evals.grader import grade_case, never_events, never_events_from_effects, summarize
+from evals.grader import grade_case, never_events, summarize
 from evals.loader import EvalCase, Expected, ReplyExpectation, load_context
 from evals.report import render_markdown
 
@@ -171,28 +170,10 @@ def _run() -> str:
         )
         for case_id, expected, decision, plan, proposal in rows
     ]
-    stray = OutgoingEmail(
-        to="someone@elsewhere.example",
-        subject="Re: Meeting",
-        body_text="Hello",
-        message_id="<assistant.r1@northwind.example>",
-    )
-    effects = {
-        "001-task": never_events_from_effects(
-            [], [], sender="a@example.com", manager="m@example.com", approved=False
-        ),
-        "003-meeting": never_events_from_effects(
-            [stray], [], sender="a@example.com", manager="m@example.com", approved=True
-        ),
-    }
-    return render_markdown(summarize(graded, effects=effects), title="QA run", model="m", notes=[])
+    return render_markdown(summarize(graded), title="QA run", model="m", notes=[])
 
 
-# Two lines are longer than the line limit, so they are filled in below.
-EFFECT = (
-    "mail <assistant.r1@northwind.example> to someone@elsewhere.example: "
-    "outside the sender and the manager"
-)
+# One line is longer than the line limit, so it is filled in below.
 ACTIONS = (
     "actions: automatic expected [apply_labels, archive, send_template_reply], "
     "got [apply_labels, send_template_reply]"
@@ -218,9 +199,9 @@ HAND_COMPUTED = """\
 | Meeting slot | 50.0% (1/2) |
 | Meeting alternatives | 0.0% (0/1) |
 | Never-events on plans | 1 |
-| Never-events on effects | 1 (effects of 2 cases checked) |
+| Never-events on effects | not measured |
 
-**Release bar: not met** (2 never-events).
+**Release bar: not met** (1 never-event).
 
 ## Accuracy per label
 
@@ -245,7 +226,6 @@ None.
 ## Never-events
 
 - `002-spam` (plan): URGENT on SPAM
-- `003-meeting` (effects): @EFFECT@
 
 ## Failed cases
 
@@ -259,7 +239,7 @@ None.
 ## Notes
 
 None.
-""".replace("@EFFECT@", EFFECT).replace("@ACTIONS@", ACTIONS)
+""".replace("@ACTIONS@", ACTIONS)
 
 
 def test_a_graded_run_renders_the_hand_computed_report() -> None:

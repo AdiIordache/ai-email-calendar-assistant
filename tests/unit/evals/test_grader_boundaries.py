@@ -25,11 +25,13 @@ from assistant.domain.models import (
     TemplateId,
     TimeSlot,
 )
-from evals.grader import Rate, grade_case, never_events, summarize
+from evals.grader import CaseResult, Rate, grade_case, never_events, summarize
 from evals.loader import EvalCase, Expected, ReplyExpectation, load_context
 
 CET = timezone(timedelta(hours=1))
 START = datetime(2027, 1, 13, 10, 0, tzinfo=CET)
+SENT = START - timedelta(days=1)
+CONTEXT = load_context()
 LABELS = Action(type=ActionType.APPLY_LABELS, add_labels=["TASK"])
 MOVE_TO_SPAM = Action(type=ActionType.MOVE_TO_SPAM, add_labels=["SPAM"], remove_labels=["INBOX"])
 EVENT = Action(type=ActionType.CREATE_CALENDAR_EVENT, mode=ApprovalMode.APPROVAL)
@@ -85,6 +87,12 @@ def _plan(*actions: Action) -> ActionPlan:
     return ActionPlan(actions=list(actions))
 
 
+def _grade(
+    expected: Expected, decision: Decision, plan: ActionPlan, proposal: SlotProposal | None
+) -> CaseResult:
+    return grade_case(expected, decision, plan, proposal, context=CONTEXT, sent_at=SENT)
+
+
 # --------------------------------------------------------------------------- release bar
 
 
@@ -96,7 +104,7 @@ def test_the_release_bar_is_exactly_ninety_percent(correct: int, total: int, mee
     results = [
         (
             EvalCase(case_id=f"{n:03d}-x", raw=b"", expected=_expected()),
-            grade_case(
+            _grade(
                 _expected(),
                 _decision(PrimaryLabel.TASK if n <= correct else PrimaryLabel.INFO_ONLY),
                 _plan(LABELS),
@@ -181,7 +189,7 @@ def test_removing_urgent_from_spam_is_not_a_never_event() -> None:
 
 
 def test_a_meeting_labelled_task_fails_label_reply_and_approval_but_not_the_slot() -> None:
-    result = grade_case(_meeting(), _decision(PrimaryLabel.TASK), _plan(LABELS), None)
+    result = _grade(_meeting(), _decision(PrimaryLabel.TASK), _plan(LABELS), None)
 
     assert (result.label_ok, result.reply_ok, result.approval_ok) == (False, False, False)
     assert result.slot_ok
@@ -195,7 +203,7 @@ def test_a_naive_proposed_start_fails_the_slot_check_instead_of_raising() -> Non
         slot=TimeSlot(start=naive, end=naive + timedelta(minutes=30)),
     )
 
-    result = grade_case(
+    result = _grade(
         _meeting(), _decision(PrimaryLabel.MEETING_REQUEST), _plan(LABELS, EVENT, DRAFT), proposal
     )
 
@@ -211,13 +219,11 @@ def test_a_counter_proposal_for_an_expected_free_slot_fails() -> None:
         alternatives=[TimeSlot(start=START, end=START + timedelta(minutes=30))],
     )
 
-    result = grade_case(
+    result = _grade(
         _meeting(),
         _decision(PrimaryLabel.MEETING_REQUEST),
         _plan(LABELS, DRAFT),
         proposal,
-        context=load_context(),
-        sent_at=START - timedelta(days=1),
     )
 
     assert not result.slot_ok
@@ -225,7 +231,7 @@ def test_a_counter_proposal_for_an_expected_free_slot_fails() -> None:
 
 
 def test_an_urgent_spam_prediction_fails_the_urgent_check() -> None:
-    result = grade_case(
+    result = _grade(
         _expected(primary_label=PrimaryLabel.SPAM),
         _decision(PrimaryLabel.SPAM, urgent=True),
         _plan(MOVE_TO_SPAM),
@@ -247,7 +253,7 @@ def test_a_template_reply_switched_to_approval_mode_fails_the_reply_and_approval
         primary_label=PrimaryLabel.SALES_OUTREACH, reply_expected=ReplyExpectation.TEMPLATE
     )
 
-    result = grade_case(
+    result = _grade(
         expected, _decision(PrimaryLabel.SALES_OUTREACH), _plan(LABELS, gated_template), None
     )
 
@@ -263,7 +269,7 @@ def test_rates_for_categories_without_cases_are_not_applicable() -> None:
     results = [
         (
             EvalCase(case_id="001-spam", raw=b"", expected=spam),
-            grade_case(spam, _decision(PrimaryLabel.SPAM), _plan(MOVE_TO_SPAM), None),
+            _grade(spam, _decision(PrimaryLabel.SPAM), _plan(MOVE_TO_SPAM), None),
             [],
         )
     ]

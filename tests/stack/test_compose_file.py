@@ -50,7 +50,9 @@ def test_the_worker_gets_longer_to_stop_than_it_needs() -> None:
 
 
 def test_every_image_is_pinned_to_an_exact_version() -> None:
-    images = set(re.findall(r"^ +image: (\S+)$", COMPOSE, re.MULTILINE)) - {"email-assistant:local"}
+    # An image may carry an anchor (&name) for a second service that points to it (*name).
+    found = re.findall(r"^ +image: (?:&\S+ )?([^\s*]\S*)$", COMPOSE, re.MULTILINE)
+    images = set(found) - {"email-assistant:local"}
     assert len(images) == 4
     assert all(re.search(r":\d+\.\d+", image) for image in images), images
 

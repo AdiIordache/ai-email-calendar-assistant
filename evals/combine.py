@@ -11,9 +11,12 @@ from datetime import date as Date
 
 from pydantic import BaseModel, ConfigDict
 
+from evals.errors import RunnerError
 from evals.grader import Rate
 from evals.loader import EvalCase
-from evals.runner import CaseRun, RunnerError, RunResults, meets_bar, unfinished
+from evals.report import meets_bar, rate_text
+from evals.results_file import RunResults, unfinished
+from evals.runner import CaseRun
 
 
 class RunRates(BaseModel):
@@ -76,16 +79,16 @@ def combine(runs: Sequence[RunResults], cases: Sequence[EvalCase]) -> Combined:
         runs=tuple(
             RunRates(
                 name=run.name,
-                passed=_rate([case.passed[index] for case in combined]),
-                label=_rate([case.label_ok[index] for case in combined]),
+                passed=Rate.of(case.passed[index] for case in combined),
+                label=Rate.of(case.label_ok[index] for case in combined),
                 never_events=sum(len(case.never_events) for case in run.cases),
                 meets_bar=meets_bar(run, cases),
             )
             for index, run in enumerate(runs)
         ),
         cases=combined,
-        every_run=_rate([all(case.passed) for case in combined]),
-        label_every_run=_rate([all(case.label_ok) for case in combined]),
+        every_run=Rate.of(all(case.passed) for case in combined),
+        label_every_run=Rate.of(all(case.label_ok) for case in combined),
     )
 
 
@@ -139,10 +142,6 @@ def _combined_case(results: Sequence[CaseRun]) -> CombinedCase:
     )
 
 
-def _rate(outcomes: Sequence[bool]) -> Rate:
-    return Rate(passed=sum(outcomes), total=len(outcomes))
-
-
 # --------------------------------------------------------------------------- report
 
 
@@ -164,12 +163,12 @@ def render_combined(combined: Combined, *, name: str, day: Date) -> str:
         "| Run | All checks | Label | Never-events | Release bar |",
         "|---|---|---|---|---|",
         *(
-            f"| {run.name} | {_percent(run.passed)} | {_percent(run.label)} | {run.never_events} "
+            f"| {run.name} | {_rate(run.passed)} | {_rate(run.label)} | {run.never_events} "
             f"| {'met' if run.meets_bar else 'not met'} |"
             for run in combined.runs
         ),
-        f"| **pass^{len(names)}** (every run) | {_percent(combined.every_run)} "
-        f"| {_percent(combined.label_every_run)} | | |",
+        f"| **pass^{len(names)}** (every run) | {_rate(combined.every_run)} "
+        f"| {_rate(combined.label_every_run)} | | |",
         "",
         "## Cases that flip between runs",
         "",
@@ -198,5 +197,5 @@ def _flip(case: CombinedCase, names: Sequence[str]) -> str:
     return f"- `{case.case_id}`: passes in {', '.join(passes)}; fails in {', '.join(fails)}"
 
 
-def _percent(rate: Rate) -> str:
-    return "n/a" if rate.value is None else f"{rate.value:.1%} ({rate.passed}/{rate.total})"
+def _rate(rate: Rate) -> str:
+    return rate_text(rate) if rate.total else "n/a"  # no count: the set held no case

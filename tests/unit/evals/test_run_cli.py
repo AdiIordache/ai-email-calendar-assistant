@@ -6,7 +6,6 @@ import asyncio
 import json
 import shutil
 from collections.abc import Callable
-from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -16,13 +15,21 @@ from assistant.config import LLMProvider, Settings
 from assistant.domain.models import LLMRequest
 from assistant.ports import LLMClient, PermanentError, TransientError
 from evals.loader import CASES_DIR
+from evals.results_file import ResultsFile, RunResults
 from evals.run import main
-from evals.runner import ResultsFile, RunResults
 
-from .runner_fakes import SETTINGS, FakeLLM, Reply, all_cases, case, fake_llm, perfect_answer
+from .runner_fakes import (
+    DAY,
+    MODEL,
+    SETTINGS,
+    FakeLLM,
+    Reply,
+    all_cases,
+    case,
+    fake_llm,
+    perfect_answer,
+)
 
-DAY = date(2027, 2, 1)
-MODEL = "fake-model-1"
 GOOD_DRAFT: Reply = {"subject": "s", "body": "That works.\n\nBest regards\nDana Weber"}
 IDS = [case(number).case_id for number in (1, 2, 3, 4)]
 

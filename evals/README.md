@@ -11,8 +11,11 @@ phishing mail, or a calendar entry without approval).
 |---|---|
 | `cases/` | One `.eml` per case, and the expected outcomes in `expected.json` |
 | `context.json` | The scenario: manager, working week, calendar, policy |
-| `runner.py`, `run.py` | The runner and its command line |
+| `run.py` | The command line: every command below |
+| `runner.py` | Puts cases and drafted replies through the pipeline; its calendar and settings are in `scenario.py` |
 | `grader.py`, `report.py` | Grading, never-events, the Markdown report |
+| `answer_files.py`, `budget.py` | The export and import of requests; the caps of a live run |
+| `results_file.py` | The stored results of a run, and what `--resume` may add |
 | `combine.py` | Several runs of one model taken together |
 | `results/` | One JSON file per run, exports, reports (not in git) |
 
