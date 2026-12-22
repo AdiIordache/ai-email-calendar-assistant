@@ -300,7 +300,7 @@ def idempotency_key(key: str) -> str:
     return bare
 
 
-def carries_key(headers: list[dict[str, Any]], key: str) -> bool:
+def _carries_key(headers: list[dict[str, Any]], key: str) -> bool:
     """Whether a Gmail ``payload.headers`` list has X-Assistant-Key ``key``."""
     return any(
         str(header.get("name", "")).lower() == KEY_HEADER.lower()
@@ -434,7 +434,7 @@ def _map_error(exc: Exception, operation: str) -> PermanentError | TransientErro
 def _is_sent_with_key(message: dict[str, Any], key: str) -> bool:
     """Only mail this account sent counts: mail from outside may copy the header."""
     headers = message.get("payload", {}).get("headers", [])
-    return SYS_SENT in message.get("labelIds", []) and carries_key(headers, key)
+    return SYS_SENT in message.get("labelIds", []) and _carries_key(headers, key)
 
 
 def _sent_message(message: dict[str, Any]) -> SentMessage:

@@ -29,7 +29,6 @@ class PrimaryLabel(StrEnum):
 URGENT_LABEL = "URGENT"
 FINANCE_LABEL = "Finance"
 NEEDS_REVIEW_LABEL = "NeedsReview"
-APPROVAL_LABEL = "AssistantApproval"
 
 # Gmail system labels, passed through by name.
 SYS_INBOX = "INBOX"
