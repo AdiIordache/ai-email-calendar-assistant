@@ -46,7 +46,7 @@ def cli() -> ModuleType:
 
 @pytest.fixture
 def scratch() -> Iterator[Path]:
-    path = Path(__file__).resolve().parent / f".scratch-qa-{uuid.uuid4().hex[:8]}"
+    path = Path(__file__).resolve().parent / f".scratch-test-{uuid.uuid4().hex[:8]}"
     path.mkdir()
     try:
         yield path

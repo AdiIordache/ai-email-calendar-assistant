@@ -16,9 +16,9 @@ from assistant.google.gmail import GmailAdapter
 from assistant.ports import EndpointUnavailableError, TransientError
 from tests.unit.google.test_gmail import RecordingParser
 
-REFRESH_TOKEN = "qa-refresh-token-value"
-CLIENT_SECRET = "qa-client-secret-value"
-ACCESS_TOKEN = "qa-access-token-value"
+REFRESH_TOKEN = "test-refresh-token-value"
+CLIENT_SECRET = "test-client-secret-value"
+ACCESS_TOKEN = "test-access-token-value"
 
 
 def _client(responses: list[tuple[dict[str, str], str]]) -> tuple[GmailAdapter, HttpMockSequence]:
@@ -27,7 +27,7 @@ def _client(responses: list[tuple[dict[str, str], str]]) -> tuple[GmailAdapter, 
         token=ACCESS_TOKEN,
         refresh_token=REFRESH_TOKEN,
         token_uri="https://oauth2.googleapis.com/token",
-        client_id="qa-client-id",
+        client_id="test-client-id",
         client_secret=CLIENT_SECRET,
     )
     http = HttpMockSequence(responses)
@@ -38,7 +38,7 @@ def _client(responses: list[tuple[dict[str, str], str]]) -> tuple[GmailAdapter, 
 
 def _secret_free(error: BaseException) -> None:
     chain = f"{error!s} {error!r} {error.__cause__!s} {error.__cause__!r}"
-    for secret in (REFRESH_TOKEN, CLIENT_SECRET, ACCESS_TOKEN, "qa-new-access-token"):
+    for secret in (REFRESH_TOKEN, CLIENT_SECRET, ACCESS_TOKEN, "test-new-access-token"):
         assert secret not in chain
 
 
@@ -69,7 +69,7 @@ async def test_a_daily_quota_through_the_real_client_makes_the_endpoint_unavaila
 async def test_a_401_after_refreshing_makes_the_endpoint_unavailable_without_secrets() -> None:
     token = (
         {"status": "200"},
-        json.dumps({"access_token": "qa-new-access-token", "expires_in": 3600}),
+        json.dumps({"access_token": "test-new-access-token", "expires_in": 3600}),
     )
     unauthorized = _api_error(401, "authError")
     adapter, http = _client([unauthorized, token, unauthorized, token, unauthorized])

@@ -89,7 +89,7 @@ class Office:
         answers["URGENT"] = make_classification(primary_label="TASK", urgent=True)
         self.llm = LabelLLM(answers)
         self.shared = Shared(gmail=self.gmail, calendar=self.calendar, llm=self.llm)
-        self.queue = f"qa-{uuid.uuid4()}"
+        self.queue = f"test-{uuid.uuid4()}"
         self.port = 0
         self.processes: list[Process] = []
 

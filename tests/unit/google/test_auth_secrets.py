@@ -44,9 +44,9 @@ def test_running_the_module_without_configuration_fails_cleanly() -> None:
 @pytest.mark.parametrize("missing", ["google_client_id", "google_refresh_token"])
 def test_a_missing_variable_error_never_contains_the_secrets_that_are_set(missing: str) -> None:
     values = {
-        "google_client_id": "qa-client-id",
-        "google_client_secret": "qa-client-secret-value",
-        "google_refresh_token": "qa-refresh-token-value",
+        "google_client_id": "test-client-id",
+        "google_client_secret": "test-client-secret-value",
+        "google_refresh_token": "test-refresh-token-value",
     } | {missing: ""}
     settings = Settings(_env_file=None, **values)  # type: ignore[call-arg]
 
@@ -54,5 +54,5 @@ def test_a_missing_variable_error_never_contains_the_secrets_that_are_set(missin
         auth.build_credentials(settings)
 
     text = f"{caught.value!s} {caught.value!r}"
-    assert "qa-client-secret-value" not in text
-    assert "qa-refresh-token-value" not in text
+    assert "test-client-secret-value" not in text
+    assert "test-refresh-token-value" not in text

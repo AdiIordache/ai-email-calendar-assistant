@@ -461,10 +461,10 @@ async def test_a_revoked_refresh_token_through_the_real_client_is_unavailable_an
 ):
     credentials = Credentials(  # type: ignore[no-untyped-call]
         token=None,
-        refresh_token="qa-refresh-token-value",
+        refresh_token="test-refresh-token-value",
         token_uri="https://oauth2.googleapis.com/token",
-        client_id="qa-client-id",
-        client_secret="qa-client-secret-value",
+        client_id="test-client-id",
+        client_secret="test-client-secret-value",
     )
     token_error = {"error": "invalid_grant", "error_description": "Token has been revoked."}
     http = HttpMockSequence([({"status": "400"}, json.dumps(token_error))])
@@ -477,8 +477,8 @@ async def test_a_revoked_refresh_token_through_the_real_client_is_unavailable_an
 
     assert "make auth" in str(caught.value)
     chain = f"{caught.value!s} {caught.value!r} {caught.value.__cause__!s}"
-    assert "qa-refresh-token-value" not in chain
-    assert "qa-client-secret-value" not in chain
+    assert "test-refresh-token-value" not in chain
+    assert "test-client-secret-value" not in chain
     [(token_uri, method, _, _)] = http.request_sequence
     assert (token_uri, method) == ("https://oauth2.googleapis.com/token", "POST")
 
