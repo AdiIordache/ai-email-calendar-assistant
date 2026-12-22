@@ -1,16 +1,22 @@
-"""The short reason for an endpoint error, from the errors the real adapters raise."""
+"""Why a circuit is open after an endpoint error, as it is stored and shown: from the answer of the
+provider, through the real adapters, to the text."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
+import httplib2
 import pytest
 from google.auth.exceptions import RefreshError
+from googleapiclient.errors import HttpError
 
-from assistant.google import calendar, gmail
+from assistant.google.errors import port_error
 from assistant.llm.errors import BILLING, QUOTA, status_error
 from assistant.ports import EndpointUnavailableError
 from assistant.resilience import endpoint_problem
+
+SECRET = "words of the provider"
 
 
 @pytest.mark.parametrize(
@@ -21,23 +27,49 @@ from assistant.resilience import endpoint_problem
         (400, BILLING, "endpoint unavailable: billing"),
         (403, None, "endpoint unavailable: access denied"),
         (404, None, "endpoint unavailable: model or deployment not found"),
+        (400, QUOTA, "endpoint unavailable: quota exhausted"),
         (429, QUOTA, "endpoint unavailable: quota exhausted"),
     ],
 )
-def test_the_model_adapters_errors(status: int, problem: str | None, expected: str) -> None:
-    error = status_error("openai", status, "text of the email", {}, problem=problem)
+def test_a_model_provider_that_needs_a_person(status: int, problem: Any, expected: str) -> None:
+    error = status_error("openai", status, SECRET, {}, problem=problem)
 
     assert isinstance(error, EndpointUnavailableError)
     assert endpoint_problem(error) == expected
 
 
-@pytest.mark.parametrize("map_error", [gmail._map_error, None])
-def test_a_refused_google_sign_in(map_error: Any) -> None:
-    refused = RefreshError("invalid_grant: revoked", {"error": "invalid_grant"})
-    error = map_error(refused, "send") if map_error else calendar._map_error("list", refused)
+def _answer(status: int, reason: str | None = None) -> HttpError:
+    error: dict[str, Any] = {"code": status, "message": SECRET}
+    if reason:
+        error["errors"] = [{"reason": reason}]
+    return HttpError(httplib2.Response({"status": status}), json.dumps({"error": error}).encode())
+
+
+@pytest.mark.parametrize("quote", [True, False], ids=["gmail", "calendar"])
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (_answer(401), "endpoint unavailable: authentication"),
+        (_answer(401, "authError"), "endpoint unavailable: authentication"),
+        (_answer(403, "dailyLimitExceeded"), "endpoint unavailable: quota exhausted"),
+        (_answer(403, "quotaExceeded"), "endpoint unavailable: quota exhausted"),
+        (_answer(429, "quotaExceeded"), "endpoint unavailable: quota exhausted"),
+        (
+            RefreshError("invalid_grant: revoked", {"error": "invalid_grant"}),
+            "endpoint unavailable: authentication",
+        ),
+        (
+            RefreshError("invalid_client: " + SECRET, {"error": "invalid_client"}),
+            "endpoint unavailable: authentication",
+        ),
+        (RefreshError(SECRET), "endpoint unavailable: authentication"),
+    ],
+)
+def test_a_google_api_that_needs_a_person(answer: Exception, expected: str, quote: bool) -> None:
+    error = port_error(answer, "Gmail messages.send", quote=quote)
 
     assert isinstance(error, EndpointUnavailableError)
-    assert endpoint_problem(error) == "endpoint unavailable: authentication"
+    assert endpoint_problem(error) == expected
 
 
 def test_other_text_is_never_repeated() -> None:
