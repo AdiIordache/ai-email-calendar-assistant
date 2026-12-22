@@ -27,7 +27,7 @@ from assistant.resilience import (
     MemoryBreakerStore,
     TransitionReason,
 )
-from tests.unit.pipeline.support import make_settings
+from tests.builders import make_settings
 from tests.workflow.test_deps import COMPLETE
 
 pytestmark = [pytest.mark.workflow, pytest.mark.asyncio(loop_scope="session")]

@@ -11,7 +11,7 @@ import pytest
 
 from assistant.domain.ids import new_approval_token
 from assistant.logging_setup import configure_logging, weak_secrets
-from tests.unit.pipeline.support import make_settings
+from tests.builders import make_settings
 
 from .test_logging_setup import Log, _restored_loggers, log
 

@@ -32,7 +32,7 @@ from assistant.resilience import (
     MemoryBreakerStore,
 )
 from assistant.workflows.activities import Activities
-from tests.unit.pipeline.support import RECEIVED_AT, make_classification, make_draft
+from tests.builders import RECEIVED_AT, make_classification, make_draft
 
 from .harness import Run, new_run, statuses
 from .support import SENDER, RoleLLM

@@ -18,7 +18,7 @@ from assistant.domain.models import (
 )
 from assistant.ports import PermanentError, TransientError
 from assistant.workflows.contracts import APPROVAL_SIGNAL
-from tests.unit.pipeline.support import (
+from tests.builders import (
     BERLIN_WINTER,
     RECEIVED_AT,
     make_classification,

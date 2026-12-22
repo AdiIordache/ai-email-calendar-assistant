@@ -16,7 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 from assistant import worker
-from assistant.workflows import activities, deps, poller
+from assistant.workflows import activities, deps, poller, side_effects
 
 _LENGTH = struct.Struct("!I")
 METHODS = {
@@ -98,7 +98,7 @@ def main() -> int:
         (worker, "POLL_SCHEDULE_ID", os.environ["TEMPORAL_TASK_QUEUE"]),
         (activities, "GOOGLE_CALL_TIMEOUT_SECONDS", 3),
         (activities, "_TIMEOUT_MARGIN_SECONDS", 1),
-        (activities, "RESEND_WAIT_SECONDS", 1.0),
+        (side_effects, "RESEND_WAIT_SECONDS", 1.0),
         (poller, "GOOGLE_CALL_TIMEOUT_SECONDS", 3),
         (deps, "GmailAdapter", lambda *_, **__: _remote("gmail", port)),
         (deps, "CalendarAdapter", lambda *_, **__: _remote("calendar", port)),

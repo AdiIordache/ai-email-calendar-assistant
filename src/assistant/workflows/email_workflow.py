@@ -24,7 +24,6 @@ from temporalio.exceptions import (
 with workflow.unsafe.imports_passed_through():
     from assistant.domain.approval import VERDICT_STATUS
     from assistant.domain.models import (
-        NEEDS_REVIEW_LABEL,
         Action,
         ActionRecord,
         ActionStatus,
@@ -39,17 +38,16 @@ with workflow.unsafe.imports_passed_through():
         APPROVED_TIME_TAKEN,
         OFFERED_TIME_TAKEN,
         REQUEST_WITHDRAWN,
+        AuditInput,
         Decided,
         Drafted,
         NoticeKind,
+        plan_needs_review,
     )
     from assistant.workflows.activities import (
-        MESSAGE_DELETED,
         Activities,
-        AuditInput,
         Fetched,
         RunOptions,
-        application_error,
     )
     from assistant.workflows.contracts import (
         APPROVAL_SIGNAL,
@@ -60,6 +58,7 @@ with workflow.unsafe.imports_passed_through():
         EmailWorkflowResult,
         EmailWorkflowStatus,
     )
+    from assistant.workflows.steps import MESSAGE_DELETED, application_error
 
 _NOT_REACHED = "not reached: an earlier step failed"
 # The step kept failing until its time or its attempts were used up; it was not refused.
@@ -73,7 +72,7 @@ class _StepFailed(Exception):
 
 @workflow.defn(name=EMAIL_WORKFLOW)
 class EmailWorkflow:
-    """One run per Gmail message; its id is ``contracts.email_workflow_id``."""
+    """One run per Gmail message; its id is ``ids.workflow_id``."""
 
     def __init__(self) -> None:
         self._message_id = ""
@@ -290,9 +289,7 @@ class EmailWorkflow:
 
     def _outcome(self, decided: Decided) -> Outcome:
         """Completed, unless the plan itself hands the message to the manager."""
-        labels = [label for action in decided.plan.actions for label in action.add_labels]
-        review = any(label.endswith(NEEDS_REVIEW_LABEL) for label in labels)
-        return Outcome.NEEDS_REVIEW if review else Outcome.COMPLETED
+        return Outcome.NEEDS_REVIEW if plan_needs_review(decided.plan) else Outcome.COMPLETED
 
     async def _end_deleted(self) -> Outcome:
         return await self._end(Outcome.COMPLETED, note=_DELETED_NOTE)

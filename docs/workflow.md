@@ -6,7 +6,9 @@ One Temporal workflow handles one Gmail message, from the fetch to the audit ent
 | File | Holds |
 |---|---|
 | `src/assistant/workflows/email_workflow.py` | the order of the steps, the wait for the manager, the endings |
-| `src/assistant/workflows/activities.py` | every read, model call and side effect, each guarded against repetition |
+| `src/assistant/workflows/activities.py` | the steps: every read, model call and side effect |
+| `src/assistant/workflows/side_effects.py` | labels and mail, guarded against repetition by the ledger |
+| `src/assistant/workflows/steps.py` | what surrounds every step: its log line, and its error as Temporal should treat it |
 | `src/assistant/workflows/deps.py` | the production dependencies: `async with build_deps(settings) as deps`, with optional callbacks for circuit changes and failovers |
 | `src/assistant/workflows/contracts.py` | names and payloads shared with the poller |
 
@@ -215,6 +217,9 @@ for automatic mail", "the approved time is no longer free", ...). The
 phrases are fixed in `assistant.pipeline`, never text from the mail or a provider. The dashboard shows
 them as "Held back because". It is empty when nothing was held back.
 
+When the guardrails changed the model's answer, the detail of the first action says so, for example
+"primary_label TASK -> SPAM: DMARC fail with a suspicious link" on `move_to_spam`.
+
 ## What an operator sees in the Temporal UI
 
 - **Waiting for the manager:** status Running, last events a completed `write_audit` and two
@@ -236,11 +241,12 @@ Each activity attempt logs one JSON line: `event`, `message_id`, `action`, `atte
 `duration_ms`, `outcome` (`ok` or the error type) and, on failure, `error`. It holds no text from
 the email.
 
-## The replay test
+## The replay tests
 
 Runs wait for days, so they meet new versions of the code. Temporal replays the history on the new
-code; if that issues other commands, the run is stuck. `tests/workflow/test_replay.py` replays a
-recorded run (a meeting request, a reminder, an approval) and fails on such a change.
+code; if that issues other commands, the run is stuck. `tests/workflow/test_replay.py` replays two
+recorded runs and fails on such a change: an email (a meeting request, a reminder, an approval) and a
+poll (one message started, one given up on).
 
 If it fails and the change was not meant to alter the steps, fix the change. If it was:
 
@@ -249,7 +255,7 @@ If it fails and the change was not meant to alter the steps, fix the change. If 
 2. Only then record a new history:
 
    ```sh
-   uv run python -m tests.workflow.record_history
+   uv run python -m tests.workflow.record_history email   # or: poll
    ```
 
 3. Commit the new file in `tests/workflow/histories/` together with the change.

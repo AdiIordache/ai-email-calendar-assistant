@@ -36,6 +36,21 @@ _NOTICE_TAG = "[assistant] urgent:"
 APPROVAL_TAG = "[assistant approval "
 
 
+@dataclass(frozen=True)
+class Manager:
+    """Who answers approval requests. ``is_inbox``: from the monitored inbox itself, which is
+    then what proves the sender."""
+
+    address: str
+    is_inbox: bool
+
+    def wrote(self, email: Email, signals: Signals) -> bool:
+        """Whether ``email`` is proven to come from the manager."""
+        return is_authentic_manager_reply(
+            email, signals, manager_address=self.address, manager_is_inbox=self.is_inbox
+        )
+
+
 class IgnoreReason(StrEnum):
     """Why a message is no new email and no answer; counted in the ``poll_completed`` log line."""
 
@@ -106,8 +121,7 @@ def route(
     email: Email,
     signals: Signals,
     *,
-    manager_address: str,
-    manager_is_inbox: bool,
+    manager: Manager,
     pending: ApprovalRequest | None,
     in_notice_thread: bool = False,
 ) -> Route:
@@ -118,37 +132,25 @@ def route(
     if not_incoming is not None:
         return Ignore(not_incoming)
     if pending is not None:
-        return _answer(
-            email,
-            signals,
-            pending,
-            manager_address=manager_address,
-            manager_is_inbox=manager_is_inbox,
-        )
+        return _answer(email, signals, pending, manager)
     if SYS_INBOX not in email.label_ids:
         spam = SYS_SPAM in email.label_ids
         return Ignore(IgnoreReason.FILED_AS_SPAM if spam else IgnoreReason.NOT_IN_INBOX)
     # The answer quotes the subject, so it would be urgent again and cause the next notice: a
     # machine that answers every mail, or a bounce, would keep that going for ever.
-    if in_notice_thread or _answers_a_notice(
-        email, signals, manager_address=manager_address, manager_is_inbox=manager_is_inbox
-    ):
+    if in_notice_thread or _answers_a_notice(email, signals, manager):
         return Ignore(IgnoreReason.ANSWER_TO_NOTICE)
     return NewEmail()
 
 
-def _answers_a_notice(
-    email: Email, signals: Signals, *, manager_address: str, manager_is_inbox: bool
-) -> bool:
+def _answers_a_notice(email: Email, signals: Signals, manager: Manager) -> bool:
     """Whether the manager's mail system answered the assistant in a new thread. Only for
     proven manager mail: the subject alone would let anyone hide an email. A clear verdict that
     belongs to no known request stays a new email that somebody sees."""
     subject = email.subject.casefold()
     if _NOTICE_TAG not in subject and APPROVAL_TAG not in subject:
         return False
-    if not is_authentic_manager_reply(
-        email, signals, manager_address=manager_address, manager_is_inbox=manager_is_inbox
-    ):
+    if not manager.wrote(email, signals):
         return False
     verdict = parse_verdict(strip_quoted_reply(email.body_text))
     return _NOTICE_TAG in subject or verdict is ApprovalVerdict.UNCLEAR
@@ -174,19 +176,10 @@ def not_incoming_reason(email: Email) -> IgnoreReason | None:
     return None
 
 
-def _answer(
-    email: Email,
-    signals: Signals,
-    request: ApprovalRequest,
-    *,
-    manager_address: str,
-    manager_is_inbox: bool,
-) -> Route:
+def _answer(email: Email, signals: Signals, request: ApprovalRequest, manager: Manager) -> Route:
     """What a message about ``request`` is, once both proofs were checked: never a new email."""
-    if not is_authentic_manager_reply(
-        email, signals, manager_address=manager_address, manager_is_inbox=manager_is_inbox
-    ):
-        claims_manager = email.from_address.strip().lower() == manager_address.strip().lower()
+    if not manager.wrote(email, signals):
+        claims_manager = email.from_address.strip().lower() == manager.address.strip().lower()
         return Ignore(
             IgnoreReason.UNVERIFIED_SENDER if claims_manager else IgnoreReason.WRONG_SENDER
         )

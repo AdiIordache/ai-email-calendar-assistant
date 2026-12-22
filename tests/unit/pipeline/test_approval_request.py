@@ -31,9 +31,7 @@ from assistant.pipeline import (
     decide,
 )
 from assistant.ports import PermanentError
-
-from .support import (
-    CountingCalendar,
+from tests.builders import (
     make_classification,
     make_draft,
     make_email,
@@ -43,6 +41,8 @@ from .support import (
     proposed,
     usage,
 )
+
+from .support import CountingCalendar
 
 BERLIN = ZoneInfo("Europe/Berlin")
 SETTINGS = make_settings()

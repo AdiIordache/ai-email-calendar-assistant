@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 from temporalio.testing import WorkflowEnvironment
 
+from assistant.domain.ids import workflow_id
 from assistant.domain.models import Email
 from assistant.ports import TransientError
-from assistant.workflows.contracts import email_workflow_id
 
 from .harness import new_inbox, started_inbox
 from .test_poll_new_mail import task_llm
@@ -85,7 +85,7 @@ async def test_a_start_repeated_after_a_crash_does_not_run_a_finished_email_agai
     async with inbox.worker():
         await inbox.poll()
         await inbox.finished(message_id)
-        handle = temporal.client.get_workflow_handle(email_workflow_id(message_id))
+        handle = temporal.client.get_workflow_handle(workflow_id(message_id))
         first = (await handle.describe()).run_id
         del inbox.store._ledger[f"{message_id}:route"]  # type: ignore[attr-defined]
         inbox.store._cursor = cursor  # type: ignore[attr-defined]

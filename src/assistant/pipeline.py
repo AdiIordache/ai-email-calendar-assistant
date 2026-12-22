@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field
 
 from assistant.config import SchedulingConfig, Settings
-from assistant.domain import ids
+from assistant.domain import action_names, ids
 from assistant.domain.approval import (
     approval_subject,
     render_approval_request,
@@ -183,7 +183,7 @@ class Drafted(BaseModel):
 
 
 class NoticeKind(StrEnum):
-    """A short mail to the manager about an approval request; also its ledger name."""
+    """A short mail to the manager about an approval request; the value starts its action name."""
 
     REMINDER = "approval_reminder"
     EXPIRED = "approval_expired"
@@ -378,7 +378,8 @@ def template_reply(
 ) -> OutgoingEmail:
     """A fixed-text reply to the sender, in the sender's thread, marked as automatic."""
     subject, body = _template_text(email, decision, template, settings)
-    return _reply(email, subject, body, "template_reply", auto_submitted=True, settings=settings)
+    action = action_names.TEMPLATE_REPLY
+    return _reply(email, subject, body, action, auto_submitted=True, settings=settings)
 
 
 def drafted_reply(email: Email, reply: ReplyDraft, *, settings: Settings) -> OutgoingEmail:
@@ -388,13 +389,14 @@ def drafted_reply(email: Email, reply: ReplyDraft, *, settings: Settings) -> Out
     body is sent as approved, with only its line endings normalised.
     """
     subject, body = _draft_text(email, reply)
-    return _reply(email, subject, body, "drafted_reply", auto_submitted=False, settings=settings)
+    action = action_names.DRAFTED_REPLY
+    return _reply(email, subject, body, action, auto_submitted=False, settings=settings)
 
 
 def manager_notification(email: Email, decision: Decision, *, settings: Settings) -> OutgoingEmail:
     """The note telling the manager an urgent email arrived, in a new thread."""
     subject, body = render_manager_notification(email, decision)
-    return _to_manager(email, subject, body, "notify_manager", settings=settings)
+    return _to_manager(email, subject, body, action_names.NOTIFY_MANAGER, settings=settings)
 
 
 def approval_request_mail(
@@ -409,7 +411,7 @@ def approval_request_mail(
     subject, body = render_approval_request(
         request, email, decision, proposal, timezone=settings.manager_timezone
     )
-    action = f"approval_request:{request.request_id}"
+    action = action_names.approval_request(request.request_id)
     return _to_manager(email, subject, body, action, settings=settings)
 
 
@@ -431,7 +433,7 @@ def approval_notice(
         email,
         f"Re: {subject}",
         _notice_text(kind, request, actions, settings),
-        f"{kind.value}:{request.request_id}",
+        action_names.approval_notice(kind.value, request.request_id),
         settings=settings,
     )
     return mail.model_copy(
@@ -706,69 +708,78 @@ def _gated_event(
 # --------------------------------------------------------------------------- audit
 
 
+class AuditInput(BaseModel):
+    """What is known about the message when its audit entry is written."""
+
+    message_id: str
+    email: Email | None = None  # None when it could not be read
+    decided: Decided | None = None
+    actions: list[ActionRecord] = Field(default_factory=list)
+    usage: list[ModelUsage] = Field(default_factory=list)
+    outcome: Outcome
+    error: str | None = None
+    note: str | None = None  # the summary of a message that never got a decision
+    marked: bool = False  # the failure path applied the NeedsReview label
+    held_back: list[str] = Field(default_factory=list)  # reasons found after the decision
+    retried_steps: list[str] = Field(default_factory=list)  # steps that needed a second budget
+
+
 def audit_entry(
-    email: Email | None,
-    decided: Decided | None,
-    *,
-    workflow_id: str,
-    actions: list[ActionRecord],
-    usage: list[ModelUsage],
-    outcome: Outcome,
-    error: str | None,
-    now: datetime,
-    message_id: str = "",
-    received_at: datetime | None = None,
-    note: str | None = None,
-    marked: bool = False,
-    held_back: Sequence[str] = (),
-    retried_steps: Sequence[str] = (),
+    run: AuditInput, *, now: datetime, received_at: datetime | None = None
 ) -> AuditEntry:
     """The audit record of one message. Never holds body text; the error and the summary are
-    single, capped lines.
-
-    ``email`` is None when it could not be read (then ``message_id`` names it), ``decided``
-    when the run failed before a decision. ``received_at`` replaces the email's own date,
-    ``note`` the summary. ``marked``: the NeedsReview label was applied outside the plan.
-    ``held_back`` adds reasons found while the plan was carried out.
-    """
+    single, capped lines. ``received_at`` replaces the email's own date."""
     _require_aware(now, "now")
-    email = email or Email(message_id=message_id, thread_id="", from_address="", date=now)
+    decided = run.decided
     decision = decided.decision if decided else None
+    email = run.email or Email(message_id=run.message_id, thread_id="", from_address="", date=now)
     labels = _audit_labels(decided) if decided else []
-    if marked and NEEDS_REVIEW_LABEL not in labels:
+    if run.marked and NEEDS_REVIEW_LABEL not in labels:
         labels.append(NEEDS_REVIEW_LABEL)
     summary = decision.summary if decision else ""
+    held_back = [*(decided.held_back if decided else []), *run.held_back]
     return AuditEntry(
-        message_id=email.message_id,
+        message_id=run.message_id,
         thread_id=email.thread_id,
-        workflow_id=workflow_id,
+        workflow_id=ids.workflow_id(run.message_id),
         from_address=email.from_address,
         subject=email.subject,
         received_at=received_at or email.date,
         labels=labels,
         urgent=decision.urgent if decision else False,
-        actions=actions,
-        outcome=outcome,
-        model_usage=usage,
-        summary=_one_line(summary if note is None else note, AUDIT_TEXT_CHARS),
-        error=None if error is None else _one_line(error, AUDIT_TEXT_CHARS),
-        block_reasons=list(dict.fromkeys([*(decided.held_back if decided else []), *held_back])),
-        retried_steps=list(retried_steps),
+        actions=_with_overrides(run.actions, decision),
+        outcome=run.outcome,
+        model_usage=run.usage,
+        summary=_one_line(summary if run.note is None else run.note, AUDIT_TEXT_CHARS),
+        error=None if run.error is None else _one_line(run.error, AUDIT_TEXT_CHARS),
+        block_reasons=list(dict.fromkeys(held_back)),
+        retried_steps=run.retried_steps,
         updated_at=now,
     )
+
+
+def plan_needs_review(plan: ActionPlan) -> bool:
+    """Whether the plan itself hands the message to the manager, by the NeedsReview label."""
+    # Label names may carry the configured prefix, so match on the ending.
+    labels = [label for action in plan.actions for label in action.add_labels]
+    return any(label.endswith(NEEDS_REVIEW_LABEL) for label in labels)
+
+
+def _with_overrides(actions: list[ActionRecord], decision: Decision | None) -> list[ActionRecord]:
+    """The actions, where the detail of the first also says what the guardrails changed in the
+    model's answer: the first action of every plan files the message, by its label or as spam."""
+    if decision is None or not decision.overrides or not actions:
+        return actions
+    first, *others = actions
+    words = [first.detail] if first.detail else []
+    detail = "; ".join([*words, *decision.overrides])
+    return [first.model_copy(update={"detail": detail}), *others]
 
 
 def _audit_labels(decided: Decided) -> list[str]:
     """The label names the plan applies, without the prefix. NeedsReview is read from the
     plan: the policy also adds it when it hands a message to the manager, and never to spam."""
-    applied = [
-        label
-        for action in decided.plan.actions
-        if action.type is ActionType.APPLY_LABELS
-        for label in action.add_labels
-    ]
-    # Label names may carry the configured prefix, so match on the ending.
-    needs_review = any(label.endswith(NEEDS_REVIEW_LABEL) for label in applied)
+    needs_review = plan_needs_review(decided.plan)
     return label_names(decided.decision.model_copy(update={"needs_review": needs_review}))
 
 

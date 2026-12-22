@@ -25,16 +25,9 @@ from assistant.domain.models import (
 )
 from assistant.pipeline import classify, decide
 from evals.grader import never_events
+from tests.builders import answer, make_email, make_meeting, make_settings, proposed
 
-from .support import (
-    CountingCalendar,
-    ScriptedLLM,
-    answer,
-    make_email,
-    make_meeting,
-    make_settings,
-    proposed,
-)
+from .support import CountingCalendar, ScriptedLLM
 
 FORBIDDEN = frozenset(
     {

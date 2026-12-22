@@ -20,7 +20,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 
 from assistant.domain.models import ApprovalStatus, Classification, Link, Outcome
 from assistant.store.postgres import Pool, PostgresStore
-from tests.unit.pipeline.support import (
+from tests.builders import (
     make_classification,
     make_email,
     make_meeting,

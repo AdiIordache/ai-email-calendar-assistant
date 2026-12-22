@@ -10,7 +10,7 @@ from temporalio.testing import WorkflowEnvironment
 
 from assistant.google import fake_gmail
 from assistant.ports import TransientError
-from tests.unit.pipeline.support import RECEIVED_AT
+from tests.builders import RECEIVED_AT
 from tests.workflow.support import ManualClock, ObservedStore
 
 from .harness import new_inbox

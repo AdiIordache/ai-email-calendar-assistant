@@ -20,7 +20,7 @@ from assistant.ports import (
     TransientError,
 )
 from assistant.resilience import CircuitOpenError
-from tests.unit.pipeline.support import (
+from tests.builders import (
     make_classification,
     make_draft,
     make_email,

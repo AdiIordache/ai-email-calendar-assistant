@@ -48,6 +48,8 @@ MAY_IMPORT: dict[str, set[str]] = {
     "workflows": set(),  # a new module here needs a row of its own
     "workflows.contracts": {"domain"},
     "workflows.routing": {"domain", "mail", "ports"},
+    "workflows.steps": {"config", "ports", "resilience"},
+    "workflows.side_effects": {"domain", "ports"},
     "workflows.activities": {
         "config",
         "domain",
@@ -56,12 +58,15 @@ MAY_IMPORT: dict[str, set[str]] = {
         "ports",
         "resilience",
         "store.rules",
+        "workflows.side_effects",
+        "workflows.steps",
     },
     "workflows.email_workflow": {
         "domain",
         "pipeline",
         "workflows.activities",
         "workflows.contracts",
+        "workflows.steps",
     },
     "workflows.poller": {
         "domain",
@@ -71,6 +76,8 @@ MAY_IMPORT: dict[str, set[str]] = {
         "workflows.activities",
         "workflows.contracts",
         "workflows.routing",
+        "workflows.side_effects",
+        "workflows.steps",
     },
     # The dashboard reads the store and the breaker states: no Google, no model, no Temporal.
     "dashboard": {"breakers", "config", "dashboard", "domain", "ports", "store.rules"},

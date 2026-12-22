@@ -30,7 +30,7 @@ from assistant.store.memory import MemoryStore
 from assistant.store.postgres import PostgresStore
 from assistant.workflows.activities import Activities
 from assistant.workflows.deps import Deps
-from tests.unit.pipeline.support import RECEIVED_AT, answer, make_email, make_settings
+from tests.builders import RECEIVED_AT, answer, make_email, make_settings
 
 OWN = "assistant@northwind.example"
 MANAGER = "dana.weber@northwind.example"

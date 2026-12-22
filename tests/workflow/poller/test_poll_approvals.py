@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from temporalio.testing import WorkflowEnvironment
 
+from assistant.domain.ids import workflow_id
 from assistant.domain.models import (
     ActionStatus,
     ActionType,
@@ -18,7 +19,6 @@ from assistant.domain.models import (
     OutgoingEmail,
 )
 from assistant.ports import TransientError
-from assistant.workflows.contracts import email_workflow_id
 from assistant.workflows.poller import MAX_CLARIFICATIONS
 from tests.workflow.harness import statuses
 from tests.workflow.support import MANAGER, OWN, SENDER, dmarc_pass
@@ -173,7 +173,7 @@ async def test_an_answer_after_the_expiry_is_late(temporal: WorkflowEnvironment)
 async def test_an_answer_to_a_run_that_is_gone_is_late(temporal: WorkflowEnvironment) -> None:
     """The store still says pending, but nobody waits: an operator ended the run."""
     async with asked_inbox(temporal) as (inbox, message_id):
-        await temporal.client.get_workflow_handle(email_workflow_id(message_id)).terminate()
+        await temporal.client.get_workflow_handle(workflow_id(message_id)).terminate()
         await inbox.manager_replies("APPROVE")
         summary = await inbox.poll()
 

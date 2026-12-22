@@ -21,7 +21,7 @@ from assistant.resilience import BreakerPolicy, CircuitBreaker, GuardedLLM, Memo
 from assistant.store.memory import MemoryStore
 from assistant.workflows.activities import Activities
 from assistant.workflows.email_workflow import EmailWorkflow
-from tests.unit.pipeline.support import make_classification, make_draft, make_meeting, proposed
+from tests.builders import make_classification, make_draft, make_meeting, proposed
 
 from .harness import Run, new_run
 from .support import MANAGER, SENDER, RoleLLM, World

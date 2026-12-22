@@ -6,7 +6,7 @@ import pytest
 from temporalio.testing import WorkflowEnvironment
 
 from assistant.domain.models import ActionStatus, ActionType, Outcome, PrimaryLabel
-from tests.unit.pipeline.support import make_classification
+from tests.builders import make_classification
 
 from .harness import LabelLLM, started_inbox
 from .test_poll_new_mail import task_llm

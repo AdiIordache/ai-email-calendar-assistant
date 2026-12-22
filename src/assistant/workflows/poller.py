@@ -24,7 +24,6 @@ from temporalio import activity, workflow
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import (
     ActivityError,
-    ApplicationError,
     WorkflowAlreadyStartedError,
     is_cancelled_exception,
 )
@@ -32,10 +31,9 @@ from temporalio.service import RPCError, RPCStatusCode
 
 with workflow.unsafe.imports_passed_through():
     from assistant import pipeline
-    from assistant.domain import ids
+    from assistant.domain import action_names, ids
     from assistant.domain.approval import (
         contains_token,
-        is_authentic_manager_reply,
         parse_verdict,
     )
     from assistant.domain.models import (
@@ -68,7 +66,6 @@ with workflow.unsafe.imports_passed_through():
     from assistant.workflows.activities import (
         Activities,
         RunOptions,
-        application_error,
         storable_time,
     )
     from assistant.workflows.contracts import (
@@ -77,7 +74,6 @@ with workflow.unsafe.imports_passed_through():
         POLL_WORKFLOW,
         ApprovalDecision,
         EmailWorkflowInput,
-        email_workflow_id,
     )
     from assistant.workflows.routing import (
         APPROVAL_TAG,
@@ -87,10 +83,19 @@ with workflow.unsafe.imports_passed_through():
         ApprovalReplyUnclear,
         Ignore,
         IgnoreReason,
+        Manager,
         NewEmail,
         decided_by,
         not_incoming_reason,
         route,
+    )
+    from assistant.workflows.side_effects import SideEffects
+    from assistant.workflows.steps import (
+        CIRCUIT_OPEN,
+        ENDPOINT_UNAVAILABLE,
+        TRANSIENT,
+        Steps,
+        application_error,
     )
 
 if TYPE_CHECKING:
@@ -104,8 +109,6 @@ MAX_CLARIFICATIONS = 3  # questions to the manager per approval request
 BUG_ATTEMPTS = 5  # attempts at a message that fails with an unexpected exception
 MAX_STOPS = 10  # runs one message may end early, or miss, before it is given up on
 ROUTE_BUDGET = timedelta(minutes=2)  # of one message in one run: the others are waiting
-# The error types Activities gives a refused call, a rejected sign-in and a passing failure.
-_CIRCUIT_OPEN, _ENDPOINT, _TRANSIENT = "CircuitOpen", "EndpointUnavailable", "Transient"
 _RECENT_REQUESTS = 100  # how many of the newest approval requests are searched for a token
 
 
@@ -166,15 +169,20 @@ class PollSummary(BaseModel):
 # --------------------------------------------------------------------------- activities
 
 
-class PollerActivities(Activities):
-    """The activities of a poll. They share the steps, the error mapping and the send ledger
-    of the email activities; ``all()`` is only what the poll adds to those."""
+class PollerActivities:
+    """The activities of a poll, beside those of the emails it starts. Register ``all()``."""
 
     def __init__(self, deps: Deps, *, on_poll: Callable[[PollSummary], None] | None = None) -> None:
-        super().__init__(deps)
+        self._deps = deps
+        self._settings = deps.settings
+        self._manager = Manager(deps.settings.manager_address, deps.settings.manager_is_inbox)
+        # A bug is not retried for the whole budget: the messages behind this one are waiting.
+        self._steps = Steps(deps.settings, deps.jitter, bug_attempts=BUG_ATTEMPTS)
+        self._effects = SideEffects(deps.store, deps.gmail)
         self._on_poll = on_poll
 
     def all(self) -> list[Callable[..., Any]]:
+        """For the worker. ``PollInboxWorkflow`` also uses ``Activities.load_options``."""
         return [
             self.list_new,
             self.route_message,
@@ -191,7 +199,7 @@ class PollerActivities(Activities):
         A batch that did not fit is listed again by the next run, from the same cursor: Gmail
         has no cursor for "up to this message".
         """
-        async with self._step("list_new") as fields:
+        async with self._steps.attempt("list_new") as fields:
             store = self._deps.store
             cursor = await store.get_cursor()
             new = await self._new_messages(cursor)
@@ -210,7 +218,7 @@ class PollerActivities(Activities):
     @activity.defn
     async def route_message(self, message_id: str) -> Routed:
         """Decide what the message is and act on it; every action may safely run twice."""
-        async with self._step("route_message", message_id) as fields:
+        async with self._steps.attempt("route_message", message_id) as fields:
             key = _route_key(message_id)
             entry = await self._deps.store.ledger_begin(key, "route")
             if entry.state is LedgerState.DONE:
@@ -224,9 +232,9 @@ class PollerActivities(Activities):
     async def give_up_on(self, message_id: str) -> bool:
         """Whether this message ended too many runs. Counted in the ledger, so that one
         message Gmail cannot serve does not stop every run at the same place for ever."""
-        async with self._step("give_up_on", message_id):
+        async with self._steps.attempt("give_up_on", message_id):
             for number in range(1, MAX_STOPS + 1):
-                key = ids.ledger_key(message_id, f"route_stopped:{number}")
+                key = ids.ledger_key(message_id, action_names.route_stopped(number))
                 stop = await self._deps.store.ledger_begin(key, "stop")
                 if stop.state is LedgerState.NEW:
                     return False
@@ -236,7 +244,7 @@ class PollerActivities(Activities):
     async def record_failure(self, message_id: str, reason: str) -> None:
         """Hand a message that cannot be routed to the manager: the NeedsReview label, best
         effort, and an audit entry. The message then counts as routed."""
-        async with self._step("record_failure", message_id):
+        async with self._steps.attempt("record_failure", message_id):
             try:
                 if await self._deps.store.get_audit(message_id) is None:
                     await self._record_failure(message_id, reason)
@@ -249,7 +257,7 @@ class PollerActivities(Activities):
     @activity.defn
     async def save_cursor(self, cursor: str) -> None:
         """Move the cursor: everything before it was routed."""
-        async with self._step("save_cursor"):
+        async with self._steps.attempt("save_cursor"):
             await self._deps.store.set_cursor(cursor)
 
     @activity.defn
@@ -325,8 +333,7 @@ class PollerActivities(Activities):
         result = route(
             email,
             signals,
-            manager_address=settings.manager_address,
-            manager_is_inbox=settings.manager_is_inbox,
+            manager=self._manager,
             pending=request,
             in_notice_thread=request is None and await self._in_notice_thread(email),
         )
@@ -378,13 +385,8 @@ class PollerActivities(Activities):
     async def _request_by_token(self, email: Email, signals: Signals) -> ApprovalRequest | None:
         """The one request whose token this mail of the manager carries, for a clear verdict
         only: a forwarded request, or a question about it, is no answer."""
-        settings, store = self._settings, self._deps.store
-        if not is_authentic_manager_reply(
-            email,
-            signals,
-            manager_address=settings.manager_address,
-            manager_is_inbox=settings.manager_is_inbox,
-        ):
+        store = self._deps.store
+        if not self._manager.wrote(email, signals):
             return None
         if parse_verdict(strip_quoted_reply(email.body_text)) is ApprovalVerdict.UNCLEAR:
             return None
@@ -430,7 +432,7 @@ class PollerActivities(Activities):
             await activity.client().start_workflow(
                 EMAIL_WORKFLOW,
                 EmailWorkflowInput(message_id=message_id),
-                id=email_workflow_id(message_id),
+                id=ids.workflow_id(message_id),
                 task_queue=activity.info().task_queue,
                 id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                 id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
@@ -472,14 +474,15 @@ class PollerActivities(Activities):
             "Reply with only APPROVE or only REJECT on the first line.",
             f"The request expires on {expires:%Y-%m-%d %H:%M %Z}.",
         ]
-        await self._answer(request, reply, f"clarification:{number}", lines)
+        action = action_names.approval_clarification(number, request.request_id)
+        await self._answer(request, reply, action, lines)
 
     async def _clarification_number(self, request: ApprovalRequest, reply: Email) -> int | None:
         """Which question this reply gets: the one it already has, else the next free one,
         else None. Each number is a ledger row holding the reply it belongs to."""
         store = self._deps.store
         for number in range(1, MAX_CLARIFICATIONS + 1):
-            action = f"approval_clarification_for:{request.request_id}:{number}"
+            action = action_names.approval_clarification_for(request.request_id, number)
             key = ids.ledger_key(request.message_id, action)
             await store.ledger_begin(key, "clarification")
             await store.ledger_complete(key, {"reply": reply.message_id})  # the first one stays
@@ -496,13 +499,13 @@ class PollerActivities(Activities):
             "Your answer changed nothing. If something still has to be done, "
             "please handle the email yourself.",
         ]
-        await self._answer(request, reply, "late", lines)
+        action = action_names.approval_late(request.request_id)
+        await self._answer(request, reply, action, lines)
 
     async def _answer(
-        self, request: ApprovalRequest, reply: Email, name: str, lines: list[str]
+        self, request: ApprovalRequest, reply: Email, action: str, lines: list[str]
     ) -> None:
         """A short mail in the approval thread, where an answer to it is recognised."""
-        action = f"approval_{name}:{request.request_id}"
         _, _, domain = self._settings.gmail_address.rpartition("@")
         parent = reply.rfc822_message_id
         subject = single_line(reply.subject)
@@ -516,7 +519,7 @@ class PollerActivities(Activities):
             references=[parent] if parent else [],
             auto_submitted=True,
         )
-        await self._send_once(request.message_id, action, mail)
+        await self._effects.send(request.message_id, action, mail)
 
     # ----------------------------------------------------------------- bookkeeping
 
@@ -544,54 +547,39 @@ class PollerActivities(Activities):
             status=ActionStatus.SKIPPED,
             detail=pipeline.FILED_BY_GMAIL,
         )
-        entry = pipeline.audit_entry(
-            pipeline.trim_email(email),
-            None,
-            workflow_id="",  # it had no run
+        run = pipeline.AuditInput(
+            message_id=email.message_id,
+            email=pipeline.trim_email(email),
             actions=[filed],
-            usage=[],
             outcome=Outcome.COMPLETED,
-            error=None,
-            now=now,
-            received_at=storable_time(email.date, now),
         )
-        labels = [PrimaryLabel.SPAM.value]
-        await self._deps.store.upsert_audit(entry.model_copy(update={"labels": labels}))
+        entry = pipeline.audit_entry(run, now=now, received_at=storable_time(email.date, now))
+        # The message had neither a run nor a decision; the label says what Gmail decided.
+        changes = {"workflow_id": "", "labels": [PrimaryLabel.SPAM.value]}
+        await self._deps.store.upsert_audit(entry.model_copy(update=changes))
 
     async def _record_failure(self, message_id: str, reason: str) -> None:
         """Label the message, best effort, and write its audit entry without reading it again."""
         label = self._settings.label_prefix + NEEDS_REVIEW_LABEL
         try:
-            await self._change_labels(message_id, "needs_review", add=[label], remove=[])
+            await self._effects.change_labels(
+                message_id, action_names.NEEDS_REVIEW, add=[label], remove=[]
+            )
             marked = True
         except (PermanentError, TransientError):
             marked = False
-        entry = pipeline.audit_entry(
-            None,
-            None,
+        run = pipeline.AuditInput(
             message_id=message_id,
-            workflow_id=email_workflow_id(message_id),
-            actions=[],
-            usage=[],
             outcome=Outcome.NEEDS_REVIEW if marked else Outcome.FAILED,
             error=reason,
-            now=self._deps.clock(),
             marked=marked,
         )
+        entry = pipeline.audit_entry(run, now=self._deps.clock())
         await self._deps.store.upsert_audit(entry)
-
-    def _failure(self, error: Exception) -> ApplicationError:
-        """As for the email activities, but a bug is not retried for the whole budget: the
-        messages behind this one are waiting."""
-        failure = super()._failure(error)
-        known = isinstance(error, TransientError | PermanentError)
-        if known or activity.info().attempt < BUG_ATTEMPTS:
-            return failure
-        return ApplicationError(failure.message, type="Unexpected", non_retryable=True)
 
 
 def _route_key(message_id: str) -> str:
-    return ids.ledger_key(message_id, "route")
+    return ids.ledger_key(message_id, action_names.ROUTE)
 
 
 def _temporal_error(operation: str, error: RPCError) -> TransientError:
@@ -621,7 +609,7 @@ class PollInboxWorkflow:
         except ActivityError as error:
             if is_cancelled_exception(error):
                 raise
-            circuit = _error_type(error) == _CIRCUIT_OPEN
+            circuit = _error_type(error) == CIRCUIT_OPEN
             summary.outcome = PollOutcome.SKIPPED_OPEN_CIRCUIT if circuit else PollOutcome.FAILED
             summary.error = _reason(error)
         summary = summary.model_copy(
@@ -636,7 +624,7 @@ class PollInboxWorkflow:
 
     async def _poll(self) -> None:
         """List, route each message in order, then move the cursor if nothing is left behind."""
-        self._options = await self._run(PollerActivities.load_options)
+        self._options = await self._run(Activities.load_options)
         listed = await self._google(PollerActivities.list_new)
         self._summary.listed, self._summary.more = len(listed.message_ids), listed.more
         for message_id in listed.message_ids:
@@ -664,9 +652,9 @@ class PollInboxWorkflow:
                 raise
             # None: the attempts ran into their time limit and none reported an error.
             kind = _error_type(error)
-            may_pass = kind in (_CIRCUIT_OPEN, _ENDPOINT, _TRANSIENT, None)
+            may_pass = kind in (CIRCUIT_OPEN, ENDPOINT_UNAVAILABLE, TRANSIENT, None)
             if may_pass and not await self._run(PollerActivities.give_up_on, message_id):
-                if kind != _TRANSIENT:
+                if kind != TRANSIENT:
                     raise
                 self._summary.more = True
                 return None
@@ -683,7 +671,7 @@ class PollInboxWorkflow:
         """A step that calls Gmail. An open circuit is not retried here: the next scheduled
         run is the retry."""
         retry = self._options.retry
-        types = [*(retry.non_retryable_error_types or []), _CIRCUIT_OPEN]
+        types = [*(retry.non_retryable_error_types or []), CIRCUIT_OPEN]
         retry = replace(retry, non_retryable_error_types=types)
         return await self._run(method, *args, retry=retry, budget=budget)
 

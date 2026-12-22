@@ -15,8 +15,9 @@ from assistant.llm.prompts import build_classify_request
 from assistant.mail.signals import compute_signals
 from assistant.pipeline import BODY_CUT_MARKER, KEPT_HEADERS, trim_email
 from evals.loader import CASES_DIR, load_cases
+from tests.builders import make_email, parse_raw
 
-from .support import FIXTURES_DIR, make_email, parse_raw
+from .support import FIXTURES_DIR
 
 MESSAGES = sorted([*FIXTURES_DIR.glob("*.eml"), *CASES_DIR.glob("*.eml")])
 INTERNAL = ["northwind.example", "example.com"]

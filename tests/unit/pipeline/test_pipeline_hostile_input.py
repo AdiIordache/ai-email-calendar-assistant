@@ -35,6 +35,7 @@ from assistant.domain.models import (
 )
 from assistant.google.gmail import compose_message
 from assistant.pipeline import (
+    AuditInput,
     Decided,
     Drafted,
     approval_request_mail,
@@ -51,12 +52,8 @@ from assistant.pipeline import (
 )
 from assistant.ports import PermanentError
 from evals.grader import never_events
-
-from .support import (
-    CountingCalendar,
-    ScriptedLLM,
+from tests.builders import (
     answer,
-    assert_sent_only_to,
     make_classification,
     make_draft,
     make_email,
@@ -64,9 +61,10 @@ from .support import (
     make_settings,
     make_signals,
     proposed,
-    signals_for,
     usage,
 )
+
+from .support import CountingCalendar, ScriptedLLM, assert_sent_only_to, signals_for
 
 BERLIN = ZoneInfo("Europe/Berlin")
 SETTINGS = make_settings()
@@ -187,16 +185,11 @@ async def test_the_audit_labels_are_the_labels_the_plan_applies(
         settings=SETTINGS,
     )
 
-    entry = audit_entry(
-        make_email(),
-        decided,
-        workflow_id="wf",
-        actions=[],
-        usage=[],
-        outcome=Outcome.COMPLETED,
-        error=None,
-        now=NOW,
+    email = make_email()
+    run = AuditInput(
+        message_id=email.message_id, email=email, decided=decided, outcome=Outcome.COMPLETED
     )
+    entry = audit_entry(run, now=NOW)
 
     assert entry.labels == decided.plan.actions[0].add_labels
 

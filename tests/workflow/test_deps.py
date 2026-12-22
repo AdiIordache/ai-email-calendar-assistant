@@ -11,7 +11,7 @@ import pytest
 from assistant.ports import PermanentError
 from assistant.resilience import CircuitState, TransitionReason
 from assistant.workflows.deps import RETRY_JITTER_SECONDS, _retry_jitter, build_deps, log_transition
-from tests.unit.pipeline.support import make_settings
+from tests.builders import make_settings
 
 UNREACHABLE = "postgresql://nobody@127.0.0.1:1/none"
 COMPLETE: dict[str, Any] = {

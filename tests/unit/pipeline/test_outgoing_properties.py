@@ -30,9 +30,7 @@ from assistant.pipeline import (
     manager_notification,
     template_reply,
 )
-
-from .support import (
-    assert_sent_only_to,
+from tests.builders import (
     make_classification,
     make_email,
     make_meeting,
@@ -41,6 +39,8 @@ from .support import (
     proposed,
     usage,
 )
+
+from .support import assert_sent_only_to
 
 SETTINGS = make_settings()
 MANAGER = "dana.weber@northwind.example"

@@ -23,7 +23,7 @@ from assistant.domain.models import (
     TemplateId,
 )
 from assistant.ports import PermanentError, TransientError
-from tests.unit.pipeline.support import make_classification, make_email, make_signals
+from tests.builders import make_classification, make_email, make_signals
 
 from .support import MANAGER, MESSAGE_ID, SENDER, World
 

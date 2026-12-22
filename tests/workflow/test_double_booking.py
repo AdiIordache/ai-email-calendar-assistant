@@ -11,7 +11,7 @@ import pytest
 from assistant.domain.models import ApprovalStatus, BusyEvent, SlotStatus
 from assistant.pipeline import Decided, Drafted
 from assistant.workflows.activities import Activities, Booking
-from tests.unit.pipeline.support import (
+from tests.builders import (
     make_classification,
     make_draft,
     make_meeting,

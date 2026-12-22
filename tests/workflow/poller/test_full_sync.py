@@ -12,7 +12,7 @@ from temporalio.testing import WorkflowEnvironment
 from assistant.logging_setup import JsonFormatter, secret_values
 from assistant.ports import TransientError
 from assistant.workflows import poller
-from tests.unit.pipeline.support import RECEIVED_AT
+from tests.builders import RECEIVED_AT
 from tests.workflow.support import ManualClock
 
 from .harness import Inbox, started_inbox

@@ -49,8 +49,8 @@ from assistant.ports import PermanentError, TransientError
 from assistant.resilience import GMAIL, CircuitState, TransitionReason, build_breakers
 from assistant.workflows.contracts import POLL_SCHEDULE_ID, POLL_WORKFLOW
 from assistant.workflows.poller import PollOutcome, PollSummary
+from tests.builders import make_settings
 from tests.unit.dashboard.builders import approval, audit_entry
-from tests.unit.pipeline.support import make_settings
 from tests.workflow.support import ManualClock, World
 from tests.workflow.test_deps import COMPLETE
 

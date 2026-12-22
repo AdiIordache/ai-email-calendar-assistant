@@ -9,13 +9,13 @@ from datetime import timedelta
 import pytest
 from temporalio.testing import WorkflowEnvironment
 
+from assistant.domain.ids import workflow_id
 from assistant.domain.models import Email, LedgerState, NewMessages, Outcome
 from assistant.ports import EndpointUnavailableError, PermanentError, TransientError
 from assistant.resilience import CircuitOpenError
 from assistant.workflows import poller
-from assistant.workflows.contracts import email_workflow_id
 from assistant.workflows.poller import PollOutcome
-from tests.unit.pipeline.support import RECEIVED_AT, make_classification
+from tests.builders import RECEIVED_AT, make_classification
 from tests.workflow.support import RoleLLM
 
 from .harness import new_inbox, poll_lines, started_inbox
@@ -392,5 +392,5 @@ async def test_the_routed_message_is_remembered(temporal: WorkflowEnvironment) -
     assert entry is not None
     assert entry.state is LedgerState.DONE
     assert not await inbox.store.mark_processed(message_id)
-    handle = temporal.client.get_workflow_handle(email_workflow_id(message_id))
+    handle = temporal.client.get_workflow_handle(workflow_id(message_id))
     assert (await handle.describe()).task_queue == inbox.task_queue
