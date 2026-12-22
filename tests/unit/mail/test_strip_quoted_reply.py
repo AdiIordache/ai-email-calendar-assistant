@@ -6,7 +6,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from assistant.mail.parse import strip_quoted_reply
+from assistant.mail.quotes import strip_quoted_reply
 
 from ._support import parse_fixture
 
