@@ -37,13 +37,13 @@ from assistant.domain.models import (
 )
 from assistant.domain.policy import label_names
 from assistant.domain.templates import defang_links, single_line
+from assistant.domain.weekdays import WEEKDAY_NAMES
 from assistant.ports import PermanentError
 
 _INSTRUCTION = "Reply APPROVE to proceed or REJECT to cancel."
 _FIELD_MAX_CHARS = 300
 
 # Written out here so the text never depends on the host's locale.
-_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 _MONTHS = (
     "January",
     "February",
@@ -349,7 +349,7 @@ def _span(start: datetime, end: datetime, zone: ZoneInfo) -> str:
 
 
 def _day(local: datetime) -> str:
-    return f"{_WEEKDAYS[local.weekday()]}, {local.day} {_MONTHS[local.month - 1]} {local.year}"
+    return f"{WEEKDAY_NAMES[local.weekday()]}, {local.day} {_MONTHS[local.month - 1]} {local.year}"
 
 
 def _clock(local: datetime) -> str:
