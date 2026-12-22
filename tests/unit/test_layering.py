@@ -76,6 +76,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "workflows.activities",
         "workflows.contracts",
         "workflows.routing",
+        "workflows.side_effects",
         "workflows.steps",
     },
     # The dashboard reads the store and the breaker states: no Google, no model, no Temporal.

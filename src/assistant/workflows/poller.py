@@ -90,6 +90,7 @@ with workflow.unsafe.imports_passed_through():
         not_incoming_reason,
         route,
     )
+    from assistant.workflows.side_effects import SideEffects
     from assistant.workflows.steps import (
         CIRCUIT_OPEN,
         ENDPOINT_UNAVAILABLE,
@@ -169,17 +170,19 @@ class PollSummary(BaseModel):
 # --------------------------------------------------------------------------- activities
 
 
-class PollerActivities(Activities):
-    """The activities of a poll. They share the steps, the error mapping and the send ledger
-    of the email activities; ``all()`` is only what the poll adds to those."""
+class PollerActivities:
+    """The activities of a poll, beside those of the emails it starts. Register ``all()``."""
 
     def __init__(self, deps: Deps, *, on_poll: Callable[[PollSummary], None] | None = None) -> None:
-        super().__init__(deps)
+        self._deps = deps
+        self._settings = deps.settings
         # A bug is not retried for the whole budget: the messages behind this one are waiting.
         self._steps = Steps(deps.settings, deps.jitter, bug_attempts=BUG_ATTEMPTS)
+        self._effects = SideEffects(deps.store, deps.gmail)
         self._on_poll = on_poll
 
     def all(self) -> list[Callable[..., Any]]:
+        """Every activity of the poll except ``Activities.load_options``, which it also calls."""
         return [
             self.list_new,
             self.route_message,
@@ -632,7 +635,7 @@ class PollInboxWorkflow:
 
     async def _poll(self) -> None:
         """List, route each message in order, then move the cursor if nothing is left behind."""
-        self._options = await self._run(PollerActivities.load_options)
+        self._options = await self._run(Activities.load_options)
         listed = await self._google(PollerActivities.list_new)
         self._summary.listed, self._summary.more = len(listed.message_ids), listed.more
         for message_id in listed.message_ids:
