@@ -12,11 +12,11 @@ from datetime import date as Date
 from pydantic import BaseModel, ConfigDict
 
 from evals.errors import RunnerError
-from evals.grader import Rate
 from evals.loader import EvalCase
 from evals.report import meets_bar, rate_text
 from evals.results_file import RunResults, unfinished
 from evals.runner import CaseRun
+from evals.summary import Rate
 
 
 class RunRates(BaseModel):

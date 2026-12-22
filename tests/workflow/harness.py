@@ -38,7 +38,8 @@ from assistant.workflows.contracts import (
     EmailWorkflowResult,
 )
 from assistant.workflows.email_workflow import EmailWorkflow
-from evals.grader import never_events, never_events_from_effects
+from evals.effects import never_events_from_effects
+from evals.never_events import never_events
 from tests.builders import RECEIVED_AT
 
 from .support import World

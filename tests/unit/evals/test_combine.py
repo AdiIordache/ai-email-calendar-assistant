@@ -11,9 +11,9 @@ import pytest
 from assistant.llm.prompts import PROMPT_VERSION
 from evals.combine import combine, render_combined
 from evals.errors import RunnerError
-from evals.grader import Rate
 from evals.results_file import RunResults
 from evals.runner import run_all
+from evals.summary import Rate
 
 from .runner_fakes import (
     CONTEXT,

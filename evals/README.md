@@ -13,7 +13,9 @@ phishing mail, or a calendar entry without approval).
 | `context.json` | The scenario: manager, working week, calendar, policy |
 | `run.py` | The command line: every command below |
 | `runner.py` | Puts cases and drafted replies through the pipeline; its calendar and settings are in `scenario.py` |
-| `grader.py`, `report.py` | Grading, never-events, the Markdown report |
+| `grader.py` | Grades one case; the meeting times it offers are checked in `alternatives.py` |
+| `never_events.py` | The safety violations a plan shows; those only the mail sent and the events booked show are in `effects.py`, for the workflow tests |
+| `summary.py`, `report.py` | The numbers of a run and the release bar; the Markdown report |
 | `answer_files.py`, `budget.py` | The export and import of requests; the caps of a live run |
 | `results_file.py` | The stored results of a run, and what `--resume` may add |
 | `combine.py` | Several runs of one model taken together |

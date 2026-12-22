@@ -24,8 +24,10 @@ from assistant.pipeline import (
     manager_notification,
     template_reply,
 )
-from evals.grader import CaseResult, grade_case, never_events, summarize
+from evals.grader import CaseResult, grade_case
 from evals.loader import EvalCase, load_cases, load_context
+from evals.never_events import never_events
+from evals.summary import summarize
 from tests.builders import answer, make_draft, parse_raw
 
 from .eval_answers import MEETINGS, eval_calendar, eval_settings, scripted_classification

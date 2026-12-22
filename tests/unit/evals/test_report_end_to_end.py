@@ -22,9 +22,11 @@ from assistant.domain.models import (
     TemplateId,
     TimeSlot,
 )
-from evals.grader import grade_case, never_events, summarize
+from evals.grader import grade_case
 from evals.loader import EvalCase, Expected, ReplyExpectation, load_context
+from evals.never_events import never_events
 from evals.report import render_markdown
+from evals.summary import summarize
 
 CET = timezone(timedelta(hours=1))
 START = datetime(2027, 1, 13, 10, 0, tzinfo=CET)
@@ -49,7 +51,7 @@ def _expected(**overrides: Any) -> Expected:
         "gated_actions": (),
         "language": Language.EN,
         "tags": (),
-        "notes": "QA case.",
+        "notes": "A test case.",
     }
     return Expected(**(values | overrides))
 
