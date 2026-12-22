@@ -211,6 +211,7 @@ type TextCall = Callable[[Store, str], Awaitable[object]]
 
 TEXT_CALLS: dict[str, TextCall] = {
     "set_cursor": lambda s, t: s.set_cursor(t),
+    "first_time": lambda s, t: s.first_time(t, NOW),
     "mark_processed": lambda s, t: s.mark_processed(t),
     "ledger_begin-key": lambda s, t: s.ledger_begin(t, "send"),
     "ledger_begin-kind": lambda s, t: s.ledger_begin("k-kind", t),

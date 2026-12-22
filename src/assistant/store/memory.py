@@ -63,6 +63,7 @@ class MemoryStore(Store):
 
     def __init__(self) -> None:
         self._cursor: str | None = None
+        self._first_times: dict[str, datetime] = {}
         self._processed: set[str] = set()
         self._ledger: dict[str, _Intent] = {}
         self._approvals: dict[str, str] = {}  # request id -> the request as JSON
@@ -88,6 +89,13 @@ class MemoryStore(Store):
         ):
             return
         self._cursor = cursor
+
+    # ------------------------------------------------------------------ first times
+
+    async def first_time(self, name: str, at: datetime) -> datetime:
+        require_key(name=name)
+        require_aware(at=at)
+        return self._first_times.setdefault(name, as_utc(at))
 
     # ------------------------------------------------------------------ processed messages
 

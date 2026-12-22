@@ -10,8 +10,9 @@ from typing import Any
 import pytest
 
 from assistant.domain.models import Email, OutgoingEmail
+from assistant.google import fake_gmail
 from assistant.google.fake_gmail import FakeGmail
-from assistant.ports import NotFoundError, PermanentError, TransientError
+from assistant.ports import CursorExpiredError, NotFoundError, PermanentError, TransientError
 
 OWN = "assistant@example.com"
 KEY = "reply-1@assistant.example.com"
@@ -142,26 +143,54 @@ async def test_a_cursor_from_the_future_lists_nothing_and_does_not_move_back(
 # --------------------------------------------------------------------------- expired cursor
 
 
-async def test_an_expired_cursor_lists_every_inbox_message_oldest_first(gmail: FakeGmail) -> None:
-    old = gmail.deliver(_inbound(subject="Old"))
+DAY_BEFORE = NOW - timedelta(days=1)
+
+
+async def test_an_expired_cursor_is_reported_as_the_adapter_does(gmail: FakeGmail) -> None:
     start = await _cursor(gmail)
+    gmail.expire_cursor()
+
+    with pytest.raises(CursorExpiredError):
+        await gmail.list_new_messages(start)
+
+
+async def test_a_full_sync_lists_every_inbox_message_oldest_first(gmail: FakeGmail) -> None:
     first = gmail.deliver(_inbound(subject="First"))
     archived = gmail.deliver(_inbound(subject="Archived"))
     second = gmail.deliver(_inbound(subject="Second"))
     await gmail.modify_labels(archived, [], ["INBOX"])
-    gmail.expire_cursor()
 
-    result = await gmail.list_new_messages(start)
+    result = await gmail.list_messages_since(DAY_BEFORE)
 
-    assert result.message_ids == [old, first, second]
+    assert (result.message_ids, result.truncated) == ([first, second], False)
 
 
-async def test_an_expired_cursor_also_lists_approval_replies_written_from_the_inbox(
+async def test_a_full_sync_starts_at_the_whole_second_of_its_bound(gmail: FakeGmail) -> None:
+    gmail.deliver(_inbound(date=NOW - timedelta(seconds=1)))
+    same_second = gmail.deliver(_inbound(date=NOW))
+    later = gmail.deliver(_inbound(date=NOW + timedelta(days=1)))
+
+    result = await gmail.list_messages_since(NOW + timedelta(milliseconds=900))
+
+    assert result.message_ids == [same_second, later]
+
+
+async def test_a_full_sync_keeps_the_newest_messages_under_the_adapters_cap(
+    gmail: FakeGmail, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fake_gmail, "FULL_SYNC_MAX", 2)
+    ids = [gmail.deliver(_inbound()) for _ in range(3)]
+
+    result = await gmail.list_messages_since(DAY_BEFORE)
+
+    assert (result.message_ids, result.truncated) == (ids[1:], True)
+
+
+async def test_a_full_sync_also_lists_approval_replies_written_from_the_inbox(
     gmail: FakeGmail,
 ) -> None:
-    # Like the adapter's default full-sync query: the inbox, plus sent mail whose subject
-    # carries the approval tag (the manager's reply when the manager is the inbox itself).
-    start = await _cursor(gmail)
+    # Like the adapter's query: the inbox, plus sent mail whose subject carries the approval
+    # tag (the manager's reply when the manager is the inbox itself).
     approval = await gmail.send(
         _mail(
             to=OWN,
@@ -171,19 +200,17 @@ async def test_an_expired_cursor_also_lists_approval_replies_written_from_the_in
     )
     reply = gmail.reply_from(OWN, approval.thread_id, "APPROVE", labels=["SENT"])
     await gmail.send(_mail(message_id="<other@assistant.example.com>"))  # SENT only, untagged
-    gmail.expire_cursor()
 
-    result = await gmail.list_new_messages(start)
+    result = await gmail.list_messages_since(DAY_BEFORE)
 
     assert result.message_ids == [approval.message_id, reply]
 
 
 async def test_cursors_handed_out_after_expiry_work_normally(gmail: FakeGmail) -> None:
-    start = await _cursor(gmail)
     gmail.deliver(_inbound())
     gmail.expire_cursor()
 
-    resynced = await gmail.list_new_messages(start)
+    resynced = await gmail.list_messages_since(DAY_BEFORE)
     assert len(resynced.message_ids) == 1
     assert (await gmail.list_new_messages(resynced.cursor)).message_ids == []
     fresh = await _cursor(gmail)
@@ -471,6 +498,7 @@ PortCall = Callable[[FakeGmail], Awaitable[object]]
 PORT_CALLS: dict[str, PortCall] = {
     "get_profile_address": lambda gmail: gmail.get_profile_address(),
     "list_new_messages": lambda gmail: gmail.list_new_messages(None),
+    "list_messages_since": lambda gmail: gmail.list_messages_since(NOW),
     "get_message": lambda gmail: gmail.get_message("m1"),
     "modify_labels": lambda gmail: gmail.modify_labels("m1", ["STARRED"], ["INBOX"]),
     "send": lambda gmail: gmail.send(_mail()),

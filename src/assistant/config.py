@@ -142,6 +142,8 @@ class Settings(BaseSettings):
 
     # Runtime
     poll_interval_seconds: int = 30
+    # How far back mail is listed when Gmail no longer knows the stored position in the inbox.
+    full_sync_days: int = Field(default=7, ge=1, le=30)
     database_url: str = "postgresql://assistant:assistant@localhost:5432/assistant"
     temporal_address: str = "localhost:7233"
     temporal_namespace: str = "default"

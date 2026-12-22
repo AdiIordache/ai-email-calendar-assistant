@@ -101,6 +101,9 @@ class Wrapped:
     async def list_new_messages(self, cursor: str | None) -> Any:
         raise AssertionError("not needed")
 
+    async def list_messages_since(self, since: Any) -> Any:
+        raise AssertionError("not needed")
+
     async def get_message(self, message_id: str) -> Any:
         raise AssertionError("not needed")
 

@@ -14,7 +14,7 @@ import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -49,6 +49,7 @@ with workflow.unsafe.imports_passed_through():
         ApprovalVerdict,
         Email,
         LedgerState,
+        NewMessages,
         Outcome,
         OutgoingEmail,
         PrimaryLabel,
@@ -58,7 +59,12 @@ with workflow.unsafe.imports_passed_through():
     from assistant.google.transport import DEFAULT_TIMEOUT_SECONDS as GOOGLE_CALL_TIMEOUT_SECONDS
     from assistant.mail.parse import strip_quoted_reply
     from assistant.mail.signals import compute_signals
-    from assistant.ports import NotFoundError, PermanentError, TransientError
+    from assistant.ports import (
+        CursorExpiredError,
+        NotFoundError,
+        PermanentError,
+        TransientError,
+    )
     from assistant.workflows.activities import Activities, RunOptions, storable_time
     from assistant.workflows.contracts import (
         APPROVAL_SIGNAL,
@@ -87,6 +93,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MAX_BATCH = 100  # messages one run routes; the rest waits for the next run
+FIRST_START = "first_start"  # the name of the stored time of the first poll
 MAX_CLARIFICATIONS = 3  # questions to the manager per approval request
 BUG_ATTEMPTS = 5  # attempts at a message that fails with an unexpected exception
 MAX_STOPS = 10  # runs one message may end early, or miss, before it is given up on
@@ -176,9 +183,7 @@ class PollerActivities(Activities):
         async with self._step("list_new") as fields:
             store = self._deps.store
             cursor = await store.get_cursor()
-            new = await self._deps.gmail.list_new_messages(cursor)
-            if cursor is None:  # "now" must not move when this first run is repeated
-                await store.set_cursor(new.cursor)
+            new = await self._new_messages(cursor)
             batch: list[str] = []
             more = False
             for message_id in new.message_ids:
@@ -242,6 +247,45 @@ class PollerActivities(Activities):
         logger.info(json.dumps({"event": "poll_completed", **summary.model_dump(mode="json")}))
         if self._on_poll is not None:
             self._on_poll(summary)
+
+    # ----------------------------------------------------------------- listing
+
+    async def _new_messages(self, cursor: str | None) -> NewMessages:
+        store, gmail, now = self._deps.store, self._deps.gmail, self._deps.clock()
+        if cursor is None:
+            new = await gmail.list_new_messages(None)
+            # Before the cursor: a crash in between must not leave a cursor without a first start,
+            # which the next poll, perhaps after a long stop, would then set to its own time.
+            await store.first_time(FIRST_START, now)
+            await store.set_cursor(new.cursor)  # "now" must not move when this run is repeated
+            return new
+        # An installation from before this time was kept gets it here.
+        first_start = await store.first_time(FIRST_START, now)
+        try:
+            return await gmail.list_new_messages(cursor)
+        except CursorExpiredError:
+            return await self._full_sync(cursor, first_start, now)
+
+    async def _full_sync(self, cursor: str, first_start: datetime, now: datetime) -> NewMessages:
+        """The recent mail, when Gmail no longer knows the cursor: never from before the
+        assistant's first start, which it promised to leave alone.
+
+        The bound is kept until the cursor moves. The mail may take several runs, with an outage
+        in between, and a window that moved on meanwhile would drop its oldest messages.
+        """
+        window = self._settings.full_sync_days
+        bound = max(first_start, now - timedelta(days=window))
+        since = await self._deps.store.first_time(f"full_sync:{cursor}", bound)
+        found = await self._deps.gmail.list_messages_since(since)
+        line = {
+            "event": "full_sync",
+            "window_days": window,
+            "since": since.isoformat(),
+            "listed": len(found.message_ids),
+            "truncated": found.truncated,
+        }
+        logger.warning(json.dumps(line))
+        return found
 
     # ----------------------------------------------------------------- routing one message
 

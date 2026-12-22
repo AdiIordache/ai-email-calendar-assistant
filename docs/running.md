@@ -75,8 +75,15 @@ docker compose exec worker python -m assistant.worker --check --llm
 What the logs and metrics mean, and what to do when something is wrong: `docs/operations.md`.
 
 **The data** lives in the Docker volume `email-assistant_pgdata`: the audit trail, the approvals, the
-position in the inbox, and the Temporal history. Mail that arrives while the stack is down is handled
-after the next start. After `make reset` it starts from "now" again.
+position in the inbox, and the Temporal history. After `make reset` it starts from "now" again.
+
+Mail that arrives while the stack is down is handled after the next start. After a stop of more than
+about a week, only the mail of the last `FULL_SYNC_DAYS` (1 to 30, default 7) is:
+`docs/operations.md`, "The worker was stopped for a long time".
+
+Temporal keeps the trace of a finished run, which the dashboard links to, for
+`TEMPORAL_RETENTION_DAYS` (1 to 365, default 30). `make up` applies a change, also to an installation
+that exists; it counts for runs that finish afterwards.
 
 **Ports** are bound to 127.0.0.1, so only this machine reaches them: neither the dashboard nor the
 Temporal UI has a login.
@@ -97,6 +104,7 @@ itself. A container that you stopped yourself does not, and Docker counts `docke
 |---|---|
 | `There is no .env file` | `cp .env.example .env`, and fill it in |
 | `FAILED configuration: ...` | correct the variable it names, then `make up` again |
+| `TEMPORAL_RETENTION_DAYS must be a whole number from 1 to 365`, below `--- temporal-namespace` | correct it in `.env`, then `make up` again. Only this job reads the variable, so the check before the start does not find it |
 | `port is already allocated` | another program uses the port: change its variable in `.env` |
 | the dashboard address shows another program's page | a program outside Docker already listens on that port, and Docker did not complain: change `DASHBOARD_PORT` (or `TEMPORAL_UI_PORT`) in `.env`, then `make up` |
 | `warning secrets: DATABASE_URL ...` in `make stack-check` | expected with the template's development passwords, and fine on your own machine; set `POSTGRES_PASSWORD` and `APP_DB_PASSWORD` to long random values anywhere else |

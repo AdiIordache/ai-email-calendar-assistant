@@ -46,6 +46,7 @@ from assistant.store.connection import BoundedConnection, answer_limit, bounded_
 type Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 _CURSOR_KEY = "gmail_history_cursor"
+_FIRST_TIME_PREFIX = "first_time:"  # of the other names in kv
 
 # Characters PostgreSQL cannot hold in text or jsonb.
 _UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
@@ -82,6 +83,13 @@ WHERE CASE
         THEN EXCLUDED.value::numeric > kv.value::numeric
     ELSE true
 END
+"""
+
+# The update changes nothing: it only makes the statement return the row that is there.
+_KEEP_FIRST_TIME = """
+INSERT INTO kv (key, value) VALUES (%(key)s, %(value)s)
+ON CONFLICT (key) DO UPDATE SET value = kv.value
+RETURNING value
 """
 
 _SELECT_LEDGER = """
@@ -434,6 +442,20 @@ class PostgresStore(Store):
 
     async def set_cursor(self, cursor: str) -> None:
         await self._execute("set_cursor", _SET_CURSOR, {"key": _CURSOR_KEY, "value": cursor})
+
+    # ------------------------------------------------------------------ first times
+
+    async def first_time(self, name: str, at: datetime) -> datetime:
+        require_key(name=name)
+        require_aware(at=at)
+        key = _FIRST_TIME_PREFIX + name
+        row = await self._fetch_one(  # nearly always there already: then nothing is written
+            "first_time", "SELECT value FROM kv WHERE key = %(key)s", {"key": key}
+        ) or await self._fetch_one(
+            "first_time", _KEEP_FIRST_TIME, {"key": key, "value": as_utc(at).isoformat()}
+        )
+        assert row is not None  # the statement always returns one
+        return datetime.fromisoformat(row["value"])
 
     # ------------------------------------------------------------------ processed messages
 

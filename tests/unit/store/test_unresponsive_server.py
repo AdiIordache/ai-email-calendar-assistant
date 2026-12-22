@@ -149,6 +149,7 @@ async def _locked(store: PostgresStore) -> None:
 CALLS: dict[str, Call] = {
     "lock": _locked,
     "get_cursor": lambda s: s.get_cursor(),
+    "first_time": lambda s: s.first_time("first_start", NOW),
     "ledger_begin": lambda s: s.ledger_begin("msg-1:send", "send"),
     "save_approval": lambda s: s.save_approval(approval()),
     "upsert_audit": lambda s: s.upsert_audit(audit_entry()),

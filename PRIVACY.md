@@ -27,8 +27,10 @@ With the consent of the inbox owner (Google OAuth, scopes `gmail.modify` and
 
 ## Retention and removal
 
-Data stays until you delete it: drop the database volume to remove everything the assistant
-stored. Access can be withdrawn at any time at <https://myaccount.google.com/permissions>.
+The record of each processing run, which holds the email text and the draft, is deleted
+`TEMPORAL_RETENTION_DAYS` (30) after the run finished. All other data stays until you delete it:
+drop the database volume to remove everything the assistant stored. Access can be withdrawn at any
+time at <https://myaccount.google.com/permissions>.
 
 ## Contact
 

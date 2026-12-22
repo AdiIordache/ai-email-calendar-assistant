@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -17,9 +17,9 @@ import pytest
 from googleapiclient.discovery import build
 from googleapiclient.http import HttpMockSequence
 
-from assistant.domain.models import Email, NewMessages, OutgoingEmail, SentMessage
+from assistant.domain.models import Email, OutgoingEmail, SentMessage
 from assistant.google.gmail import GmailAdapter
-from assistant.ports import TransientError
+from assistant.ports import CursorExpiredError, RecentMessages, TransientError
 
 BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 
@@ -51,23 +51,25 @@ def _requests(http: HttpMockSequence) -> list[tuple[str, str, dict[str, list[str
     return sent
 
 
-async def test_history_listing_and_the_full_sync_fallback_hit_the_right_endpoints() -> None:
+async def test_the_history_listing_and_the_full_sync_hit_the_right_endpoints() -> None:
     adapter, http = _adapter(
         (404, {"error": {"code": 404, "message": "Requested entity was not found."}}),
         (200, {"emailAddress": "assistant@example.com", "historyId": "900"}),
         (200, {"messages": [{"id": "b", "threadId": "t"}, {"id": "a", "threadId": "t"}]}),
     )
 
-    result = await adapter.list_new_messages("100")
+    with pytest.raises(CursorExpiredError):
+        await adapter.list_new_messages("100")
+    result = await adapter.list_messages_since(datetime(2026, 12, 14, 9, 30, tzinfo=UTC))
 
-    assert result == NewMessages(message_ids=["a", "b"], cursor="900")
+    assert result == RecentMessages(message_ids=["a", "b"], cursor="900", truncated=False)
     (m1, history, q1), (m2, profile, _), (m3, messages, q3) = _requests(http)
     assert (m1, history) == ("GET", f"{BASE}/history")
     assert q1["startHistoryId"] == ["100"]
     assert q1["historyTypes"] == ["messageAdded"]
     assert (m2, profile) == ("GET", f"{BASE}/profile")
     assert (m3, messages) == ("GET", f"{BASE}/messages")
-    assert q3["q"] == ['newer_than:2d (in:inbox OR (in:sent subject:"Assistant approval"))']
+    assert q3["q"] == ['after:1797240600 (in:inbox OR (in:sent subject:"Assistant approval"))']
     assert q3["maxResults"] == ["500"]
 
 

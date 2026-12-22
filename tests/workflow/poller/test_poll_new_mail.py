@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import timedelta
 
 import pytest
 from temporalio.testing import WorkflowEnvironment
@@ -14,7 +15,7 @@ from assistant.resilience import CircuitOpenError
 from assistant.workflows import poller
 from assistant.workflows.contracts import email_workflow_id
 from assistant.workflows.poller import PollOutcome
-from tests.unit.pipeline.support import make_classification
+from tests.unit.pipeline.support import RECEIVED_AT, make_classification
 from tests.workflow.support import RoleLLM
 
 from .harness import new_inbox, poll_lines, started_inbox
@@ -92,7 +93,7 @@ async def test_an_expired_cursor_does_not_process_handled_mail_again(
         await inbox.poll()
         await inbox.finished(handled)
         inbox.gmail.expire_cursor()
-        missed = inbox.deliver()
+        missed = inbox.deliver(date=RECEIVED_AT + timedelta(hours=1))
         summary = await inbox.poll()
         await inbox.finished(missed)
 
