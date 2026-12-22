@@ -84,6 +84,12 @@ class UniqueGmail(ObservedGmail):
 
 INBOXES: list[Inbox] = []  # of the running test
 
+# Real seconds a test waits for an audit entry. A worker stopped in the middle of a workflow
+# task leaves that task to Temporal's workflow task timeout (10 s by default) before another
+# worker gets it, and 30 s was once too short on a slow CI machine. A passing test never
+# comes near this limit.
+_WAIT_SECONDS = 120
+
 
 async def end_open_runs() -> None:
     """End what the test left waiting. The server is shared, and a run without a worker makes
@@ -211,7 +217,7 @@ class Inbox:
             mine = (e for e in self.store.audits if e.message_id == message_id)
             return next((e for e in mine if e.outcome in wanted), None)
 
-        async with self.store._changed, asyncio.timeout(30):
+        async with self.store._changed, asyncio.timeout(_WAIT_SECONDS):
             await self.store._changed.wait_for(lambda: found() is not None)
         entry = found()
         assert entry is not None
