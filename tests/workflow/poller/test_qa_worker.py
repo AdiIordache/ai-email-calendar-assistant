@@ -9,11 +9,12 @@ import os
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from temporalio.client import ScheduleActionStartWorkflow, ScheduleOverlapPolicy
 
 from assistant import worker
 from assistant.config import Settings
@@ -205,3 +206,25 @@ async def test_the_start_warns_once_about_secrets_the_log_cannot_hide(
     assert "DATABASE_URL" in record.getMessage()
     assert "OPENAI_API_KEY" in record.getMessage()
     assert "hunter2" not in caplog.text
+
+
+@pytest.mark.parametrize(("key", "tls"), [("", False), ("cloud-key-123", True)])
+async def test_an_api_key_only_travels_over_tls(
+    monkeypatch: pytest.MonkeyPatch, key: str, tls: bool
+) -> None:
+    used: dict[str, Any] = {}
+
+    async def connect(_: str, **options: Any) -> None:
+        used.update(options)
+
+    monkeypatch.setattr(worker.Client, "connect", connect)
+    await worker.connect_temporal(make_settings(temporal_api_key=key))
+    assert (used["api_key"], used["tls"]) == (key or None, tls)
+
+
+def test_a_hanging_poll_is_ended_and_polls_never_overlap() -> None:
+    """A poll without a limit would block the schedule for ever."""
+    schedule = worker.poll_schedule(make_settings())
+    assert isinstance(schedule.action, ScheduleActionStartWorkflow)
+    assert schedule.action.execution_timeout == timedelta(hours=3)
+    assert schedule.policy.overlap is ScheduleOverlapPolicy.SKIP
