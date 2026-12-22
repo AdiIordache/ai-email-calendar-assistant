@@ -228,6 +228,34 @@ def grade_case(
     )
 
 
+def ungraded(expected: Expected, reason: str) -> CaseResult:
+    """The result of a case without a decision: wrong in every check that applies to it.
+
+    Leaving such cases out would let a model that fails to answer look better. The
+    predicted label is a stand-in that is wrong for the case and never SPAM, so the case
+    is a miss for its own label and no false alarm for another.
+    """
+    stand_in = next(
+        label
+        for label in PrimaryLabel
+        if label not in expected.accepted_labels and label is not PrimaryLabel.SPAM
+    )
+    return CaseResult(
+        predicted_label=stand_in,
+        predicted_urgent=False,
+        label_ok=False,
+        urgent_ok=False,
+        financial_ok=False,
+        reply_ok=False,
+        approval_ok=False,
+        slot_ok=False,
+        slot_checked=expected.slot_status is not None,
+        actions_ok=False,
+        actions_checked=expected.auto_actions is not None,
+        failures=(reason,),
+    )
+
+
 def _label_text(expected: Expected) -> str:
     if not expected.acceptable_labels:
         return str(expected.primary_label)

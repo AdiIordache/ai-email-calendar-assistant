@@ -1,13 +1,96 @@
-"""Render a run summary as a compact, deterministic Markdown report."""
+"""What the results of a run add up to: the numbers over the whole set, and the Markdown report.
+
+The same results always give the same text.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 from assistant.domain.models import Language, PrimaryLabel
-from evals.grader import LABEL_ACCURACY_BAR, NeverEventSource, Rate, Summary
+from evals.grader import (
+    LABEL_ACCURACY_BAR,
+    NeverEventSource,
+    Rate,
+    Summary,
+    summarize,
+    ungraded,
+)
+from evals.loader import EvalCase
+from evals.results_file import RunResults, check_known
+from evals.runner import CaseRun
 
 NONE = "None."
+
+
+# --------------------------------------------------------------------------- a stored run
+
+
+def summarize_run(results: RunResults, cases: Sequence[EvalCase]) -> Summary:
+    """The numbers over the whole set: a case that was not run counts as wrong."""
+    by_id = {case.case_id: case for case in cases}
+    check_known(results, by_id)
+    runs = {run.case_id: run for run in results.cases}
+    return summarize(
+        [
+            (case, runs[case_id].grade, list(runs[case_id].never_events))
+            if case_id in runs
+            else (case, ungraded(case.expected, "not run"), [])
+            for case_id, case in by_id.items()
+        ]
+    )
+
+
+def meets_bar(results: RunResults, cases: Sequence[EvalCase]) -> bool:
+    """The release bar, which a run that stopped early never meets."""
+    return len(results.cases) == len(cases) and summarize_run(results, cases).meets_release_bar
+
+
+def render_run(results: RunResults, cases: Sequence[EvalCase]) -> str:
+    """The Markdown report of a run; the same results always give the same text."""
+    summary = summarize_run(results, cases)
+    runs = results.cases
+    title = f"Eval run {results.name}"
+    if len(runs) < len(cases):
+        title += " (INCOMPLETE: the release bar cannot be met until every case has run)"
+    drafts = [run.draft for run in runs if run.draft is not None]
+    usages = [
+        usage
+        for usage in (*(run.usage for run in runs), *(draft.usage for draft in drafts))
+        if usage is not None
+    ]
+    notes = [
+        f"Prompt version: {results.prompt_version}",
+        f"Date: {results.date.isoformat()}",
+        f"Provider: {results.provider}",
+        f"Cases run: {len(runs)} of {len(cases)}",
+        f"Failed to answer: {sum(run.error is not None for run in runs)} (counted as wrong)",
+        f"Tokens reported: {sum(u.input_tokens for u in usages)} input, "
+        f"{sum(u.output_tokens for u in usages)} output",
+        *_draft_notes(runs),
+        "Effects (mail sent, events booked) are not measured here; the workflow tests cover them.",
+    ]
+    return render_markdown(summary, title=title, model=results.model, notes=notes)
+
+
+def _draft_notes(runs: Sequence[CaseRun]) -> list[str]:
+    planned = sum(run.draft_purpose is not None for run in runs)
+    drafts = {run.case_id: run.draft for run in runs if run.draft is not None}
+    if not drafts:
+        return [f"Drafted replies: not measured ({planned} planned)"]
+    passed = sum(draft.passed for draft in drafts.values())
+    return [
+        f"Drafted replies: {passed} of {len(drafts)} pass the checks in code "
+        f"({planned} planned; tone not judged)",
+        *(
+            f"Draft of `{case_id}`: {draft.error or '; '.join(draft.problems)}"
+            for case_id, draft in drafts.items()
+            if not draft.passed
+        ),
+    ]
+
+
+# --------------------------------------------------------------------------- a summary as text
 
 
 def render_markdown(summary: Summary, *, title: str, model: str, notes: list[str]) -> str:

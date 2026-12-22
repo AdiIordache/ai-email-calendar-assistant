@@ -1,20 +1,26 @@
-"""Fake model clients for the runner tests: no network, answers scripted from the eval set."""
+"""Fake model clients and results for the runner tests: no network, scripted answers."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import date
 from functools import cache
+from pathlib import Path
 from typing import Any
 
 from assistant.domain.models import Classification, LLMRequest, LLMResponse, ModelUsage
+from assistant.llm.prompts import PROMPT_VERSION
 from evals.loader import EvalCase, load_cases, load_context
-from evals.runner import eval_settings, prepare
+from evals.results_file import ResultsFile, RunResults
+from evals.runner import prepare, run_all
+from evals.scenario import eval_settings
 
 from ..pipeline.eval_answers import scripted_classification
 
 CONTEXT = load_context()
 SETTINGS = eval_settings(CONTEXT)
 MODEL = "fake-model-1"
+DAY = date(2027, 2, 1)
 
 type Reply = dict[str, Any] | BaseException
 
@@ -99,3 +105,19 @@ class FakeLLM:
 def _perfect(case_id: str) -> dict[str, Any]:
     item = next(item for item in all_cases() if item.case_id == case_id)
     return Classification.model_validate(perfect_answer(item)).model_dump(mode="json")
+
+
+def new_results(path: Path) -> ResultsFile:
+    results = RunResults(
+        name="trial", provider="fake", model=MODEL, prompt_version=PROMPT_VERSION, date=DAY
+    )
+    return ResultsFile(path, results)
+
+
+async def finished_results(
+    path: Path, items: list[EvalCase], replies: dict[str, Reply] | None = None
+) -> ResultsFile:
+    file = new_results(path)
+    llm = await fake_llm(replies)
+    await run_all(items, llm, SETTINGS, CONTEXT, concurrency=1, on_result=file.add)
+    return file

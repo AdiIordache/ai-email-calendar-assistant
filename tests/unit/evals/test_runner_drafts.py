@@ -9,6 +9,7 @@ import pytest
 from assistant.domain.models import DraftPurpose, LLMRequest, ReplyDraft
 from assistant.llm.prompts import DRAFT_SYSTEM_PROMPT
 from assistant.ports import PermanentError, TransientError
+from evals.report import render_run
 from evals.runner import (
     MAX_DRAFT_CHARS,
     CaseRun,
@@ -16,14 +17,12 @@ from evals.runner import (
     drafts_to_do,
     prepare,
     prepare_draft,
-    render_run,
     run_all,
     run_draft,
     run_drafts,
 )
 
-from .runner_fakes import CONTEXT, SETTINGS, Reply, all_cases, case, cases, fake_llm
-from .test_runner_results import _new
+from .runner_fakes import CONTEXT, SETTINGS, Reply, all_cases, case, cases, fake_llm, new_results
 
 GOOD: Reply = {
     "subject": "Pilot scope",
@@ -158,7 +157,7 @@ async def test_an_emoji_sequence_is_not_an_invisible_character() -> None:
 
 async def test_the_report_counts_the_drafts_that_pass(tmp_path: Path) -> None:
     items = cases(1, 2, 3)
-    file = _new(tmp_path / "trial.json")
+    file = new_results(tmp_path / "trial.json")
     for run in await _classified(1, 2, 3):
         file.add(run)
     assert "Drafted replies: not measured (3 planned)" in render_run(file.results, items)

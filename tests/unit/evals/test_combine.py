@@ -10,12 +10,24 @@ import pytest
 
 from assistant.llm.prompts import PROMPT_VERSION
 from evals.combine import combine, render_combined
+from evals.errors import RunnerError
 from evals.grader import Rate
-from evals.runner import RunnerError, RunResults, run_all
+from evals.results_file import RunResults
+from evals.runner import run_all
 
-from .runner_fakes import CONTEXT, MODEL, SETTINGS, Reply, case, cases, fake_llm, perfect_answer
-from .test_runner_cli import DAY, IDS, Cli
-from .test_runner_cli import cli as cli  # the fixture
+from .runner_fakes import (
+    CONTEXT,
+    DAY,
+    MODEL,
+    SETTINGS,
+    Reply,
+    case,
+    cases,
+    fake_llm,
+    perfect_answer,
+)
+from .test_run_cli import IDS, Cli
+from .test_run_cli import cli as cli  # the fixture
 
 ITEMS = cases(1, 2, 3, 4)
 WRONG: Reply = perfect_answer(case(1)) | {"primary_label": "TASK", "meeting": None}
