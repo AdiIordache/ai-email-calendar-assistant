@@ -96,7 +96,7 @@ check_cloud() {
   billing="$(gcloud billing projects describe "$PROJECT" --format='value(billingEnabled)')" || billing=unknown
   case "$billing" in
     True | true) ;;
-    unknown) problem "Cannot read whether billing is enabled on $PROJECT (the error is above)" ;;
+    unknown) problem "Cannot read whether billing is enabled on $PROJECT (the error is above). If it says that the Cloud Billing API is not enabled: gcloud services enable cloudbilling.googleapis.com --project=$PROJECT" ;;
     *) problem "Billing is not enabled on $PROJECT: https://console.cloud.google.com/billing/linkedaccount?project=$PROJECT" ;;
   esac
   say "Account:  $account"
@@ -110,10 +110,15 @@ apply_infrastructure() {
     tf plan -input=false -out="$plan" "${TF_VARS[@]}"
     changes="$(tf show -no-color "$plan")"
     if [ "$allow_replace" = no ] &&
-      grep -Eq 'google_compute_instance\.vm (must be replaced|will be destroyed)' <<<"$changes"; then
+      grep -Eq 'google_compute_instance\.vm .*(replaced|destroyed)' <<<"$changes"; then
       die "This change would replace the VM and delete its database. Undo the change (project, region or zone in .env?), or accept the loss with --allow-replace. Nothing was changed."
     fi
-    if tf apply -input=false "$plan" 2>&1 | tee "$log"; then return; fi
+    # tee -i: after Ctrl-C Terraform still waits for what it is creating and saves its state. If tee
+    # stopped first, the closed pipe would kill Terraform, and a VM could stay that nobody knows.
+    if tf apply -input=false "$plan" 2>&1 | tee -i "$log"; then return; fi
+    if grep -Eqi 'already ?exists|already own it' "$log"; then
+      die "Something with this name is in $PROJECT, but not in the Terraform state of this folder. Was it deployed from another folder, or was deploy/gcp/terraform.tfstate deleted? Deploy or destroy from that folder, or remove the resources by hand (deploy/gcp/README.md, \"When something is wrong\")."
+    fi
     # In a new project an API, and the metric that the alert uses, take some minutes to be known.
     left=$((left - 1))
     if [ "$left" -eq 0 ] ||

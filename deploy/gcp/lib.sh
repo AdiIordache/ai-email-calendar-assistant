@@ -64,6 +64,7 @@ make_release() {
 load_deployment() {
   [ -f "$ENV_FILE" ] || die "There is no .env file. Run: cp .env.example .env, then fill it in (docs/running.md)."
   PROJECT="$(env_value GCP_PROJECT_ID "$ENV_FILE")"
+  export CLOUDSDK_CORE_PROJECT="$PROJECT" # never the default project of this machine's gcloud
   REGION="$(env_value GCP_REGION "$ENV_FILE")"
   REGION="${REGION:-europe-west3}"
   ZONE="$(env_value GCP_ZONE "$ENV_FILE")"
@@ -95,14 +96,20 @@ tf() {
   GOOGLE_OAUTH_ACCESS_TOKEN="$token" terraform -chdir="$GCP_DIR" "$@"
 }
 
-# tf_output NAME: from the local state; needs no sign-in. Empty when nothing is deployed.
-tf_output() { terraform -chdir="$GCP_DIR" output -raw "$1" 2>/dev/null || true; }
+# tf_output NAME: from the local state; needs no sign-in. Empty when nothing is deployed: Terraform
+# then prints a warning on stdout with exit code 0, which is no value.
+tf_output() {
+  local value
+  value="$(terraform -chdir="$GCP_DIR" output -raw "$1" 2>/dev/null)" || return 0
+  if [[ "$value" =~ ^[A-Za-z0-9._:-]+$ ]]; then printf '%s' "$value"; fi
+}
 
 # Which VM: from the Terraform state, so a changed .env cannot point somewhere else.
 load_instance() {
   INSTANCE="$(tf_output instance_name)"
   [ -n "$INSTANCE" ] || die "Nothing is deployed from this folder (no Terraform state). Run: make deploy"
   PROJECT="$(tf_output project_id)"
+  export CLOUDSDK_CORE_PROJECT="$PROJECT"
   ZONE="$(tf_output zone)"
 }
 
@@ -112,7 +119,8 @@ vm_ssh() {
 }
 
 # The latest result line of the startup script on the serial console, empty when there is none.
+# grep -a: the firmware writes binary data there too.
 startup_marker() {
   gcloud compute instances get-serial-port-output "$INSTANCE" --project="$PROJECT" --zone="$ZONE" \
-    2>/dev/null | grep -Eo 'assistant-startup: (ok|failed)[^[:cntrl:]]*' | tail -n 1 || true
+    2>/dev/null | grep -aEo 'assistant-startup: (ok|failed)[^[:cntrl:]]*' | tail -n 1 || true
 }

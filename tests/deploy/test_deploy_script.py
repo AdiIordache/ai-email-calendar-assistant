@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -31,6 +32,7 @@ COMPLETE = {
 # Writes every call to $CALLS. FAKE_* variables choose what goes wrong.
 GCLOUD = r"""
 echo "gcloud $*" >>"$CALLS"
+echo "${CLOUDSDK_CORE_PROJECT:-gclouds-own-default}" >>"$CALLS.projects"
 case "$*" in
   "auth list"*) echo "${FAKE_ACCOUNT-me@example.com}" ;;
   "auth print-access-token"*) echo access-t0ken ;;
@@ -46,11 +48,15 @@ esac
 TERRAFORM = r"""
 echo "terraform $* token=${GOOGLE_OAUTH_ACCESS_TOKEN:+set}" >>"$CALLS"
 shift
+# What the real one does without outputs: a warning on stdout, and exit code 0.
+no_outputs() { printf '\033[33m│ Warning: No outputs found\n│\n│ The state file is empty.\n'; }
+if [ -n "${FAKE_NO_OUTPUTS:-}" ] && [ "$1" = output ]; then no_outputs; exit 0; fi
 case "$*" in
+  "state list") [ -n "${FAKE_NO_STATE:-}" ] && exit 1; echo google_compute_instance.vm ;;
   "output -raw instance_id")
     if grep -q "terraform .* apply" "$CALLS"; then echo 222
     elif [ -n "${FAKE_EXISTING:-}" ]; then echo "$FAKE_EXISTING"
-    else echo "no outputs" >&2; exit 1; fi ;;
+    else no_outputs; fi ;;
   "output -raw "*) case "$3" in
     instance_name) echo email-assistant ;; project_id) echo my-project ;;
     zone) echo europe-west3-a ;; secret_name) echo the-secret ;; bucket_name) echo the-bucket ;;
@@ -218,7 +224,12 @@ def test_a_missing_env_file_is_explained(run: Run, script: Script, scratch: Path
 @pytest.mark.parametrize("tool", ["gcloud", "terraform"])
 def test_a_missing_tool_is_named(run: Run, stub: Stub, scratch: Path, tool: str) -> None:
     stub("terraform" if tool == "gcloud" else "gcloud", "exit 0")
-    env = {"PATH": f"{scratch / 'bin'}:/usr/bin:/bin", "ENV_FILE": "/nowhere"}
+    # Nothing else on PATH: the machine may have the tool, even in /usr/bin.
+    for needed in ("bash", "dirname"):
+        path = shutil.which(needed)
+        assert path is not None
+        (scratch / "bin" / needed).symlink_to(path)
+    env = {"PATH": str(scratch / "bin"), "ENV_FILE": "/nowhere"}
     result = run("bash", GCP / "deploy.sh", "--check", env=env)
     assert result.returncode != 0
     assert f"{tool} is not installed" in result.stderr

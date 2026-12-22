@@ -63,7 +63,9 @@ is on the VM's disk. `ARGS=--allow-replace` accepts the loss.
 | private Cloud Storage bucket | the release: `git archive` of the last commit |
 | log-based metric, alert policy, email channel (with `ALERT_EMAIL`) | an alert when no poll of the inbox succeeded for 15 minutes |
 
-It also enables six Google APIs in the project; `make destroy` leaves them enabled.
+It also enables eight Google APIs in the project. `make destroy` leaves them enabled, and it leaves the
+log lines (30 days by default), disk snapshots that you made, and the SSH key that gcloud added to your
+account. Only the snapshots cost money.
 
 **Why 8 GB of memory.** The containers may use up to 3 GB. A rollout builds the image while they run,
 next to the system and Docker itself, and on 4 GB that leaves no margin. For a test,
@@ -113,11 +115,12 @@ refuses the sign-in.
 | `assistant-startup: failed: make-up` | the output of the VM names the variable or the service; correct `.env`, `make deploy` |
 | `assistant-startup: failed: stack-check` | the stack runs, but a test of it failed; the output shows which. Often the Google sign-in: `make auth`, put the new line into `.env`, `make deploy` |
 | `failed: fetch-configuration` or `fetch-release` | the uploads did not arrive in time: `make deploy` again |
-| the VM does not finish in time | `make cloud-status`; the whole output is in `gcloud compute instances get-serial-port-output email-assistant --zone=<zone>` |
+| the VM does not finish in time | `make cloud-status`; the whole output is in `gcloud compute instances get-serial-port-output email-assistant --project=<id> --zone=<zone>` |
 | Terraform stops half-way | repair the cause and run `make deploy` again: it continues |
+| `Something with this name is in ...` | deploy or destroy from the folder that has the state. If that is lost, delete in the console what "What gets created" lists; the names start with `email-assistant` (the bucket: `<id>-email-assistant-release`) |
 | `No SSH connection to the VM` | your account lacks one of the roles in "Before you start" |
 
-On the VM (`gcloud compute ssh email-assistant --zone=<zone> --tunnel-through-iap`) everything is in
+On the VM (`gcloud compute ssh email-assistant --project=<id> --zone=<zone> --tunnel-through-iap`) everything is in
 `/opt/assistant/current`, and `sudo docker compose -p email-assistant ps` shows the containers. After a
 reboot the stack starts by itself.
 
@@ -127,7 +130,7 @@ One VM is a deliberate choice for one inbox. It has these limits:
 
 - **No high availability.** While the VM is down, mail waits; it is handled after the restart.
 - **The database is on the VM's disk**, without a backup. Before a risky change, make a snapshot:
-  `gcloud compute disks snapshot email-assistant --zone=<zone>`.
+  `gcloud compute disks snapshot email-assistant --project=<id> --zone=<zone>`.
 - **The Terraform state is a local file.** For a team, add a `backend "gcs"` block to `versions.tf`.
 
 Each part can be replaced by a managed one without a change of the code:
