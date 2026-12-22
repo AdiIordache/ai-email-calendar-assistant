@@ -415,6 +415,11 @@ class AuditEntry(BaseModel):
     overrides: list[str] = Field(default_factory=list)
     updated_at: AwareDatetime
 
+    @property
+    def primary_label(self) -> PrimaryLabel | None:
+        """The label from the fixed set of six, if the entry has one."""
+        return next((label for label in PrimaryLabel if label.value in self.labels), None)
+
 
 # --------------------------------------------------------------------------- ledger
 

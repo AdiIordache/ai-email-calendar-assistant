@@ -71,13 +71,12 @@ load_deployment() {
   ZONE="${ZONE:-$REGION-a}"
   MACHINE_TYPE="$(env_value GCP_MACHINE_TYPE "$ENV_FILE")"
   ALERT_EMAIL="$(env_value ALERT_EMAIL "$ENV_FILE")"
-  DASHBOARD_PORT="$(port_value DASHBOARD_PORT "$ENV_FILE")"
   TEMPORAL_UI_PORT="$(port_value TEMPORAL_UI_PORT "$ENV_FILE")"
   # On the command line, where they win over a terraform.tfvars that somebody left here.
   TF_VARS=(
     "-var=project_id=$PROJECT" "-var=region=$REGION" "-var=zone=$ZONE"
     "-var=alert_email=$ALERT_EMAIL"
-    "-var=dashboard_port=$DASHBOARD_PORT" "-var=temporal_ui_port=$TEMPORAL_UI_PORT"
+    "-var=temporal_ui_port=$TEMPORAL_UI_PORT"
   )
   if [ -n "$MACHINE_TYPE" ]; then TF_VARS+=("-var=machine_type=$MACHINE_TYPE"); fi
 }

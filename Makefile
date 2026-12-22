@@ -72,7 +72,7 @@ UP_TIMEOUT ?= 300
 # With the optional MCP server, so that showing and stopping the stack never forgets it.
 COMPOSE_WITH_MCP = $(COMPOSE) --profile mcp
 
-.PHONY: up mcp down logs ps stack-check reset stack-env
+.PHONY: up mcp down logs ps report stack-check reset stack-env
 
 stack-env:
 	@test -f .env || { echo "There is no .env file. Run: cp .env.example .env, then fill in the lines marked REQUIRED (docs/running.md)."; exit 1; }
@@ -101,8 +101,8 @@ up: stack-env ## Build and start everything, and wait until it is healthy: make 
 			echo "--- $$service"; $(COMPOSE) logs --no-log-prefix --tail 5 $$service; done; \
 		exit 1; }
 	@echo
-	@echo "Dashboard:    http://$$($(COMPOSE) port dashboard 8000 | sed 's/127.0.0.1/localhost/')"
 	@echo "Temporal UI:  http://$$($(COMPOSE) port temporal-ui 8080 | sed 's/127.0.0.1/localhost/')"
+	@echo "Recent emails, service levels and connections: make report"
 	@echo "Test it with make stack-check, follow it with make logs, stop it with make down."
 
 mcp: ## Start everything as make up does, and the optional read-only MCP server
@@ -117,6 +117,9 @@ logs: ## Follow the logs: make logs [SERVICE=worker]
 
 ps: ## Show the state of every container
 	$(COMPOSE_WITH_MCP) ps -a
+
+report: stack-env ## Recent emails, service levels, connections: make report [ARGS="--limit 50"]
+	@$(COMPOSE) run --rm --no-deps -T worker python -m assistant.report $(ARGS)
 
 stack-check: stack-env ## Test the running stack from end to end (read-only)
 	@COMPOSE="$(COMPOSE)" scripts/stack_check.sh

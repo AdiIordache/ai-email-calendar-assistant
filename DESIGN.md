@@ -11,7 +11,7 @@ This document describes the design and the reasons for it. Terms: a *model call*
 3. Take the action the label calls for, automatically where allowed. (acts)
 4. For meeting requests: read the proposed times, plan around the existing calendar, propose a slot. (reads the user's own data, then acts)
 5. Ask the manager by email before any calendar write or any reply written on the manager's behalf; act on `APPROVE`, drop on `REJECT`. (acts)
-6. Record a structured audit entry for every message and show the state in a read-only dashboard.
+6. Record a structured audit entry for every message and show the state, read-only: runs in the Temporal UI, figures in a terminal report.
 
 ### Non-functional
 
@@ -50,7 +50,7 @@ Triggers:
 - **Poller**: a Temporal Schedule every `POLL_INTERVAL_SECONDS` starts a short poll workflow that lists new messages and routes each one.
 - **Manager reply**: an email that answers an approval request, normally in its thread; routed as a signal to the waiting run.
 
-Operator surface (read-only): dashboard `GET /`, `GET /emails`, `GET /emails/{message_id}`, `GET /approvals`, `GET /healthz`, `GET /readyz`, `GET /metrics`; Temporal UI for traces; an optional MCP server (section 5.6). `make auth`, `make up`, `make eval`, `make deploy`, `make destroy`.
+Operator surface (read-only): the Temporal UI for runs; `make report` for the recent emails, the service levels and the connections (section 5.4); an optional MCP server (section 5.6). `make auth`, `make up`, `make eval`, `make deploy`, `make destroy`.
 
 Identity never comes from message text: the manager is identified by the checks in section 5.2, internal senders by `INTERNAL_DOMAINS`.
 
@@ -82,7 +82,7 @@ flowchart LR
   A7 --- Cal[(Google Calendar)]
   A4 --- Cal
   A8 --- PG[(PostgreSQL)]
-  Dashboard --- PG
+  Report[make report] --- PG
   MCP[MCP server, optional] --- PG
   MCP -. dry run .- LLM
   WF --- Temporal[(Temporal + UI)]
@@ -198,9 +198,11 @@ Transient errors (timeouts, 408, 429, 5xx) retry with backoff, and so do errors 
 
 ### 5.4 Audit and observability
 
-One `AuditEntry` per message, written to PostgreSQL (the full entry: what the dashboard shows). A shorter JSON log line is written with it (ids, labels, actions with their status, outcome, reasons and timings: sender and subject stay out of the logs); mail that Gmail filed as spam and messages that could not be routed get their entry from the poller, without that line. The entry holds: message id, thread id, sender, subject, received time, labels, urgent, each action with mode and status (`done`, `skipped`, `pending_approval`, `approved`, `rejected`, `expired`, `failed`), outcome (`completed`, `awaiting_approval`, `needs_review`, `failed`), model usage per call (provider, model, prompt version, tokens, latency), the model's summary, why a reply was held back, what the guardrails changed, steps that needed a second retry budget, error. Temporal UI shows the step-by-step trace of each run; the dashboard links each row to it. Prometheus metrics: emails by label and outcome, actions by type and status, model calls and tokens, approvals by status, circuit state, polls, failures (full list in `docs/operations.md`). The latency of a model call is only in the audit entry.
+One `AuditEntry` per message, written to PostgreSQL (the full entry). Once it is stored, the JSON log line `audit_entry` follows (message id, label, actions with their status, the email's outcome, any error: sender and subject stay out of the logs), also for mail that Gmail filed as spam and messages that could not be routed. The entry holds: message id, thread id, sender, subject, received time, labels, urgent, each action with mode and status (`done`, `skipped`, `pending_approval`, `approved`, `rejected`, `expired`, `failed`), outcome (`completed`, `awaiting_approval`, `needs_review`, `failed`), model usage per call (provider, model, prompt version, tokens, latency), the model's summary, why a reply was held back, what the guardrails changed, steps that needed a second retry budget, error.
 
-**Outcomes are registered in Temporal.** An organisation that runs many agents on one Temporal server wants one place to look, not a page per agent. So each run carries four search attributes with names any agent can share (`AgentCategory`, `AgentOutcome`, `AgentApproval`, `AgentUrgent`), whose values come from fixed enums because search attributes are stored unencrypted, and a details card with the sender, the subject, the actions and the outcome, on which text from the email is only shown as inert, cleaned text. Setting an attribute that a namespace lacks would block a run for ever. The worker therefore asks at its start whether all four exist and writes the answer into the input of each run it starts: without them it logs a warning and the runs go on untagged. Temporal filters and counts; it computes no rates or percentiles.
+**One UI, Temporal's.** An organisation that runs many agents on one Temporal server wants one place to look, not a dashboard per agent to run and protect; so the stack has no web page of its own. Each run carries four search attributes with names any agent can share (`AgentCategory`, `AgentOutcome`, `AgentApproval`, `AgentUrgent`), whose values come from fixed enums because search attributes are stored unencrypted, and a details card with the sender, the subject, the actions and the outcome, on which text from the email is only shown as inert, cleaned text. Setting an attribute that a namespace lacks would block a run for ever. The worker therefore asks at its start whether all four exist and writes the answer into the input of each run it starts: without them it logs a warning and the runs go on untagged.
+
+**What Temporal cannot compute comes from `make report`.** Temporal filters and counts; it computes no rates or percentiles. The report reads the audit entries and the approvals and prints the recent emails, the error rate, the handling time, the approval wait and the model latency, and the state of the connections. There is no metrics endpoint, because nothing here scrapes one: a fleet that collects worker metrics centrally would switch on the Temporal SDK's runtime telemetry (Prometheus or OTLP), which is not built.
 
 ### 5.5 Cost and latency
 
@@ -231,9 +233,9 @@ End-to-end scenario tests run the real workflow against fake Gmail and Calendar 
 | Store | PostgreSQL (separate database on the same server), psycopg 3, plain SQL migrations, behind a `Store` protocol |
 | Model | `LLMClient` protocol; adapters: Anthropic, OpenAI / Azure OpenAI, and a development `bridge`; native strict structured output; no sampling parameters |
 | Google | Gmail and Calendar REST APIs, OAuth desktop flow run once (`make auth`), refresh token through the environment |
-| UI | FastAPI + Jinja templates, read-only |
-| Packaging | Docker Compose: worker, dashboard, Temporal server, Temporal UI, PostgreSQL; the MCP server (official `mcp` SDK) behind a profile |
-| Cloud | Terraform: one Compute Engine VM running the same compose stack, secrets from Secret Manager, no public ingress, IAP tunnel for the UIs |
+| UI | Temporal's; `make report` in the terminal |
+| Packaging | Docker Compose: worker, Temporal server, Temporal UI, PostgreSQL; the MCP server (official `mcp` SDK) behind a profile |
+| Cloud | Terraform: one Compute Engine VM running the same compose stack, secrets from Secret Manager, no public ingress, IAP tunnel for the Temporal UI |
 | CI | GitHub Actions: lint, types, tests |
 
 Configuration is environment-only; `.env.example` lists every variable. No credential is baked into the image or committed.

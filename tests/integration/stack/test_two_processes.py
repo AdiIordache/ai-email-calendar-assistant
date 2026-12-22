@@ -103,7 +103,7 @@ class Office:
             "TEMPORAL_NAMESPACE": self.client.namespace,
             "TEMPORAL_TASK_QUEUE": self.queue,
             "POLL_INTERVAL_SECONDS": "1",
-            "METRICS_PORT": "0",
+            "WORKER_HEALTH_PORT": "0",
             "LLM_TIMEOUT_SECONDS": "2",
             "RETRY_INITIAL_SECONDS": "0.1",
             "QA_PORT": str(self.port),

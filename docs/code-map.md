@@ -11,7 +11,7 @@ Every module of the assistant and its evals, in the order to read them. The firs
 - Whether a mail may be sent now or already went out: `SideEffects.send` in `src/assistant/workflows/side_effects.py`; for a booking, `book_event` in `src/assistant/workflows/approval_steps.py`.
 - When calls to a failing service stop and start again: `admit`, `succeeded` and `failed` in `src/assistant/resilience/rules.py`.
 
-**Who may import whom.** The rules (`domain`, `mail`, `scheduling`, `pipeline`) do no I/O themselves and know the outside only through the interfaces in `ports.py`. The adapters (`google`, `llm`, `store`) implement those interfaces and do not import each other. Only `wiring.py`, `workflows/deps.py`, `worker`, `dashboard/app.py` and `mcp_server/__main__.py` choose an adapter and connect it; `tests/unit/test_layering.py` holds the full table and fails on any other import.
+**Who may import whom.** The rules (`domain`, `mail`, `scheduling`, `pipeline`) do no I/O themselves and know the outside only through the interfaces in `ports.py`. The adapters (`google`, `llm`, `store`) implement those interfaces and do not import each other. Only `wiring.py`, `workflows/deps.py`, `worker`, `report/__main__.py` and `mcp_server/__main__.py` choose an adapter and connect it; `tests/unit/test_layering.py` holds the full table and fails on any other import.
 
 ## 1. What to do with an email
 
@@ -47,6 +47,7 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/workflows/activities.py` | the steps of that workflow, except an approval |
 | `src/assistant/workflows/approval_steps.py` | the steps of an approval: ask, record the answer, book and reply, tell the manager |
 | `src/assistant/workflows/side_effects.py` | sends mail and changes labels once, with the ledger |
+| `src/assistant/workflows/audit_log.py` | stores an audit entry and writes its log line |
 | `src/assistant/workflows/steps.py` | the log line around every step, and which errors are retried |
 | `src/assistant/workflows/poll_workflow.py` | one poll of the inbox: the order of its steps |
 | `src/assistant/workflows/poller.py` | the steps of a poll: list, route, move the cursor |
@@ -62,8 +63,8 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/worker/schedule.py` | the Temporal schedule that starts the polls |
 | `src/assistant/worker/search_attributes.py` | whether the namespace has the search attributes, asked once at the start |
 | `src/assistant/worker/check.py` | `--check`: tests the configuration and the connections |
-| `src/assistant/worker/metrics.py` | the metrics of one worker |
-| `src/assistant/worker/metrics_server.py` | serves `/metrics` and `/healthz` |
+| `src/assistant/worker/health.py` | serves `/healthz` for the container's health check |
+| `src/assistant/worker/hosts.py` | refuses requests for an unknown host name |
 
 ## 3. The outside world: mail, Google, the model
 
@@ -116,16 +117,13 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/logging_setup.py` | JSON log lines without private data |
 | `src/assistant/shown_text.py` | text from an email, cleaned to be shown: no tokens, secrets or hidden characters |
 | `src/assistant/monitoring/totals.py` | totals over the latest audit entries |
-| `src/assistant/monitoring/metrics.py` | the Prometheus metrics from the database |
-| `src/assistant/monitoring/hosts.py` | refuses requests for an unknown host name |
-| `src/assistant/dashboard/app.py` | the read-only pages |
-| `src/assistant/dashboard/query.py` | the page number and filters of the email list |
-| `src/assistant/dashboard/connections.py` | the breaker table on the overview |
-| `src/assistant/dashboard/present.py` | how values are shown |
-| `src/assistant/dashboard/security.py` | the security headers |
+| `src/assistant/monitoring/service_levels.py` | error rate, handling time, approval wait and model latency of the latest emails |
+| `src/assistant/report/__main__.py` | `make report`: reads the database once and prints |
+| `src/assistant/report/content.py` | what the report says, with every untrusted text cleaned; its JSON form |
+| `src/assistant/report/text.py` | the report as text for a terminal |
 | `src/assistant/mcp_server/tools.py` | the five read-only tools of the optional MCP server |
 | `src/assistant/mcp_server/triage.py` | its dry run: what the assistant would do with an email |
-| `src/assistant/mcp_server/results.py` | what the tools return, and how text from an email is cleaned |
+| `src/assistant/mcp_server/results.py` | what the tools return, and which fields hold text from an email |
 | `src/assistant/mcp_server/server.py` | registers the tools with the MCP SDK; the log line, the host check |
 | `src/assistant/mcp_server/__main__.py` | the command line; connects the database, read-only, and the model |
 

@@ -1,4 +1,4 @@
-"""The worker process: its settings, the schedule, the metrics endpoint and the shutdown."""
+"""The worker process: its settings, the schedule, the health endpoint and the shutdown."""
 
 from __future__ import annotations
 
@@ -39,26 +39,16 @@ from temporalio.worker import Worker
 from assistant.domain.action_names import approval_request
 from assistant.domain.ids import ledger_key, workflow_id
 from assistant.domain.models import (
-    ActionRecord,
-    ActionStatus,
-    ActionType,
-    ApprovalMode,
-    ApprovalStatus,
     LedgerState,
-    ModelUsage,
     Outcome,
     OutgoingEmail,
     SentMessage,
 )
 from assistant.google.fake_gmail import FakeGmail
 from assistant.google.serial import SerialCalls
-from assistant.ports import PermanentError, TransientError
-from assistant.resilience.rules import GMAIL, CircuitState, TransitionReason
-from assistant.store.breakers import MemoryBreakerStore
-from assistant.wiring import build_breakers
+from assistant.ports import PermanentError
 from assistant.worker import schedule as schedule_module
-from assistant.worker.metrics import Counters, Metrics
-from assistant.worker.metrics_server import http_server, metrics_app
+from assistant.worker.health import health_app, http_server
 from assistant.worker.process import (
     MAX_CONCURRENT_ACTIVITIES,
     concurrent_activities,
@@ -70,10 +60,9 @@ from assistant.worker.process import (
 from assistant.worker.schedule import ensure_schedule
 from assistant.worker.settings import load_settings
 from assistant.workflows.contracts import POLL_SCHEDULE_ID, POLL_WORKFLOW
-from assistant.workflows.poller import PollerActivities, PollOutcome, PollSummary
+from assistant.workflows.poller import PollerActivities
 from tests.builders import make_settings
-from tests.unit.dashboard.builders import approval, audit_entry
-from tests.workflow.support import ManualClock, World
+from tests.workflow.support import World
 from tests.workflow.test_deps import COMPLETE
 
 from .harness import UniqueGmail, new_inbox
@@ -90,7 +79,7 @@ pytestmark = [pytest.mark.workflow, pytest.mark.asyncio(loop_scope="session")]
     [
         ("POLL_INTERVAL_SECONDS", "soon"),
         ("POLL_INTERVAL_SECONDS", "0"),
-        ("METRICS_PORT", "70000"),
+        ("WORKER_HEALTH_PORT", "70000"),
         ("TEMPORAL_TASK_QUEUE", " "),
         ("LLM_PROVIDER", "nobody"),
         ("MANAGER_TIMEZONE", "Nowhere/City"),
@@ -130,9 +119,9 @@ async def test_the_start_fails_naming_the_missing_variable(
 async def test_the_process_ends_with_an_error_code_when_it_cannot_start(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("METRICS_PORT", "none")
+    monkeypatch.setenv("WORKER_HEALTH_PORT", "none")
     assert main([]) == 1
-    assert "METRICS_PORT" in capsys.readouterr().err
+    assert "WORKER_HEALTH_PORT" in capsys.readouterr().err
 
 
 async def test_the_command_logs_why_it_cannot_start() -> None:
@@ -252,104 +241,39 @@ async def test_a_real_server_keeps_one_schedule_and_takes_the_new_interval(serve
     assert schedule.state.paused
 
 
-# --------------------------------------------------------------------------- metrics
+# --------------------------------------------------------------------------- health
 
 
-async def _get(app: Any, path: str = "/metrics", host: str = "worker:9464") -> httpx.Response:
-    transport = httpx.ASGITransport(app=app)
+async def _get(path: str, host: str = "worker:9464") -> httpx.Response:
+    transport = httpx.ASGITransport(app=health_app())
     async with httpx.AsyncClient(transport=transport, base_url="http://worker:9464") as client:
         return await client.get(path, headers={"host": host})
 
 
-async def test_the_metrics_show_the_store_the_circuits_and_this_process() -> None:
-    clock = ManualClock()
-    world = World(clock=clock)
-    usage = ModelUsage(
-        purpose="classify", provider="openai", model="m1", prompt_version="1", input_tokens=7
-    )
-    record = ActionRecord(type=ActionType.ARCHIVE, mode=ApprovalMode.AUTO, status=ActionStatus.DONE)
-    await world.store.upsert_audit(
-        audit_entry(
-            labels=["TASK"], outcome=Outcome.COMPLETED, actions=[record], model_usage=[usage]
-        )
-    )
-    pending = approval(created_at=clock.now - timedelta(hours=2))
-    await world.store.save_approval(pending)
-    breakers = MemoryBreakerStore()
-    settings = make_settings(circuit_failure_threshold=1)
-    with pytest.raises(TransientError):
-        await build_breakers(settings, breakers, clock=clock)[GMAIL].call(_down)
-
-    counters = Counters()
-    counters.polled(PollSummary(outcome=PollOutcome.OK))
-    counters.activity_failures.labels(activity="classify").inc()
-    counters.failed_over("timeout")
-    counters.circuit_changed(
-        GMAIL, CircuitState.CLOSED, CircuitState.OPEN, TransitionReason.THRESHOLD
-    )
-    metrics = Metrics(world.store, breakers, counters, clock=clock)
-    response = await _get(metrics_app(metrics, settings))
-
-    assert response.status_code == 200
-    lines = response.text.splitlines()
-    for line in (
-        'assistant_emails{label="TASK",outcome="completed"} 1.0',
-        'assistant_actions{status="done",type="archive"} 1.0',
-        'assistant_model_calls{model="m1",provider="openai"} 1.0',
-        'assistant_model_tokens{direction="input",model="m1",provider="openai"} 7.0',
-        'assistant_approvals{status="pending"} 1.0',
-        'assistant_approvals{status="expired"} 0.0',
-        "assistant_oldest_pending_approval_age_seconds 7200.0",
-        'assistant_circuit_state{dependency="gmail",state="open"} 1.0',
-        'assistant_circuit_state{dependency="gmail",state="closed"} 0.0',
-        'assistant_circuit_state{dependency="llm",state="closed"} 1.0',
-        "assistant_database_up 1.0",
-        'assistant_polls_total{outcome="ok"} 1.0',
-        'assistant_activity_failures_total{activity="classify"} 1.0',
-        "assistant_model_failovers_total 1.0",
-        'assistant_circuit_changes_total{dependency="gmail",reason="threshold",state="open"} 1.0',
-    ):
-        assert line in lines
-    assert pending.status is ApprovalStatus.PENDING
-
-
-async def _down() -> None:
-    raise TransientError("no answer")
-
-
-async def test_the_metrics_survive_a_lost_database(monkeypatch: pytest.MonkeyPatch) -> None:
-    world = World()
-    counters = Counters()
-    counters.polled(PollSummary(outcome=PollOutcome.FAILED))
-    metrics = Metrics(world.store, MemoryBreakerStore(), counters)
-
-    async def lost(**_: Any) -> Any:
-        raise TransientError("no database")
-
-    monkeypatch.setattr(world.store, "list_audit", lost)
-    text = (await _get(metrics_app(metrics, world.settings))).text
-    assert "assistant_database_up 0.0" in text
-    assert 'assistant_polls_total{outcome="failed"} 1.0' in text
-
-
 @pytest.mark.parametrize(
     ("host", "status"),
-    [("worker:9464", 200), ("localhost", 200), ("evil.example", 400), ("evil.example:9464", 400)],
+    [
+        *(("worker:9464", 200), ("localhost", 200), ("LOCALHOST:9464", 200), ("[::1]:9464", 200)),
+        *(("evil.example", 400), ("evil.example:9464", 400), ("localhost.evil.example", 400)),
+        *(("[::2]:9464", 400), ("", 400), ("localhost@evil.example", 400)),
+    ],
 )
 async def test_only_expected_host_names_are_answered(host: str, status: int) -> None:
-    world = World()
-    app = metrics_app(Metrics(world.store, MemoryBreakerStore()), world.settings)
-    assert (await _get(app, "/healthz", host)).status_code == status
+    response = await _get("/healthz", host)
+    assert response.status_code == status
+    assert response.text == ("ok" if status == 200 else "Invalid Host header")
+
+
+async def test_the_worker_serves_nothing_but_its_health() -> None:
+    assert (await _get("/metrics")).status_code == 404
+    assert (await _get("/")).status_code == 404
 
 
 async def test_the_server_answers_to_its_own_address_and_names_a_taken_port() -> None:
-    """A scraper that finds scaled workers through DNS calls each by its address."""
-    world = World()
-    app = metrics_app(Metrics(world.store, MemoryBreakerStore()), world.settings)
-    async with http_server(app, 0) as port, httpx.AsyncClient() as client:
+    async with http_server(health_app(), 0) as port, httpx.AsyncClient() as client:
         assert (await client.get(f"http://127.0.0.1:{port}/healthz")).status_code == 200
-        with pytest.raises(PermanentError, match="METRICS_PORT"):
-            async with http_server(app, port):
+        with pytest.raises(PermanentError, match="WORKER_HEALTH_PORT"):
+            async with http_server(health_app(), port):
                 pytest.fail("the port was taken")
     with socket.create_server(("", port)):
         pass  # free again
@@ -374,7 +298,7 @@ async def test_a_stop_lets_the_running_activity_finish(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    world = World(temporal_task_queue=f"stop-{uuid.uuid4()}", metrics_port=0)
+    world = World(temporal_task_queue=f"stop-{uuid.uuid4()}", worker_health_port=0)
     made: list[dict[str, Any]] = []
 
     def with_slow(client: Client, **options: Any) -> Worker:
@@ -391,9 +315,7 @@ async def test_a_stop_lets_the_running_activity_finish(
     monkeypatch.setattr("assistant.worker.process.Worker", with_slow)
     stop = asyncio.Event()
     with caplog.at_level(logging.INFO, logger="assistant.worker"):
-        running = asyncio.create_task(
-            serve(world.deps, MemoryBreakerStore(), temporal.client, stop)
-        )
+        running = asyncio.create_task(serve(world.deps, temporal.client, stop))
         handle = await temporal.client.start_workflow(
             SlowWorkflow.run,
             id=f"slow-{uuid.uuid4()}",
@@ -449,16 +371,14 @@ async def test_a_mail_under_way_when_the_worker_must_stop_goes_out_once(
     # The test server keeps offering a cached run to the worker that is gone; a real one does not.
     monkeypatch.setattr("assistant.worker.process.Worker", partial(Worker, max_cached_workflows=0))
     queue = f"stop-{uuid.uuid4()}"
-    inbox = await new_inbox(temporal, temporal_task_queue=queue, metrics_port=0)
+    inbox = await new_inbox(temporal, temporal_task_queue=queue, worker_health_port=0)
     inbox.task_queue = queue
     gmail = SlowSendGmail(inbox.settings.gmail_address, clock=inbox.world.clock)
     inbox.gmail = inbox.world.gmail = gmail
     inbox.rebuild(gmail=gmail)
 
     def start(stop: asyncio.Event) -> asyncio.Task[None]:
-        return asyncio.create_task(
-            serve(inbox.world.deps, MemoryBreakerStore(), temporal.client, stop)
-        )
+        return asyncio.create_task(serve(inbox.world.deps, temporal.client, stop))
 
     first = start(stop := asyncio.Event())
     try:

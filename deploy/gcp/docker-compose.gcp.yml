@@ -14,4 +14,3 @@ services:
   temporal-ui: *cloud-logging
   migrate: *cloud-logging
   worker: *cloud-logging
-  dashboard: *cloud-logging

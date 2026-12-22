@@ -32,16 +32,14 @@ jobs:
       - run: cp .env.example .env
       - run: docker compose config -q
       - run: docker compose build worker
-      - name: The image runs, not as root, with its migrations and pages
+      - name: The image runs, not as root, with its migrations
         run: |
           docker run --rm --read-only --network none email-assistant:local python -c "
           import os
           from importlib.resources import files
-          import assistant.dashboard.app, assistant.worker
+          import assistant.report.__main__, assistant.worker
           assert os.getuid() != 0
           root = files('assistant')
           assert any(f.name.endswith('.sql') for f in (root / 'store' / 'migrations').iterdir())
-          assert (root / 'dashboard' / 'templates' / 'base.html').is_file()
-          assert (root / 'dashboard' / 'static' / 'dashboard.css').is_file()
           "
       - run: bash -n scripts/stack_check.sh deploy/postgres/init-app-db.sh deploy/temporal/setup-postgres.sh deploy/temporal/create-namespace.sh

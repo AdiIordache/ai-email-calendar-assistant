@@ -29,11 +29,10 @@ output "bucket_name" {
 }
 
 output "tunnel_command" {
-  description = "Opens the dashboard and the Temporal UI on localhost; `make tunnel` does the same."
+  description = "Opens the Temporal UI on localhost; `make tunnel` does the same."
   value = join(" ", [
     "gcloud compute ssh ${google_compute_instance.vm.name}",
     "--project=${var.project_id} --zone=${var.zone} --tunnel-through-iap -- -N",
-    "-L 127.0.0.1:${var.dashboard_port}:127.0.0.1:${var.dashboard_port}",
     "-L 127.0.0.1:${var.temporal_ui_port}:127.0.0.1:${var.temporal_ui_port}",
   ])
 }

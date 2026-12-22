@@ -40,7 +40,7 @@ from assistant.mcp_server.results import (
     email_summary,
 )
 from assistant.mcp_server.triage import triage
-from assistant.monitoring.totals import WINDOW, is_urgent, primary_label, summarize
+from assistant.monitoring.totals import WINDOW, is_urgent, summarize
 from assistant.pipeline.outgoing import NoticeKind
 from assistant.ports import LLMClient, PermanentError, StateReader, TransientError
 from assistant.resilience.rules import CIRCUITS, BreakerStatus, BreakerStore
@@ -256,7 +256,7 @@ def _matches(entry: AuditEntry, label: LabelFilter | None, outcome: Outcome | No
         return False
     if label == URGENT_LABEL:
         return is_urgent(entry)
-    return label is None or primary_label(entry) == label
+    return label is None or entry.primary_label == label
 
 
 def _circuit(name: str, stored: BreakerStatus | None) -> Circuit:

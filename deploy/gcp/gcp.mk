@@ -11,7 +11,7 @@ deploy-check: ## Test .env and the cloud project for make deploy; changes nothin
 destroy: ## Remove the cloud deployment and its database (asks first; ARGS=--yes does not)
 	@deploy/gcp/destroy.sh $(ARGS)
 
-tunnel: ## Open the cloud dashboard and Temporal UI on localhost: make tunnel [ARGS=--db]
+tunnel: ## Open the cloud's Temporal UI on localhost: make tunnel [ARGS=--db]
 	@deploy/gcp/tunnel.sh $(ARGS)
 
 cloud-status: ## Show the state of the VM and its containers

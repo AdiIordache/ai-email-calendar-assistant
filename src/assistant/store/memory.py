@@ -15,12 +15,13 @@ import asyncio
 import json
 import re
 from collections import defaultdict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 
+from assistant.domain import action_names, ids
 from assistant.domain.models import (
     ApprovalRequest,
     ApprovalStatus,
@@ -49,6 +50,7 @@ class _Intent:
     """A ledger row without its key."""
 
     kind: str
+    started_at: datetime
     result: str | None = None  # JSON text once completed
 
     def entry(self, key: str) -> LedgerEntry:
@@ -59,10 +61,15 @@ class _Intent:
         )
 
 
-class MemoryStore(Store):
-    """``Store`` held in process memory."""
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
 
-    def __init__(self) -> None:
+
+class MemoryStore(Store):
+    """``Store`` held in process memory. ``clock`` stands in for the clock of the database."""
+
+    def __init__(self, *, clock: Callable[[], datetime] = _utc_now) -> None:
+        self._clock = clock
         self._cursor: str | None = None
         self._first_times: dict[str, datetime] = {}
         self._processed: set[str] = set()
@@ -114,7 +121,7 @@ class MemoryStore(Store):
         require_text(kind=kind)
         intent = self._ledger.get(key)
         if intent is None:
-            self._ledger[key] = _Intent(kind=kind)
+            self._ledger[key] = _Intent(kind=kind, started_at=as_utc(self._clock()))
             return LedgerEntry(key=key, kind=kind, state=LedgerState.NEW)
         return intent.entry(key)
 
@@ -125,7 +132,7 @@ class MemoryStore(Store):
         if intent is None:
             raise PermanentError(f"ledger_complete: no intent recorded for {key!r}")
         if intent.result is None:
-            self._ledger[key] = _Intent(kind=intent.kind, result=text)
+            self._ledger[key] = replace(intent, result=text)
 
     async def ledger_get(self, key: str) -> LedgerEntry | None:
         require_key(key=key)
@@ -229,6 +236,20 @@ class MemoryStore(Store):
         # Same order as PostgresStore: update time, then message id in byte order.
         entries.sort(key=lambda e: (e.updated_at, e.message_id), reverse=True)
         return entries[offset : offset + limit]
+
+    async def unfinished_since(self, since: datetime, limit: int) -> list[datetime]:
+        require_aware(since=since)
+        require_page("unfinished_since", limit=limit)
+        route = ids.ledger_key("", action_names.ROUTE)
+        started = [
+            intent.started_at
+            for key, intent in self._ledger.items()
+            if intent.kind == "route"
+            and (intent.entry(key).result or {}).get("kind") == "started"
+            and intent.started_at > since
+            and key.removesuffix(route) not in self._audit
+        ]
+        return sorted(started)[:limit]
 
     def _audit_entry(self, message_id: str) -> AuditEntry | None:
         text = self._audit.get(message_id)

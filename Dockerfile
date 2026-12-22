@@ -13,7 +13,7 @@ COPY pyproject.toml uv.lock README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-project
 
-# Not editable: the package, its SQL migrations and the dashboard's pages land in the venv.
+# Not editable: the package and its SQL migrations land in the venv.
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable

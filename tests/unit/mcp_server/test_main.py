@@ -15,8 +15,8 @@ from assistant.ports import PermanentError, TransientError
 from assistant.resilience.guarded import GuardedLLM
 from assistant.store.memory import MemoryStore
 from tests.builders import make_settings
-from tests.unit.dashboard.builders import UNREACHABLE_DATABASE
 from tests.unit.mcp_server.support import error_text
+from tests.unit.monitoring.builders import UNREACHABLE_DATABASE
 from tests.unit.routing.test_logging_setup import _restored_loggers
 
 __all__ = ["_restored_loggers"]

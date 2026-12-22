@@ -100,7 +100,7 @@ class Stack:
     async def worker(self) -> AsyncIterator[None]:
         stop = asyncio.Event()
         client = self.inbox.temporal.client
-        serving = asyncio.create_task(serve(self.inbox.world.deps, self.breakers, client, stop))
+        serving = asyncio.create_task(serve(self.inbox.world.deps, client, stop))
         try:
             yield
         finally:
@@ -146,7 +146,7 @@ async def _stack(
         llm=llm or LabelLLM(answers),
         store=ObservedPostgresStore(pool),
         temporal_task_queue=f"stack-{uuid.uuid4()}",
-        metrics_port=0,
+        worker_health_port=0,
         **settings,
     )
     stack = Stack(inbox, pool)
@@ -293,7 +293,7 @@ async def test_the_process_polls_on_its_schedule_until_it_is_stopped(
             "temporal_namespace": "default",  # that of the client below
             "temporal_task_queue": schedule_id,
             "poll_interval_seconds": 1,
-            "metrics_port": 0,
+            "worker_health_port": 0,
         }
     )
     gmail = UniqueGmail(settings.gmail_address)

@@ -1,4 +1,4 @@
-"""Why a reply or a booking was held back, as the audit entry and the dashboard show it.
+"""Why a reply or a booking was held back, as the audit entry says it.
 
 Fixed phrases only, never text from the email or a provider.
 """

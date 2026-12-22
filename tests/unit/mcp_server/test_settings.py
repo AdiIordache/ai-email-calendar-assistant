@@ -14,7 +14,7 @@ def test_by_default_only_this_machine_reaches_the_server() -> None:
     assert settings.mcp_hosts() == {"localhost", "127.0.0.1", "[::1]"}
 
 
-def test_host_names_are_read_like_those_of_the_dashboard() -> None:
+def test_host_names_are_read_in_any_case_and_with_spaces() -> None:
     settings = make_settings(mcp_allowed_hosts=" Tools.Example , localhost,, ")
     assert settings.mcp_hosts() == {"tools.example", "localhost"}
 

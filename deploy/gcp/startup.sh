@@ -77,8 +77,8 @@ install_packages() {
       docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 }
 
-# The VM's own identity may read the whole .env. No container needs it, least of all the
-# dashboard, so none may ask the metadata server for it. Port 53 is the VM's name server.
+# The VM's own identity may read the whole .env. No container needs it, so none may
+# ask the metadata server for it. Port 53 is the VM's name server.
 # PREROUTING sees what comes from containers, not what the VM itself sends; the raw table exists
 # without Docker. After a reboot Docker starts the containers before this script runs, so a unit
 # sets the rule first, and Docker does not start without it. Never stop or restart that unit:

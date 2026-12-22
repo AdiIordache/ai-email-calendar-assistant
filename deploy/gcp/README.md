@@ -1,7 +1,7 @@
 # Deployment to Google Cloud
 
-One command puts the whole stack of `docker-compose.yml` on one Compute Engine VM: the worker, the
-dashboard, Temporal with its UI, and PostgreSQL. Nothing on it can be reached from the internet.
+One command puts the whole stack of `docker-compose.yml` on one Compute Engine VM: the worker,
+Temporal with its UI, and PostgreSQL. Nothing on it can be reached from the internet.
 The optional MCP server is not started there.
 
 ## Before you start
@@ -24,7 +24,7 @@ The optional MCP server is not started there.
 
 ```
 make deploy     # create everything, or roll out the last commit
-make tunnel     # the dashboard and the Temporal UI on localhost, until Ctrl-C
+make tunnel     # the Temporal UI on localhost, until Ctrl-C
 make destroy    # remove everything, the database included (asks for the project id)
 ```
 
@@ -35,8 +35,9 @@ make destroy    # remove everything, the database included (asks for the project
 | `make cloud-logs`, `make cloud-logs SINCE=1h` | the worker's latest 100 log lines from Cloud Logging |
 | `make tunnel ARGS=--db` | also forwards PostgreSQL |
 
-The tunnel uses the ports in `.env`, so the addresses are the same as with `make up`:
-http://localhost:8000 and http://localhost:8080 unless you changed them.
+The tunnel uses the port in `.env`, so the address is the same as with `make up`:
+http://localhost:8080 unless you changed it. The report of the VM is printed there, over SSH:
+`docs/operations.md`, "Service levels".
 
 `make deploy` tests the set-up, runs Terraform, uploads `.env` and the last commit, and waits until the
 VM has built the image, started the stack and passed `make stack-check`. The first time takes several
@@ -83,7 +84,7 @@ model provider bills separately.
 
 - **No way in from the internet.** The one firewall rule admits SSH from Identity-Aware Proxy, which
   checks your Google account first. SSH keys of the project are blocked; OS Login decides who may sign
-  in. The dashboard and the Temporal UI have no login, so they listen on the VM's loopback address only.
+  in. The Temporal UI has no login, so it listens on the VM's loopback address only.
 - **The external address is for outgoing traffic** (images, Gmail, Calendar, the model). Cloud NAT would
   do the same without an address, but costs more and adds two resources.
 - **Secrets** go from your `.env` to Secret Manager, and from there to `/opt/assistant/.env` on the VM,
@@ -195,6 +196,6 @@ Take them out, with the containers they replace:
 |---|---|
 | backups to any minute, a standby database | Cloud SQL for PostgreSQL (`DATABASE_URL`) |
 | no Temporal server to run | Temporal Cloud (`TEMPORAL_ADDRESS`, `TEMPORAL_API_KEY`) |
-| no VM, more workers | the worker as a Cloud Run worker pool, the dashboard as a service behind IAP |
+| no VM, more workers | the worker as a Cloud Run worker pool |
 
 Reading the inbox without polling (Gmail push through Pub/Sub) would need new code.

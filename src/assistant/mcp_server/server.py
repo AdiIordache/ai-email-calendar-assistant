@@ -1,7 +1,7 @@
 """The MCP server around the tools: their registration, the log line of a call, the HTTP side.
 
 The official SDK speaks the protocol. There is no login, so the server is bound to localhost and,
-like the dashboard, answers only to the host names it was given.
+answers only to the host names it was given.
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ def http_app(tools: Tools, settings: Settings) -> Starlette:
     """The server over streamable HTTP at ``/mcp``, with ``/healthz`` beside it.
 
     Stateless: every request stands alone, so a restart breaks no client. The SDK refuses a
-    request for another host name (DNS rebinding, see ``monitoring.hosts``) or from a page of
+    request for another host name (DNS rebinding, see ``worker.hosts``) or from a page of
     another site.
     """
 

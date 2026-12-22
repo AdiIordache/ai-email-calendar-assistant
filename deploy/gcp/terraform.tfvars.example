@@ -6,8 +6,7 @@ zone         = "europe-west3-a"
 machine_type = "e2-standard-2"
 alert_email  = ""
 
-# The ports of docker-compose.yml (DASHBOARD_PORT, TEMPORAL_UI_PORT), for the tunnel command.
-dashboard_port   = 8000
+# The port of docker-compose.yml (TEMPORAL_UI_PORT), for the tunnel command.
 temporal_ui_port = 8080
 
 # Backup of the VM's disk. `make deploy` reads these from terraform.tfvars; the values are the defaults.

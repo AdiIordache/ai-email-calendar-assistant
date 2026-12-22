@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from datetime import time
 from enum import StrEnum
 from functools import lru_cache
 from math import inf
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The shortest and longest meeting the assistant books, in minutes: for the default length
@@ -171,13 +179,8 @@ class Settings(BaseSettings):
     temporal_namespace: str = "email-assistant"
     temporal_api_key: str = ""
     temporal_task_queue: str = "assistant"
-    temporal_ui_url: str = "http://localhost:8080"
-    dashboard_port: int = 8000  # used by docker-compose.yml only: the port on the host
-    # Host names the dashboard answers to (it has no login): local access, and the compose
-    # service name for a metrics scraper. "*" allows any host.
-    dashboard_allowed_hosts: str = "localhost,127.0.0.1,[::1],dashboard"
-    metrics_port: int = 9464
-    # The optional MCP server (it has no login). Host names without ports, as for the dashboard.
+    worker_health_port: int = 9464
+    # The optional MCP server (it has no login). Host names without ports.
     mcp_host: str = "127.0.0.1"  # the address it listens on
     mcp_port: int = Field(default=8765, ge=1, le=65535)
     mcp_allowed_hosts: str = "localhost,127.0.0.1,[::1]"
@@ -306,12 +309,6 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def _check_dashboard_hosts(self) -> Settings:
-        if not self.dashboard_hosts():
-            raise ValueError("DASHBOARD_ALLOWED_HOSTS must name at least one host (or *)")
-        return self
-
-    @model_validator(mode="after")
     def _check_mcp_server(self) -> Settings:
         if not self.mcp_host.strip():
             raise ValueError("MCP_HOST must be an address to listen on")
@@ -321,10 +318,6 @@ class Settings(BaseSettings):
                 "brackets (there is no *)"
             )
         return self
-
-    def dashboard_hosts(self) -> frozenset[str]:
-        """The Host names the dashboard answers to, lower case, without ports."""
-        return _host_names(self.dashboard_allowed_hosts)
 
     def mcp_hosts(self) -> frozenset[str]:
         """The Host names the MCP server answers to, lower case, without ports."""
@@ -359,3 +352,15 @@ def _host_names(value: str) -> frozenset[str]:
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def setting_problems(error: ValidationError) -> Iterator[str]:
+    """What is wrong with the settings, by variable, never with a value."""
+    for problem in error.errors(include_url=False, include_input=False):
+        cause = problem.get("ctx", {}).get("error")
+        if isinstance(cause, ValidationError):  # its text would quote the values
+            yield from setting_problems(cause)
+            continue
+        text = str(cause) if cause is not None else problem["msg"]
+        name = str(problem["loc"][0]).upper() if problem["loc"] else ""
+        yield text if name in text else f"{name}: {text}"

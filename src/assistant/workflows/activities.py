@@ -49,6 +49,7 @@ from assistant.ports import (
 from assistant.resilience.retries import activity_retry_budget, activity_retry_policy
 from assistant.shown_text import cleaner, shown_address
 from assistant.store.rules import storable_time
+from assistant.workflows.audit_log import write_entry
 from assistant.workflows.side_effects import SideEffects
 from assistant.workflows.steps import ERROR_CHARS, MessageDeletedError, Steps
 
@@ -369,7 +370,7 @@ class Activities:
             audit = audit_entry(entry, now=now, received_at=received_at)
             fields["labels"] = audit.labels
             fields["block_reasons"] = audit.block_reasons
-            await self._deps.store.upsert_audit(audit)
+            await write_entry(self._deps.store, audit)
 
 
 # --------------------------------------------------------------------------- helpers

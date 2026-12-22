@@ -30,6 +30,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, ValidationError
 
+from assistant.domain import action_names, ids
 from assistant.domain.models import (
     ApprovalRequest,
     ApprovalStatus,
@@ -180,6 +181,17 @@ WHERE EXCLUDED.updated_at >= audit.updated_at
 """
 
 _SELECT_AUDIT = "SELECT message_id, payload, outcome, received_at, updated_at FROM audit"
+
+# The rows that the poller's ``route_message`` writes about a message whose workflow it started. The
+# message id is the key without its last part (``ids.ledger_key``).
+_UNFINISHED_SINCE = """
+SELECT started_at FROM ledger
+WHERE kind = 'route' AND result->>'kind' = 'started' AND started_at > %(since)s
+AND NOT EXISTS (
+    SELECT 1 FROM audit WHERE audit.message_id = left(ledger.key, -length(%(route)s))
+)
+ORDER BY started_at LIMIT %(limit)s
+"""
 
 _COUNT_AUTO_REPLIES = """
 SELECT count(*) AS replies FROM auto_reply_log
@@ -500,6 +512,14 @@ class PostgresStore(Store):
             {"limit": limit, "offset": offset},
         )
         return [_audit_from_row(row) for row in rows]
+
+    async def unfinished_since(self, since: datetime, limit: int) -> list[datetime]:
+        require_aware(since=since)
+        require_page("unfinished_since", limit=limit)
+        route = ids.ledger_key("", action_names.ROUTE)
+        params = {"since": since, "route": route, "limit": limit}
+        rows = await self._fetch_all("unfinished_since", _UNFINISHED_SINCE, params)
+        return [as_utc(row["started_at"]) for row in rows]
 
     # ------------------------------------------------------------------ automatic replies
 

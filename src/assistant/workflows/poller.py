@@ -47,6 +47,7 @@ from assistant.ports import (
 )
 from assistant.shown_text import cleaner, shown_address
 from assistant.store.rules import storable_time
+from assistant.workflows.audit_log import write_entry
 from assistant.workflows.contracts import (
     EMAIL_WORKFLOW,
     EmailWorkflowInput,
@@ -130,7 +131,6 @@ class PollerActivities:
         self,
         deps: Deps,
         *,
-        on_poll: Callable[[PollSummary], None] | None = None,
         tag_runs: bool = False,
     ) -> None:
         """``tag_runs``: the namespace has the search attributes of ``workflows.tags``."""
@@ -141,7 +141,6 @@ class PollerActivities:
         # A bug is not retried for the whole budget: the messages behind this one are waiting.
         self._steps = Steps(deps.settings, deps.jitter, bug_attempts=BUG_ATTEMPTS)
         self._effects = SideEffects(deps.store, deps.gmail)
-        self._on_poll = on_poll
         self._tag_runs = tag_runs
         self._clean = cleaner(deps.settings)
 
@@ -228,8 +227,6 @@ class PollerActivities:
     async def report_poll(self, summary: PollSummary) -> None:
         """The one ``poll_completed`` line of a run."""
         logger.info(json.dumps({"event": "poll_completed", **summary.model_dump(mode="json")}))
-        if self._on_poll is not None:
-            self._on_poll(summary)
 
     # ----------------------------------------------------------------- listing
 
@@ -373,7 +370,7 @@ class PollerActivities:
         entry = audit_entry(run, now=now, received_at=storable_time(email.date, now))
         # The message had neither a run nor a decision; the label says what Gmail decided.
         changes = {"workflow_id": "", "labels": [PrimaryLabel.SPAM.value]}
-        await self._deps.store.upsert_audit(entry.model_copy(update=changes))
+        await write_entry(self._deps.store, entry.model_copy(update=changes))
 
     async def _record_failure(self, message_id: str, reason: str) -> None:
         """Label the message, best effort, and write its audit entry without reading it again."""
@@ -392,7 +389,7 @@ class PollerActivities:
             marked=marked,
         )
         entry = audit_entry(run, now=self._deps.clock())
-        await self._deps.store.upsert_audit(entry)
+        await write_entry(self._deps.store, entry)
 
 
 def _route_key(message_id: str) -> str:

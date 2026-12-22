@@ -6,7 +6,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 read -r -a compose <<<"${COMPOSE:-docker compose}"
-long_running=(postgresql temporal temporal-ui worker dashboard)
+long_running=(postgresql temporal temporal-ui worker)
 one_shot=(temporal-schema temporal-namespace migrate)
 failures=0
 
@@ -58,7 +58,7 @@ else
 fi
 awk '{print "           " $0}' <<<"$report"
 
-# --- the pages, through the published ports, as a person opens them
+# --- the page, through its published port, as a person opens it
 page() { # name, service, container port, path
   local address url
   address="$("${compose[@]}" port "$2" "$3" 2>/dev/null)"
@@ -69,9 +69,14 @@ page() { # name, service, container port, path
     failed "$1: no good answer from $url"
   fi
 }
-page "dashboard health" dashboard 8000 /healthz
-page "dashboard" dashboard 8000 /
 page "Temporal UI" temporal-ui 8080 /
+
+# --- the report reads the database, as `make report` does
+if "${compose[@]}" exec -T worker python -m assistant.report >/dev/null 2>&1; then
+  ok "report"
+else
+  failed "report: make report shows the error"
+fi
 
 # --- a new poll, read from the logs. The clock is the containers': on a Mac it may differ.
 since="$("${compose[@]}" exec -T worker date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -124,13 +129,13 @@ fi
 # --- nothing went wrong meanwhile. Older errors are only mentioned: after an outage that the
 # stack recovered from, they stay in the logs.
 errors() { grep -E '"level": "(ERROR|CRITICAL)"|^(ERROR|CRITICAL)[: ]|^Traceback'; }
-recent="$(new_lines worker dashboard | errors)"
+recent="$(new_lines worker | errors)"
 if [ -n "$recent" ]; then
   failed "logs: ERROR lines during this check"
   head -5 <<<"$recent" | cut -c1-300 | awk '{print "           " $0}'
 else
   ok "logs: no ERROR line during this check"
-  older="$("${compose[@]}" logs --no-log-prefix worker dashboard 2>/dev/null | errors | grep -c .)"
+  older="$("${compose[@]}" logs --no-log-prefix worker 2>/dev/null | errors | grep -c .)"
   if [ "$older" -gt 0 ]; then
     echo "         note: $older older ERROR line(s): make logs SERVICE=worker"
   fi

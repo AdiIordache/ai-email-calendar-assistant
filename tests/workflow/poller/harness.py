@@ -128,17 +128,13 @@ class Inbox:
         self.world.gmail = self.gmail
         self.rebuild(gmail=self.gmail)
         self.task_queue = f"poll-{uuid.uuid4()}"
-        self.summaries: list[PollSummary] = []
         INBOXES.append(self)
 
     def rebuild(self, **ports: Any) -> None:
         """Build the activities again on changed ports."""
         self.world.deps = replace(self.world.deps, **ports)
         self.world.activities = EmailActivities(self.world.deps)
-        self.poller = PollerActivities(self.world.deps, on_poll=self._observe)
-
-    def _observe(self, summary: PollSummary) -> None:
-        self.summaries.append(summary)
+        self.poller = PollerActivities(self.world.deps)
 
     @property
     def store(self) -> Observed:

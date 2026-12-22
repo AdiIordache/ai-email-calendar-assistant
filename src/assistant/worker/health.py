@@ -1,4 +1,4 @@
-"""The HTTP server inside the worker process: ``/metrics`` and ``/healthz``."""
+"""The HTTP server inside the worker process: ``/healthz``, for the container's health check."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 
 import uvicorn
-from prometheus_client import CONTENT_TYPE_LATEST
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
@@ -16,29 +15,25 @@ from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 from starlette.types import Scope
 
-from assistant.config import Settings
-from assistant.monitoring.hosts import AllowedHosts
 from assistant.ports import PermanentError
-from assistant.worker.metrics import Metrics
+from assistant.worker.hosts import AllowedHosts
+
+_NAMES = frozenset({"localhost", "127.0.0.1", "[::1]", "worker"})
 
 
-def metrics_app(metrics: Metrics, settings: Settings) -> Starlette:
-    """``/metrics`` and ``/healthz``. There is no login: like the dashboard it answers only to
-    expected host names, and to its own address, by which a scraper finds scaled workers."""
-    names = settings.dashboard_hosts() | {"worker"}
+def health_app() -> Starlette:
+    """``/healthz``, which says only that the process is alive. There is no login: it answers only
+    to the names of this machine and of the compose service, and to its own address."""
 
     def allowed(scope: Scope) -> frozenset[str]:
         server = scope.get("server")
-        return names | {server[0]} if server else names
-
-    async def exposition(_: Request) -> Response:
-        return Response(await metrics.exposition(), media_type=CONTENT_TYPE_LATEST)
+        return _NAMES | {server[0]} if server else _NAMES
 
     async def health(_: Request) -> Response:
         return PlainTextResponse("ok")
 
     return Starlette(
-        routes=[Route("/metrics", exposition), Route("/healthz", health)],
+        routes=[Route("/healthz", health)],
         middleware=[Middleware(AllowedHosts, allowed=allowed)],
     )
 
@@ -56,7 +51,9 @@ async def http_server(app: Starlette, port: int) -> AsyncIterator[int]:
     try:
         listener = socket.create_server(("", port))
     except OSError as error:
-        raise PermanentError(f"METRICS_PORT {port} cannot be used: {error.strerror}") from None
+        raise PermanentError(
+            f"WORKER_HEALTH_PORT {port} cannot be used: {error.strerror}"
+        ) from None
     config = uvicorn.Config(
         app, log_config=None, access_log=False, lifespan="off", timeout_graceful_shutdown=2
     )

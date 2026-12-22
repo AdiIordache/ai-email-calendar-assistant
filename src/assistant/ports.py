@@ -285,6 +285,11 @@ class AuditReader(Protocol):
         """Most recently updated first."""
         ...
 
+    async def unfinished_since(self, since: datetime, limit: int) -> list[datetime]:
+        """When each email was taken on, after ``since``, that has a run but no entry yet: the
+        oldest first, at most ``limit``."""
+        ...
+
 
 class AuditTrail(AuditReader, Protocol):
     """What was done with each message: one entry per message."""
@@ -295,7 +300,7 @@ class AuditTrail(AuditReader, Protocol):
 
 
 class StateReader(ApprovalReader, AuditReader, Protocol):
-    """All that the pages and the metrics show. Nothing here changes anything."""
+    """All that the report and the MCP server show. Nothing here changes anything."""
 
 
 class SenderLimits(Protocol):
@@ -349,4 +354,4 @@ class Locks(Protocol):
 
 
 class Store(PollProgress, Ledger, Approvals, AuditTrail, SenderLimits, SlotHolds, Locks, Protocol):
-    """The application's own state, shared by every worker and the dashboard."""
+    """The application's own state, shared by every worker."""

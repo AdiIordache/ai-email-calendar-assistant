@@ -24,7 +24,7 @@ from assistant.domain.models import (
     PrimaryLabel,
     Signals,
 )
-from assistant.monitoring.totals import is_urgent, primary_label
+from assistant.monitoring.totals import is_urgent
 from assistant.shown_text import Clean, shown_address
 
 # Not a ``type`` statement: the schema of the field shall hold the description itself.
@@ -125,7 +125,7 @@ def email_summary(entry: AuditEntry, approval: ApprovalStatus | None, clean: Cle
         updated_at=entry.updated_at,
         sender=shown_address(entry.from_address, clean),
         subject=clean(entry.subject),
-        label=primary_label(entry),
+        label=entry.primary_label,
         labels=entry.labels,
         urgent=is_urgent(entry),
         actions=[

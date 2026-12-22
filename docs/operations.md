@@ -10,7 +10,7 @@ PostgreSQL and Temporal, so a worker can be stopped, replaced or multiplied at a
 | `src/assistant/worker/settings.py` | the settings that stop a start |
 | `src/assistant/worker/connections.py` | what is built and connected at the start |
 | `src/assistant/worker/schedule.py` | the poll schedule |
-| `src/assistant/worker/metrics.py`, `metrics_server.py` | the metrics, and the endpoint that serves them |
+| `src/assistant/worker/health.py` | the `/healthz` endpoint |
 | `src/assistant/worker/check.py` | `--check` |
 | `src/assistant/workflows/poll_workflow.py` | one poll: the order of its steps, and what a failure means for the cursor |
 | `src/assistant/workflows/poller.py` | the steps of a poll: list the new messages, route each one, move the cursor |
@@ -99,6 +99,7 @@ from WARNING on whatever it says, because at DEBUG they write whole prompts.
 | `poll_completed` | one finished poll, see below |
 | `list_new`, `route_message`, `save_cursor`, `give_up_on`, `record_failure` | one attempt of a step of the poll |
 | the names in `docs/workflow.md`, "Steps" | one attempt of a step of an email workflow |
+| `audit_entry` | an audit entry was stored: `message_id`, `label` (one of the six, or null), `labels`, `urgent`, `actions` (each with its status), `outcome` of the email (`completed`, `awaiting_approval`, `needs_review`, `failed`) and `error` if there was one |
 | `full_sync` (WARNING) | Gmail no longer knew the position in the inbox, so recent mail was listed instead: `window_days`, `since` (the time it reached back to), `listed`, `truncated`. See "The worker was stopped for a long time" |
 | `approval_signal_ignored` (WARNING) | a workflow got an answer that does not count: another request, not a clear verdict, or a second one |
 | `auto_reply_lookup_refused` (WARNING) | the store refused the sender's address as too long, so the sender gets no automatic reply |
@@ -111,7 +112,11 @@ from WARNING on whatever it says, because at DEBUG they write whole prompts.
 | `model_failover` | a model call was handed to the fallback model |
 | `log` | plain text, mostly from a library |
 
-Step lines carry `attempt`, `duration_ms`, `outcome` (`ok` or the kind of error) and `error`.
+`audit_entry` is the structured log entry (label, action, outcome) that every processed email must
+produce. An email that waits for the manager gets one when the wait starts and one at the end.
+
+Step lines carry `attempt`, `duration_ms`, `outcome` (`ok` or the kind of error) and `error`. This
+`outcome` is the step's; the email's is in `audit_entry`.
 
 **What never appears:** the subject or body of an email, the part of an address before the `@`,
 tokens and keys. The code does not log them, and the formatter removes them again: the secrets of
@@ -149,32 +154,46 @@ an unclear answer outside the approval thread: neither may cause the next notifi
 `missing_token`. Those last three may be somebody trying to forge an approval. They are neither
 obeyed nor answered.
 
-## Metrics
+## Health
 
-Prometheus text on `http://<worker>:9464/metrics` (`METRICS_PORT`; 0 takes any free port), and
-`/healthz`, which says only that the process is alive.
+`http://<worker>:9464/healthz` (`WORKER_HEALTH_PORT`; 0 takes any free port) says only that the
+process is alive; the container's health check asks it. It has no login and no published port, and
+answers only when the request names `worker`, this machine or its own address.
 
-| Metric | Source |
+There is no metrics endpoint, since nothing here would read one (`DESIGN.md`, 5.4). What a counter
+would show is in the log lines above: polls in `poll_completed`, failed steps in the step lines whose `outcome` is not
+`ok`, changes to the fallback model in `model_failover`, circuits in `circuit_changed`.
+
+## Service levels
+
+`make report` prints them from the audit trail and the approvals, for the last 24 hours and the last
+7 days. It runs in the worker's image, changes nothing, and works while the worker is down. On the
+VM of `deploy/gcp`: `sudo docker compose -p email-assistant exec worker python -m assistant.report`.
+
+An email belongs to a window by the time it was received. Every figure stands beside the number of
+samples it is made of. p50 and p95 are nearest-rank percentiles: a value that was measured, which at
+least 50% or 95% of the samples do not exceed. With fewer than 5 samples p95 is `n/a`.
+
+| Figure | Definition |
 |---|---|
-| `assistant_emails{label,outcome}` | database, last 500 emails |
-| `assistant_actions{type,status}` | database, last 500 emails |
-| `assistant_model_calls{provider,model}`, `assistant_model_tokens{provider,model,direction}` | database, last 500 emails |
-| `assistant_last_email_timestamp_seconds` | database |
-| `assistant_approvals{status}` | database, last 500 requests |
-| `assistant_pending_approvals`, `assistant_oldest_pending_approval_age_seconds` | database |
-| `assistant_circuit_state{dependency,state}` | database; 1 for the current state |
-| `assistant_database_up` | 0 when the database did not answer; the rows above are then missing |
-| `assistant_polls_total{outcome}` | this process |
-| `assistant_activity_failures_total{activity}` | this process; attempts, most of which are retried |
-| `assistant_model_failovers_total` | this process |
-| `assistant_circuit_changes_total{dependency,state,reason}` | this process; `state` is the new one |
+| emails handled | audit entries of the emails received in the window, also those that wait for approval |
+| error rate | the share of them whose outcome is `failed`. A run that broke off and could still mark its email ends as `needs_review` instead, so look at both rates |
+| needs-review rate | the share of them with the outcome `needs_review` or the label `NeedsReview` |
+| handling time | from the time received to the end of the run, or to the first approval request when there was one. Left out: an email whose arrival is unknown |
+| approval wait | from the approval request to the manager's APPROVE or REJECT |
+| approvals expired | requests that ended without an answer that counts |
+| in progress now | emails of the last 7 days that have a run but no audit entry yet, and how long ago the oldest was taken on. A run that you terminated stays here until the 7 days are over |
+| approvals pending now | requests without an answer, and the age of the oldest |
+| model calls | per provider and model: calls, latency of a call, tokens. With the development `bridge` a person types the answers, so the latency is that person's time |
 
-**With several workers** no port is published on the host. Scrape inside the compose network and let
-Prometheus find every worker (`dns_sd_configs` with the name `worker`, type `A`, port 9464). Add
-up the counters with `sum`. The database metrics are the same in every worker: use `max`.
+The figures cover at most the latest 500 emails and 500 approval requests. When a window may hold
+more, the report says so.
 
-**Access:** the endpoint has no login. Do not publish its port. It answers only when the request
-names its own address, `worker`, or a host in `DASHBOARD_ALLOWED_HOSTS`.
+In "Connections", `closed` means that calls go through. `open` comes with the reason and the time of
+the next try: "A circuit is open", below.
+
+Text from emails is cleaned before it is printed, and tokens are hidden. The report shows senders and
+subjects, so treat its output like the mail itself.
 
 ## Finding runs in Temporal
 
@@ -197,7 +216,7 @@ a view if you need it often:
 
 A run that somebody terminates or cancels keeps its last values; that is what `ExecutionStatus` is for.
 Two kinds of mail have no run and so are not here: mail that Gmail itself filed as spam, and messages
-that could not be routed. The audit trail has them.
+that could not be routed. `make report` lists them with the others.
 
 Counting on the command line:
 
@@ -209,8 +228,8 @@ docker compose run --rm --no-deps --entrypoint sh temporal-namespace -c '
 
 (The IP address, because on some Docker setups the command does not get along with the name.)
 
-Temporal counts and filters. It computes no rates or percentiles, and it groups a count by
-`ExecutionStatus` only: count once per value. For error rates and latencies use `make report`.
+Temporal groups a count by `ExecutionStatus` only: count once per value. It computes no rates or
+percentiles: "Service levels", above.
 
 **The card of a run.** Open a run, then the tab "User Metadata". The summary names the sender and the
 subject. "Current Details" shows sender, subject, label, the model's summary, each action (automatic, or
@@ -239,18 +258,20 @@ PostgreSQL a namespace holds at most 10 Keyword and 3 Bool attributes, shared by
 
 ## What to do when
 
-**An email is labelled `NeedsReview`.** Open it on the dashboard: the entry says why, and which
-actions were done. Do what is missing by hand, then remove the label. The assistant does not take
-the email up again.
+**An email is labelled `NeedsReview`.** Open its run in the Temporal UI
+("Finding runs in Temporal"): its card says why, and which actions were done. Do what is
+missing by hand, then remove the label. The assistant does not take the email up again. An email
+without a run has only its line in `make report`.
 
-**An approval seems stuck.** The dashboard's approvals page shows what is waiting and until when.
+**An approval seems stuck.** `make report` shows `approval: pending` at the email, and how
+long the oldest request has waited.
 Reply in the thread of the request, with only APPROVE or REJECT on the first line, from the
 manager's address. No reaction: look for `route_message` lines and the `ignored_reasons`.
 `unverified_sender` means that the mail did not pass DMARC, `missing_token` that the reply lost the
 code of the request (keep the subject). An unanswered request expires after
 `APPROVAL_EXPIRY_HOURS`, and nothing is done.
 
-**A circuit is open.** The dashboard shows which and why. With the reason `threshold` the provider
+**A circuit is open.** `make report ARGS="--section connections"` shows which and why. With the reason `threshold` the provider
 is down or slow: wait, it is tried again by itself. Mail that was not routed yet waits for the end
 of the outage. An email workflow that is already running retries its step for
 `RETRY_BUDGET_SECONDS` (one hour), and once more for as long; after that, about two hours, the email
@@ -285,7 +306,7 @@ poll spends at most 2 minutes on one message and then goes on with the others.
 **The Temporal namespace is to change, or an installation still uses `default`.** The namespace
 is `TEMPORAL_NAMESPACE`, `email-assistant` unless set. An installation from before that name has its
 runs in `default`: put `TEMPORAL_NAMESPACE=default` into `.env` to stay there. To move, first let
-every approval be answered or expire (the dashboard's approvals page is empty), then change the
+every approval be answered or expire (`make report` says `approvals pending now: 0`), then change the
 name and run `make up`: the assistant starts in the new, empty namespace and goes on from the same
 place in the inbox, since that position is in the database. What still waited in the old namespace
 is not finished. The old namespace keeps its traces and its schedule `poll-inbox`: pause or delete
@@ -317,8 +338,8 @@ status 421, a page of another site 403.
 **Health:** `/healthz` answers 200 when the database does, else 503.
 
 **The dry run** (`triage_email`) needs a real model provider, and each call costs one classification.
-It uses the settings of the worker, but keeps its own circuit breakers. It is not counted in the
-worker's metrics. The number of dry runs is not limited. It treats every email as a new one: a pasted
+It uses the settings of the worker, but keeps its own circuit breakers. It is not recorded
+in the audit trail. The number of dry runs is not limited. It treats every email as a new one: a pasted
 answer to an approval request gets a label and a plan too, while the worker would act on the answer.
 Text pasted from an old email in another character set than UTF-8 can reach the model garbled.
 
@@ -331,11 +352,10 @@ Text pasted from an old email in another character set than UTF-8 can reach the 
 ## Private data
 
 The Temporal history holds the trimmed email (sender, subject, text), the model's summary, the draft
-and the approval token of every run, for
-`TEMPORAL_RETENTION_DAYS` (30) after the run finished; then Temporal deletes it, and the link on the
-dashboard leads nowhere. Whoever can open the Temporal UI can read them. The UI
+and the approval token of every run, for `TEMPORAL_RETENTION_DAYS` (30) after the run finished; then
+Temporal deletes it. Whoever can open the Temporal UI can read them. The UI
 has no login: compose binds it to localhost, and in the cloud it is reached through a tunnel. The
-dashboard has no login either and is reached the same way. Nor has the optional MCP server, which
+optional MCP server has no login either; it
 shows senders, subjects and summaries to every program on the machine that asks.
 
 **Disk space.** Every poll is a run too, and is kept as long as the others. An empty poll takes about

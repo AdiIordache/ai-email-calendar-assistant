@@ -367,12 +367,12 @@ def test_destroy_can_skip_the_question(script: Script, calls: Calls) -> None:
 
 
 def test_the_tunnel_forwards_the_ports_of_the_env_file(script: Script, calls: Calls) -> None:
-    result = script("tunnel.sh", settings={"DASHBOARD_PORT": "8001"})
+    result = script("tunnel.sh", settings={"TEMPORAL_UI_PORT": "8081"})
     assert result.returncode == 0, result.stderr
-    assert "http://localhost:8001" in result.stdout
-    assert "http://localhost:8080" in result.stdout
+    assert "http://localhost:8081" in result.stdout
     call = calls()[-1]
-    assert "-L 127.0.0.1:8001:127.0.0.1:8001 -L 127.0.0.1:8080:127.0.0.1:8080" in call
+    assert call.count("-L ") == 1  # nothing else is forwarded
+    assert "-L 127.0.0.1:8081:127.0.0.1:8081" in call
     assert "55432" not in call
     script("tunnel.sh", "--db")
     assert "-L 127.0.0.1:55432:127.0.0.1:55432" in calls()[-1]

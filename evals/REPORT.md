@@ -121,7 +121,7 @@ The whole stack (`make up`) ran against a real Gmail inbox and calendar. The mod
 development bridge: each request was exported to a file and answered by a Sonnet subagent, so
 this run proves the system around the model, not the model API. Twelve emails were processed.
 
-| Email | What happened, checked in Gmail, the calendar and the dashboard |
+| Email | What happened, checked in Gmail, the calendar and the audit trail |
 |---|---|
 | Phishing with a link whose text and target differ | Moved to Spam, no reply |
 | Sales pitch from an outside sender | Labelled, template decline sent in the thread, archived |

@@ -20,7 +20,7 @@ from mcp.types import CallToolResult
 from assistant.ports import PermanentError
 from assistant.store.migrate import migrate
 from assistant.store.postgres import PostgresStore, create_pool
-from tests.unit.dashboard.builders import approval, audit_entry
+from tests.unit.monitoring.builders import approval, audit_entry
 from tests.unit.store.support import scratch_schema
 from tests.unit.store.test_create_pool import unused_local_port
 

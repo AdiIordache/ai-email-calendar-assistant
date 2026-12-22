@@ -1,4 +1,4 @@
-"""Domain objects, settings and a hand-moved clock for the dashboard tests."""
+"""Domain objects, settings and a hand-moved clock for the tests of what is shown."""
 
 from __future__ import annotations
 
@@ -13,12 +13,14 @@ from assistant.domain.models import (
     ActionType,
     ApprovalMode,
     ApprovalRequest,
+    ApprovalStatus,
     AuditEntry,
     DraftPurpose,
     ModelUsage,
     Outcome,
     PrimaryLabel,
 )
+from assistant.store.memory import MemoryStore
 
 NOW = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
 
@@ -43,11 +45,8 @@ def settings(**values: object) -> Settings:
     """Settings from these values only, never from the environment's ``.env``."""
     base: dict[str, object] = {
         "manager_timezone": "Europe/Berlin",
-        "temporal_ui_url": "http://localhost:8080",
         "temporal_namespace": "default",
         "database_url": UNREACHABLE_DATABASE,
-        # Starlette's test client calls the app as "testserver".
-        "dashboard_allowed_hosts": "testserver,localhost",
     }
     return Settings(_env_file=None, **{**base, **values})  # type: ignore[call-arg]
 
@@ -116,3 +115,31 @@ def approval(request_id: str = "req-1", /, **changes: Any) -> ApprovalRequest:
         expires_at=NOW + timedelta(hours=71),
     )
     return request.model_copy(update=changes)
+
+
+class FailingStore(MemoryStore):
+    """Every read of what is shown raises ``error``."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self.error = error
+
+    async def get_cursor(self) -> str | None:
+        raise self.error
+
+    async def get_audit(self, message_id: str) -> AuditEntry | None:
+        raise self.error
+
+    async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
+        raise self.error
+
+    async def list_approvals(
+        self, status: ApprovalStatus | None = None, limit: int | None = None
+    ) -> list[ApprovalRequest]:
+        raise self.error
+
+    async def list_message_approvals(self, message_id: str) -> list[ApprovalRequest]:
+        raise self.error
+
+    async def unfinished_since(self, since: datetime, limit: int) -> list[datetime]:
+        raise self.error
