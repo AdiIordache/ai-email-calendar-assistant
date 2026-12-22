@@ -196,23 +196,6 @@ def test_a_meeting_labelled_task_fails_label_reply_and_approval_but_not_the_slot
     assert not result.slot_checked
 
 
-def test_a_naive_proposed_start_fails_the_slot_check_instead_of_raising() -> None:
-    naive = datetime(2027, 1, 13, 10, 0)
-    proposal = SlotProposal(
-        status=SlotStatus.PROPOSED_FREE,
-        slot=TimeSlot(start=naive, end=naive + timedelta(minutes=30)),
-    )
-
-    result = _grade(
-        _meeting(), _decision(PrimaryLabel.MEETING_REQUEST), _plan(LABELS, EVENT, DRAFT), proposal
-    )
-
-    assert not result.slot_ok
-    assert result.failures == (
-        "slot: expected start 2027-01-13T10:00:00+01:00, got 2027-01-13T10:00:00",
-    )
-
-
 def test_a_counter_proposal_for_an_expected_free_slot_fails() -> None:
     proposal = SlotProposal(
         status=SlotStatus.COUNTER_PROPOSAL,

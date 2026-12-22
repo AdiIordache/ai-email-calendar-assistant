@@ -349,15 +349,13 @@ def test_the_same_alternative_twice_is_reported_even_in_another_offset() -> None
     assert "offered twice" in problems[0]
 
 
-def test_a_naive_or_reversed_alternative_is_reported_not_raised() -> None:
-    naive = TimeSlot(start=datetime(2027, 1, 13, 10), end=datetime(2027, 1, 13, 10, 30))
+def test_a_reversed_alternative_is_reported_not_raised() -> None:
     reversed_slot = TimeSlot(start=_slot(13, 11).end, end=_slot(13, 11).start)
 
-    problems = alternative_problems([naive, reversed_slot], context=CONTEXT, sent_at=SENT)
+    problems = alternative_problems([reversed_slot], context=CONTEXT, sent_at=SENT)
 
-    assert len(problems) == 2
-    assert "no UTC offset" in problems[0]
-    assert "does not end after it starts" in problems[1]
+    assert len(problems) == 1
+    assert "does not end after it starts" in problems[0]
 
 
 def test_grade_case_fails_a_counter_proposal_with_a_busy_alternative() -> None:

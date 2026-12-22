@@ -446,13 +446,6 @@ async def test_a_naive_now_is_rejected_for_mail_without_a_meeting_too() -> None:
         await _decide(make_classification(), now=datetime(2027, 1, 11, 9, 0))
 
 
-async def test_a_naive_email_date_is_rejected_for_a_meeting() -> None:
-    email = make_email(date=datetime(2027, 1, 11, 9, 0))
-
-    with pytest.raises(PermanentError, match="date"):
-        await _decide(_meeting_classification(WEDNESDAY_10), email=email)
-
-
 async def test_now_in_another_zone_means_the_same_instant() -> None:
     later = NOW + timedelta(hours=1)
 

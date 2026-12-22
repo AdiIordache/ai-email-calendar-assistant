@@ -40,8 +40,7 @@ async def test_a_hold_ends_when_the_message_has_an_approval_request(store: Store
 
 
 async def test_naive_times_are_refused(store: Store) -> None:
-    naive = TimeSlot(start=TEN.replace(tzinfo=None), end=TEN)
     with pytest.raises(PermanentError):
-        await store.hold_slot("msg-1", naive, UNTIL)
+        await store.hold_slot("msg-1", TimeSlot(start=TEN, end=TEN), UNTIL.replace(tzinfo=None))
     with pytest.raises(PermanentError):
         await store.held_slots(NOW.replace(tzinfo=None))

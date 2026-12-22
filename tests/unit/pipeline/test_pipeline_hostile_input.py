@@ -313,14 +313,6 @@ async def test_an_approval_request_names_the_message_not_its_thread() -> None:
     assert request.message_id == "message"
 
 
-def test_a_naive_slot_end_is_refused() -> None:
-    slot = TimeSlot(start=NOW, end=datetime(2027, 1, 11, 10, 0))
-    decision = make_classification()
-
-    with pytest.raises(PermanentError, match="slot end"):
-        calendar_event(make_email(), decision, slot, settings=SETTINGS)  # type: ignore[arg-type]
-
-
 def test_an_invisible_character_in_the_sender_address_is_refused() -> None:
     with pytest.raises(PermanentError, match="sender"):
         drafted_reply(make_email(from_address="a\u200b@b.example"), make_draft(), settings=SETTINGS)

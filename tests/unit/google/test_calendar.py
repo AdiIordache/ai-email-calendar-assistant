@@ -471,15 +471,6 @@ async def test_an_invalid_event_id_is_rejected_without_calling_the_api() -> None
     assert service.calls == []
 
 
-async def test_a_naive_event_time_is_rejected_without_calling_the_api() -> None:
-    service = FakeCalendarService()
-
-    with pytest.raises(PermanentError):
-        await CalendarAdapter(service).create_event(calendar_event(start=datetime(2026, 3, 3, 10)))
-
-    assert service.calls == []
-
-
 def test_an_unknown_send_updates_value_is_refused() -> None:
     with pytest.raises(ValueError, match="send_updates"):
         CalendarAdapter(FakeCalendarService(), send_updates="everyone")

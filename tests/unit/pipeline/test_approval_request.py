@@ -197,13 +197,6 @@ def test_the_location_is_one_capped_line_or_nothing() -> None:
     assert blank.location is None
 
 
-def test_a_naive_slot_is_refused() -> None:
-    naive = TimeSlot(start=datetime(2027, 1, 13, 10, 0), end=datetime(2027, 1, 13, 10, 30))
-
-    with pytest.raises(PermanentError, match="slot"):
-        calendar_event(make_email(), _meeting_decision(), naive, settings=SETTINGS)
-
-
 def test_a_sender_that_cannot_be_invited_is_refused() -> None:
     with pytest.raises(PermanentError, match="sender"):
         calendar_event(

@@ -403,7 +403,6 @@ def test_a_sender_without_a_name_shows_only_the_address() -> None:
             ),
             "template",
         ),
-        (request(expires_at=datetime(2027, 1, 7, 9, 30)), "time zone"),
     ],
 )
 def test_an_inconsistent_request_is_a_permanent_error(

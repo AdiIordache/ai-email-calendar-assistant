@@ -327,8 +327,6 @@ def _zone(name: str) -> ZoneInfo:
 
 
 def _local(moment: datetime, zone: ZoneInfo) -> datetime:
-    if moment.utcoffset() is None:
-        raise PermanentError(f"datetime {moment.isoformat()} has no time zone")
     return moment.astimezone(zone)
 
 

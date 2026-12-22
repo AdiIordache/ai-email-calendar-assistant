@@ -1,16 +1,15 @@
 """Shared domain types. Everything else in the package is built against these.
 
-All datetimes are timezone-aware. The types do not check it: the code that converts or stores one
-refuses a naive one. See DESIGN.md for the meaning of each type.
+Every datetime here is timezone-aware: a type refuses a naive one when it is built or loaded. See
+DESIGN.md for the meaning of each type.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, computed_field
 
 # --------------------------------------------------------------------------- labels
 
@@ -79,7 +78,7 @@ class Email(BaseModel):
     to: list[str] = Field(default_factory=list)
     cc: list[str] = Field(default_factory=list)
     subject: str = ""
-    date: datetime  # when Gmail received it; the sender's Date header only without that
+    date: AwareDatetime  # when Gmail received it; the sender's Date header only without that
     body_text: str = ""
     links: list[Link] = Field(default_factory=list)
     attachment_names: list[str] = Field(default_factory=list)
@@ -238,8 +237,8 @@ class ActionPlan(BaseModel):
 
 
 class TimeSlot(BaseModel):
-    start: datetime
-    end: datetime
+    start: AwareDatetime
+    end: AwareDatetime
 
 
 class BusyEvent(BaseModel):
@@ -249,8 +248,8 @@ class BusyEvent(BaseModel):
     in the zone the two carry; they are not instants to convert.
     """
 
-    start: datetime
-    end: datetime
+    start: AwareDatetime
+    end: AwareDatetime
     summary: str | None = None
     transparent: bool = False  # marked "free" in the calendar: does not block
     all_day: bool = False
@@ -277,8 +276,8 @@ class CalendarEvent(BaseModel):
 
     event_id: str  # deterministic; characters a-v and 0-9 only
     summary: str
-    start: datetime
-    end: datetime
+    start: AwareDatetime
+    end: AwareDatetime
     timezone: str
     attendees: list[str] = Field(default_factory=list)
     location: str | None = None
@@ -346,9 +345,9 @@ class ApprovalRequest(BaseModel):
     draft_body: str | None = None
     event: CalendarEvent | None = None
     status: ApprovalStatus = ApprovalStatus.PENDING
-    created_at: datetime
-    expires_at: datetime
-    decided_at: datetime | None = None
+    created_at: AwareDatetime
+    expires_at: AwareDatetime
+    decided_at: AwareDatetime | None = None
 
 
 # --------------------------------------------------------------------------- audit
@@ -400,7 +399,7 @@ class AuditEntry(BaseModel):
     workflow_id: str
     from_address: str
     subject: str
-    received_at: datetime
+    received_at: AwareDatetime
     labels: list[str] = Field(default_factory=list)
     urgent: bool = False
     actions: list[ActionRecord] = Field(default_factory=list)
@@ -412,7 +411,7 @@ class AuditEntry(BaseModel):
     block_reasons: list[str] = Field(default_factory=list)
     # Steps that used up one retry budget and were given a second one.
     retried_steps: list[str] = Field(default_factory=list)
-    updated_at: datetime
+    updated_at: AwareDatetime
 
 
 # --------------------------------------------------------------------------- ledger

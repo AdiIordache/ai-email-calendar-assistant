@@ -391,7 +391,7 @@ def test_load_context_rejects_events_without_offset(tmp_path: Path) -> None:
     path = tmp_path / "context.json"
     path.write_text(json.dumps(_context_payload(events=[event])), encoding="utf-8")
 
-    with pytest.raises(ValidationError, match="offset"):
+    with pytest.raises(ValidationError, match="timezone"):
         load_context(path)
 
 
