@@ -47,6 +47,7 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/workflows/activities.py` | the steps of that workflow, except an approval |
 | `src/assistant/workflows/approval_steps.py` | the steps of an approval: ask, record the answer, book and reply, tell the manager |
 | `src/assistant/workflows/side_effects.py` | sends mail and changes labels once, with the ledger |
+| `src/assistant/workflows/audit_log.py` | stores an audit entry and writes its log line |
 | `src/assistant/workflows/steps.py` | the log line around every step, and which errors are retried |
 | `src/assistant/workflows/poll_workflow.py` | one poll of the inbox: the order of its steps |
 | `src/assistant/workflows/poller.py` | the steps of a poll: list, route, move the cursor |

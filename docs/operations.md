@@ -99,6 +99,7 @@ from WARNING on whatever it says, because at DEBUG they write whole prompts.
 | `poll_completed` | one finished poll, see below |
 | `list_new`, `route_message`, `save_cursor`, `give_up_on`, `record_failure` | one attempt of a step of the poll |
 | the names in `docs/workflow.md`, "Steps" | one attempt of a step of an email workflow |
+| `audit_entry` | an audit entry was stored: `message_id`, `label` (one of the six, or null), `labels`, `urgent`, `actions` (each with its status), `outcome` of the email (`completed`, `awaiting_approval`, `needs_review`, `failed`) and `error` if there was one |
 | `full_sync` (WARNING) | Gmail no longer knew the position in the inbox, so recent mail was listed instead: `window_days`, `since` (the time it reached back to), `listed`, `truncated`. See "The worker was stopped for a long time" |
 | `approval_signal_ignored` (WARNING) | a workflow got an answer that does not count: another request, not a clear verdict, or a second one |
 | `auto_reply_lookup_refused` (WARNING) | the store refused the sender's address as too long, so the sender gets no automatic reply |
@@ -111,7 +112,11 @@ from WARNING on whatever it says, because at DEBUG they write whole prompts.
 | `model_failover` | a model call was handed to the fallback model |
 | `log` | plain text, mostly from a library |
 
-Step lines carry `attempt`, `duration_ms`, `outcome` (`ok` or the kind of error) and `error`.
+`audit_entry` is the structured log entry (label, action, outcome) that every processed email must
+produce. An email that waits for the manager gets one when the wait starts and one at the end.
+
+Step lines carry `attempt`, `duration_ms`, `outcome` (`ok` or the kind of error) and `error`. This
+`outcome` is the step's; the email's is in `audit_entry`.
 
 **What never appears:** the subject or body of an email, the part of an address before the `@`,
 tokens and keys. The code does not log them, and the formatter removes them again: the secrets of

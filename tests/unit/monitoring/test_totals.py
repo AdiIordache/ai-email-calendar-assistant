@@ -15,7 +15,6 @@ from assistant.monitoring.totals import (
     NO_LABEL,
     is_urgent,
     needs_review,
-    primary_label,
     summarize,
 )
 from tests.unit.monitoring.builders import NOW, audit_entry
@@ -23,12 +22,12 @@ from tests.unit.monitoring.builders import NOW, audit_entry
 
 def test_primary_label_is_the_label_from_the_fixed_set() -> None:
     entry = audit_entry(labels=[URGENT_LABEL, PrimaryLabel.INFO_ONLY.value, FINANCE_LABEL])
-    assert primary_label(entry) is PrimaryLabel.INFO_ONLY
+    assert entry.primary_label is PrimaryLabel.INFO_ONLY
 
 
 def test_an_entry_without_a_known_label_has_no_primary_label() -> None:
-    assert primary_label(audit_entry(labels=[])) is None
-    assert primary_label(audit_entry(labels=["Assistant/TASK", "task"])) is None
+    assert audit_entry(labels=[]).primary_label is None
+    assert audit_entry(labels=["Assistant/TASK", "task"]).primary_label is None
 
 
 def test_urgent_comes_from_the_flag_or_the_label() -> None:

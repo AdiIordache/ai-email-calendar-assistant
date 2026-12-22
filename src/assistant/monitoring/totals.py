@@ -27,8 +27,6 @@ NO_LABEL = "none"
 
 type LabelBucket = PrimaryLabel | str
 
-_PRIMARY = {label.value: label for label in PrimaryLabel}
-
 
 @dataclass(frozen=True)
 class Totals:
@@ -40,11 +38,6 @@ class Totals:
     urgent: int
     needs_review: int
     last_received: datetime | None = None
-
-
-def primary_label(entry: AuditEntry) -> PrimaryLabel | None:
-    """The entry's label from the fixed set of six, if it has one."""
-    return next((_PRIMARY[name] for name in entry.labels if name in _PRIMARY), None)
 
 
 def is_urgent(entry: AuditEntry) -> bool:
@@ -61,7 +54,7 @@ def summarize(entries: Sequence[AuditEntry]) -> Totals:
     by_label = dict.fromkeys(buckets, 0)
     by_outcome = dict.fromkeys(Outcome, 0)
     for entry in entries:
-        by_label[primary_label(entry) or NO_LABEL] += 1
+        by_label[entry.primary_label or NO_LABEL] += 1
         by_outcome[entry.outcome] += 1
     return Totals(
         emails=len(entries),

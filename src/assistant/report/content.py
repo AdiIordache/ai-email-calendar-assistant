@@ -22,7 +22,7 @@ from assistant.domain.models import (
     PrimaryLabel,
 )
 from assistant.monitoring.service_levels import Records, ServiceLevels, service_levels
-from assistant.monitoring.totals import is_urgent, primary_label, received
+from assistant.monitoring.totals import is_urgent, received
 from assistant.resilience.rules import CIRCUITS, BreakerMode, BreakerStatus, CircuitState
 from assistant.shown_text import Clean, shown_address
 
@@ -124,7 +124,7 @@ def _email(entry: AuditEntry, request: ApprovalRequest | None, clean: Clean) -> 
         received_at=received(entry),
         sender=shown_address(entry.from_address, clean),
         subject=clean(entry.subject),
-        label=primary_label(entry),
+        label=entry.primary_label,
         urgent=is_urgent(entry),
         outcome=entry.outcome,
         approval=request and request.status,

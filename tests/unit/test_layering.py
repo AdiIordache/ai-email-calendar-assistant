@@ -88,6 +88,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     "workflows.routing": {"domain", "mail", "ports"},
     "workflows.steps": {"config", "ports", "resilience.circuit", "resilience.retries"},
     "workflows.side_effects": {"domain", "ports"},
+    "workflows.audit_log": {"domain.models", "ports"},
     "workflows.activities": {
         "config",
         "domain",
@@ -97,6 +98,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "resilience.retries",
         "shown_text",
         "store.rules",
+        "workflows.audit_log",
         "workflows.side_effects",
         "workflows.steps",
     },
@@ -142,6 +144,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "ports",
         "shown_text",
         "store.rules",
+        "workflows.audit_log",
         "workflows.contracts",
         "workflows.manager_answers",
         "workflows.routing",

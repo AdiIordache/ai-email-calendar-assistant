@@ -73,8 +73,8 @@ urgent internal email among them is marked `NeedsReview` instead.
 
 Every email also gets one structured audit entry: label, actions, outcome, the reasons a reply
 was held back, what the guardrails changed, model usage and any error. It is stored in PostgreSQL;
-`make report` lists the latest ones. The log gets a shorter JSON line: ids, labels, actions, outcome and the
-reasons, without sender or subject.
+`make report` lists the latest ones. With each entry the log gets the JSON line `audit_entry`:
+message id, label, actions, outcome and any error, without sender or subject.
 
 ### Approval by email
 
