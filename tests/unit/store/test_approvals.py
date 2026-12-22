@@ -25,18 +25,7 @@ async def test_a_saved_request_reads_back_equal(store: Store) -> None:
 
 async def test_unknown_requests_are_none(store: Store) -> None:
     assert await store.get_approval("req-1") is None
-    assert await store.get_approval_by_token("token-req-1-5f1c9a") is None
     assert await store.get_approval_by_thread("thread-9") is None
-
-
-async def test_a_request_is_found_by_its_token(store: Store) -> None:
-    await store.save_approval(approval("req-1"))
-    await store.save_approval(approval("req-2"))
-
-    found = await store.get_approval_by_token("token-req-2-5f1c9a")
-
-    assert found is not None
-    assert found.request_id == "req-2"
 
 
 async def test_a_request_is_found_by_its_thread_once_the_thread_is_set(store: Store) -> None:

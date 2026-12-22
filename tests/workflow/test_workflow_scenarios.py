@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -144,7 +145,8 @@ async def test_sales_outreach_gets_a_decline_and_is_archived(
     assert decline.auto_submitted
     assert run.world.gmail.labels_of(run.message_id) == {"SALES_OUTREACH"}
     assert set(statuses(entry).values()) == {DONE}
-    assert await run.world.store.last_auto_reply_at(email.from_address) is not None
+    since = run.world.clock() - timedelta(days=1)
+    assert await run.world.store.count_auto_replies(email.from_address, since) == 1
     await run.assert_no_never_events(email.from_address, approved=False)
 
 

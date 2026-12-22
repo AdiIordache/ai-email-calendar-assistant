@@ -32,7 +32,6 @@ from assistant.domain.models import (
 from assistant.ports import LOCK_WAIT_SECONDS, PermanentError, Store
 from assistant.store.rules import (
     as_utc,
-    auto_reply_key,
     encode_json,
     encode_ledger_result,
     in_process_lock,
@@ -158,10 +157,6 @@ class MemoryStore(Store):
     async def get_approval(self, request_id: str) -> ApprovalRequest | None:
         return self._approval(request_id)
 
-    async def get_approval_by_token(self, token: str) -> ApprovalRequest | None:
-        require_key(token=token)
-        return next((r for r in self._all_approvals() if r.token == token), None)
-
     async def get_approval_by_thread(self, thread_id: str) -> ApprovalRequest | None:
         require_key(thread_id=thread_id)
         in_thread = [r for r in self._all_approvals() if r.approval_thread_id == thread_id]
@@ -236,18 +231,9 @@ class MemoryStore(Store):
 
     # ------------------------------------------------------------------ automatic replies
 
-    async def last_auto_reply_at(self, address: str) -> datetime | None:
-        return max(self._replies_to(address), default=None)
-
-    async def record_auto_reply(self, address: str, at: datetime) -> None:
-        address = address.lower()
-        require_key(address=address)
-        require_aware(at=at)
-        self._auto_replies.setdefault(auto_reply_key(address, at), (address, as_utc(at)))
-
     async def count_auto_replies(self, address: str, since: datetime) -> int:
         require_aware(since=since)
-        return sum(sent_at > since for sent_at in self._replies_to(address))
+        return sum(sent_at > since for sent_at in _times_of(self._auto_replies, address))
 
     async def reserve_auto_reply(
         self, key: str, address: str, at: datetime, *, since: datetime, limit: int
@@ -258,9 +244,6 @@ class MemoryStore(Store):
         self, key: str, address: str, at: datetime, *, since: datetime, limit: int
     ) -> bool:
         return _reserve(self._notices, key, address, at, since, limit)
-
-    def _replies_to(self, address: str) -> list[datetime]:
-        return _times_of(self._auto_replies, address)
 
     # ------------------------------------------------------------------ held times
 

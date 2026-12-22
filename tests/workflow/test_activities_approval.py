@@ -257,7 +257,7 @@ async def test_the_approved_text_is_sent_to_the_sender_once() -> None:
     assert reply.body_text == BODY == (await meeting.stored()).draft_body
     assert reply.thread_id == meeting.email.thread_id
     assert not reply.auto_submitted
-    assert await world.store.last_auto_reply_at(SENDER) is None
+    assert await world.store.count_auto_replies(SENDER, world.clock() - timedelta(days=1)) == 0
 
 
 async def test_an_approved_template_is_sent_as_it_was_shown() -> None:
@@ -279,7 +279,7 @@ async def test_an_approved_template_is_sent_as_it_was_shown() -> None:
     assert reply.body_text == "Exactly this text."
     assert reply.auto_submitted
     # The manager decided on it: it is not one of the sender's automatic replies.
-    assert await world.store.last_auto_reply_at(SENDER) is None
+    assert await world.store.count_auto_replies(SENDER, world.clock() - timedelta(days=1)) == 0
 
 
 # --------------------------------------------------------------------------- notices

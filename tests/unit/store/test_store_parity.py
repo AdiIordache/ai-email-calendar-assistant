@@ -67,7 +67,6 @@ MOMENT_CALLS: dict[str, MomentCall] = {
     "save_approval-expires_at": lambda s, m: s.save_approval(approval("req-2", expires_at=m)),
     "save_approval-decided_at": lambda s, m: s.save_approval(approval("req-2", decided_at=m)),
     "set_approval_status": lambda s, m: s.set_approval_status("req-1", ApprovalStatus.APPROVED, m),
-    "record_auto_reply": lambda s, m: s.record_auto_reply("dana@example.com", m),
     "count_auto_replies": lambda s, m: s.count_auto_replies("dana@example.com", m),
     "reserve_auto_reply": lambda s, m: s.reserve_auto_reply(
         "m", "dana@example.com", m, since=NOW, limit=1
@@ -96,7 +95,7 @@ async def test_every_stored_time_outside_the_readable_range_is_refused(
 
     # Whatever was there before is still readable.
     assert [r.request_id for r in await store.list_approvals()] == ["req-1"]
-    assert await store.last_auto_reply_at("dana@example.com") is None
+    assert await store.count_auto_replies("dana@example.com", datetime(1, 1, 2, tzinfo=UTC)) == 0
 
 
 async def test_the_extreme_readable_times_still_round_trip(store: Store) -> None:
@@ -120,28 +119,23 @@ async def test_stored_times_come_back_in_utc_from_both_stores(store: Store) -> N
         approval(created_at=berlin, expires_at=plus_14, decided_at=berlin + timedelta(hours=1))
     )
     await store.upsert_audit(audit_entry(received_at=plus_14, updated_at=berlin))
-    await store.record_auto_reply("dana@example.com", plus_14)
 
     request = await store.get_approval("req-1")
     entry = await store.get_audit("msg-1")
-    last = await store.last_auto_reply_at("dana@example.com")
 
     assert request is not None
     assert entry is not None
-    assert last is not None
     moments = [
         request.created_at,
         request.expires_at,
         request.decided_at,
         entry.received_at,
         entry.updated_at,
-        last,
     ]
     assert [m.isoformat() if m else None for m in moments] == [
         "2026-03-02T09:00:00+00:00",
         "2026-03-02T09:00:00+00:00",
         "2026-03-02T10:00:00+00:00",
-        "2026-03-02T09:00:00+00:00",
         "2026-03-02T09:00:00+00:00",
         "2026-03-02T09:00:00+00:00",
     ]
@@ -224,14 +218,11 @@ TEXT_CALLS: dict[str, TextCall] = {
         approval("req-4", summary=t, draft_body=t, message_id=t, workflow_id=t)
     ),
     "get_approval": lambda s, t: s.get_approval(t),
-    "get_approval_by_token": lambda s, t: s.get_approval_by_token(t),
     "get_approval_by_thread": lambda s, t: s.get_approval_by_thread(t),
     "set_approval_thread": lambda s, t: s.set_approval_thread("req-1", t),
     "set_approval_status": lambda s, t: s.set_approval_status(t, ApprovalStatus.APPROVED, NOW),
     "upsert_audit": lambda s, t: s.upsert_audit(audit_entry(t, subject=t, error=t, summary=t)),
     "get_audit": lambda s, t: s.get_audit(t),
-    "last_auto_reply_at": lambda s, t: s.last_auto_reply_at(t),
-    "record_auto_reply": lambda s, t: s.record_auto_reply(t, NOW),
     "count_auto_replies": lambda s, t: s.count_auto_replies(t, NOW),
     "reserve_auto_reply-key": lambda s, t: s.reserve_auto_reply(
         t, "a@b.c", NOW, since=NOW, limit=1
@@ -250,7 +241,7 @@ async def _snapshot(store: Store) -> list[Any]:
         await store.get_approval("req-1"),
         [r.request_id for r in await store.list_approvals()],
         [e.message_id for e in await store.list_audit()],
-        await store.last_auto_reply_at("dana@example.com"),
+        await store.count_auto_replies("dana@example.com", NOW - timedelta(days=1)),
     ]
 
 
@@ -260,7 +251,7 @@ async def test_hostile_text_in_any_argument_is_only_ever_data(store: Store, call
     await store.ledger_begin("k-1", "send")
     await store.save_approval(approval("req-1"))
     await store.upsert_audit(audit_entry("msg-seed"))
-    await store.record_auto_reply("dana@example.com", NOW)
+    assert await store.reserve_auto_reply("seed", "dana@example.com", NOW, since=NOW, limit=1)
 
     for text in INJECTIONS + ODD_TEXT:
         before = await _snapshot(store)
@@ -277,7 +268,7 @@ async def test_hostile_text_in_any_argument_is_only_ever_data(store: Store, call
         assert after[2].request_id == "req-1"
         assert "req-1" in after[3]
         assert "msg-seed" in after[4]
-        assert after[5] == NOW
+        assert after[5] == 1
 
 
 async def test_hostile_text_round_trips_exactly(store: Store) -> None:
@@ -288,9 +279,9 @@ async def test_hostile_text_round_trips_exactly(store: Store) -> None:
         await store.upsert_audit(audit_entry(text, subject=text, error=text, from_address=text))
         await store.ledger_begin(text, text)
         await store.ledger_complete(text, {text: [text]})
-        await store.record_auto_reply(text, NOW)
+        assert await store.reserve_auto_reply(text, text, NOW, since=NOW, limit=1), text
 
-        assert await store.get_approval_by_token(text) == approval(
+        assert await store.get_approval(text) == approval(
             text, token=text, approval_thread_id=text, summary=text, draft_body=text
         ), text
         assert await store.get_approval_by_thread(text) is not None
@@ -304,7 +295,7 @@ async def test_hostile_text_round_trips_exactly(store: Store) -> None:
             LedgerState.DONE,
             {text: [text]},
         )
-        assert await store.last_auto_reply_at(text) == NOW
+        assert await store.count_auto_replies(text, NOW - timedelta(days=1)) == 1
 
 
 async def test_a_large_audit_entry_and_ledger_result_round_trip(store: Store) -> None:

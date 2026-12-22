@@ -282,8 +282,9 @@ async def test_a_notification_to_the_manager_is_not_an_auto_reply() -> None:
     world = World()
     await (await _notification(world, world.deliver()))()
 
-    assert await world.store.last_auto_reply_at(MANAGER) is None
-    assert await world.store.last_auto_reply_at(SENDER) is None
+    yesterday = world.clock() - timedelta(days=1)
+    assert await world.store.count_auto_replies(MANAGER, yesterday) == 0
+    assert await world.store.count_auto_replies(SENDER, yesterday) == 0
 
 
 async def test_urgent_notices_stop_at_the_daily_limit_of_the_sender() -> None:

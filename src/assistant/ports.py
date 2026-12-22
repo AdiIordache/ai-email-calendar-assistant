@@ -214,7 +214,6 @@ class ApprovalReader(Protocol):
     """The requests for the manager's approval, to look at."""
 
     async def get_approval(self, request_id: str) -> ApprovalRequest | None: ...
-    async def get_approval_by_token(self, token: str) -> ApprovalRequest | None: ...
     async def get_approval_by_thread(self, thread_id: str) -> ApprovalRequest | None:
         """The most recent approval request whose approval thread is ``thread_id``."""
         ...
@@ -274,11 +273,6 @@ class StateReader(ApprovalReader, AuditReader, Protocol):
 class SenderLimits(Protocol):
     """How many mails one address may cause in a while: the automatic replies to it, and the
     notifications to the manager about it. Addresses are compared without regard to case."""
-
-    async def last_auto_reply_at(self, address: str) -> datetime | None: ...
-    async def record_auto_reply(self, address: str, at: datetime) -> None:
-        """Count a reply that has no key; the same address and time again is the same reply."""
-        ...
 
     async def count_auto_replies(self, address: str, since: datetime) -> int:
         """How many automatic replies the address got after ``since``."""

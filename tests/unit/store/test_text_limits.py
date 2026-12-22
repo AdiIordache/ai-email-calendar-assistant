@@ -7,6 +7,7 @@ and refusing it for good in both stores stops a retry loop that could never succ
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 
 import psycopg
 import pytest
@@ -28,7 +29,6 @@ CALLS: dict[str, Call] = {
     "save_approval-message_id": lambda s, t: s.save_approval(approval("req-2", message_id=t)),
     "save_approval-thread": lambda s, t: s.save_approval(approval("req-2", approval_thread_id=t)),
     "get_approval": lambda s, t: s.get_approval(t),
-    "get_approval_by_token": lambda s, t: s.get_approval_by_token(t),
     "get_approval_by_thread": lambda s, t: s.get_approval_by_thread(t),
     "set_approval_thread-request_id": lambda s, t: s.set_approval_thread(t, "thread-1"),
     "set_approval_thread-thread_id": lambda s, t: s.set_approval_thread("req-1", t),
@@ -36,8 +36,6 @@ CALLS: dict[str, Call] = {
     "upsert_audit-message_id": lambda s, t: s.upsert_audit(audit_entry(t, thread_id="thread-1")),
     "upsert_audit-thread_id": lambda s, t: s.upsert_audit(audit_entry(thread_id=t)),
     "get_audit": lambda s, t: s.get_audit(t),
-    "last_auto_reply_at": lambda s, t: s.last_auto_reply_at(t),
-    "record_auto_reply": lambda s, t: s.record_auto_reply(t, NOW),
     "count_auto_replies": lambda s, t: s.count_auto_replies(t, NOW),
     "reserve_auto_reply-key": lambda s, t: s.reserve_auto_reply(
         t, "a@b.c", NOW, since=NOW, limit=1
@@ -69,18 +67,18 @@ async def test_text_at_the_limit_is_stored(store: Store) -> None:
     request = approval(text, token=text, message_id=text, approval_thread_id=text)
     await store.save_approval(request)
     await store.upsert_audit(audit_entry(text, thread_id=text))
-    await store.record_auto_reply(text, NOW)
+    assert await store.reserve_auto_reply(text, text, NOW, since=NOW, limit=1)
 
     assert await store.get_approval_by_thread(text) == request
-    assert await store.get_approval_by_token(text) == request
+    assert await store.get_approval(text) == request
     assert await store.get_audit(text) == audit_entry(text, thread_id=text)
-    assert await store.last_auto_reply_at(text) == NOW
+    assert await store.count_auto_replies(text, NOW - timedelta(days=1)) == 1
 
 
 async def test_an_address_is_measured_as_it_is_stored(store: Store) -> None:
     # Lower-casing makes this letter one byte longer: 1000 bytes in, 1500 stored.
     with pytest.raises(PermanentError, match="1000 bytes"):
-        await store.record_auto_reply("\u0130" * 500, NOW)
+        await store.reserve_auto_reply("m", "\u0130" * 500, NOW, since=NOW, limit=1)
 
 
 async def test_free_text_is_not_limited(store: Store) -> None:
