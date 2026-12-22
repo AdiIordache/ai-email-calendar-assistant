@@ -24,7 +24,6 @@ from temporalio.exceptions import (
 with workflow.unsafe.imports_passed_through():
     from assistant.domain.approval import VERDICT_STATUS
     from assistant.domain.models import (
-        NEEDS_REVIEW_LABEL,
         Action,
         ActionRecord,
         ActionStatus,
@@ -43,6 +42,7 @@ with workflow.unsafe.imports_passed_through():
         Decided,
         Drafted,
         NoticeKind,
+        plan_needs_review,
     )
     from assistant.workflows.activities import (
         Activities,
@@ -289,9 +289,7 @@ class EmailWorkflow:
 
     def _outcome(self, decided: Decided) -> Outcome:
         """Completed, unless the plan itself hands the message to the manager."""
-        labels = [label for action in decided.plan.actions for label in action.add_labels]
-        review = any(label.endswith(NEEDS_REVIEW_LABEL) for label in labels)
-        return Outcome.NEEDS_REVIEW if review else Outcome.COMPLETED
+        return Outcome.NEEDS_REVIEW if plan_needs_review(decided.plan) else Outcome.COMPLETED
 
     async def _end_deleted(self) -> Outcome:
         return await self._end(Outcome.COMPLETED, note=_DELETED_NOTE)

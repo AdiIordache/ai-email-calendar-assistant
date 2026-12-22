@@ -758,6 +758,13 @@ def audit_entry(
     )
 
 
+def plan_needs_review(plan: ActionPlan) -> bool:
+    """Whether the plan itself hands the message to the manager, by the NeedsReview label."""
+    # Label names may carry the configured prefix, so match on the ending.
+    labels = [label for action in plan.actions for label in action.add_labels]
+    return any(label.endswith(NEEDS_REVIEW_LABEL) for label in labels)
+
+
 def _with_overrides(actions: list[ActionRecord], decision: Decision | None) -> list[ActionRecord]:
     """The actions, where the detail of the first also says what the guardrails changed in the
     model's answer: the first action of every plan files the message, by its label or as spam."""
@@ -772,14 +779,7 @@ def _with_overrides(actions: list[ActionRecord], decision: Decision | None) -> l
 def _audit_labels(decided: Decided) -> list[str]:
     """The label names the plan applies, without the prefix. NeedsReview is read from the
     plan: the policy also adds it when it hands a message to the manager, and never to spam."""
-    applied = [
-        label
-        for action in decided.plan.actions
-        if action.type is ActionType.APPLY_LABELS
-        for label in action.add_labels
-    ]
-    # Label names may carry the configured prefix, so match on the ending.
-    needs_review = any(label.endswith(NEEDS_REVIEW_LABEL) for label in applied)
+    needs_review = plan_needs_review(decided.plan)
     return label_names(decided.decision.model_copy(update={"needs_review": needs_review}))
 
 
