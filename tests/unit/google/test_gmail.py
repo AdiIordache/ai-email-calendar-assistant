@@ -635,12 +635,13 @@ async def test_a_cancelled_call_still_blocks_the_next_one_until_its_thread_finis
     first = asyncio.create_task(adapter.get_profile_address())
     await asyncio.to_thread(gate.started.wait, 5)
     first.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await first
     second = asyncio.create_task(adapter.get_profile_address())
     await _let_other_tasks_run()
+    assert not first.done()  # it ends together with its request
     assert len(service.execute_threads) == 1  # the abandoned request is still running
     gate.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await first
     await second
 
     assert gate.peak == 1

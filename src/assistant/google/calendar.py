@@ -1,22 +1,14 @@
 """Google Calendar adapter (Calendar API v3, events resource) behind ``CalendarPort``.
 
-The googleapiclient resource is synchronous and not thread-safe, so each operation runs
-whole in one worker thread while holding one lock: two calls never use it at once, even
-when the caller of one of them is cancelled.
+Each operation runs whole in one worker thread, one at a time (see ``serial``).
 
-Google errors are mapped to the port's classes: ``TransientError`` (rate limits, 5xx,
-network trouble), ``EndpointUnavailableError`` (an exhausted quota or a refused sign-in, which
-a person must fix) or ``PermanentError``. Messages carry the status and reason only, never
-the calendar id or the request URL, and the Google error is not chained, because it holds
-that URL.
+Google errors become the port's errors (see ``errors``). Their messages carry the status and
+reason only, never the calendar id or the request URL, and the Google error is not chained,
+because it holds that URL.
 """
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
-import http.client
-import json
 import logging
 import re
 from collections.abc import Callable
@@ -24,38 +16,18 @@ from datetime import UTC, date, datetime, time, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import httplib2  # type: ignore[import-untyped]  # ships no type information
-from google.auth import exceptions as auth_exceptions
 from googleapiclient.errors import HttpError
 
 from assistant.domain.models import BusyEvent, CalendarEvent
-from assistant.http_errors import retry_after_seconds
-from assistant.ports import (
-    CalendarPort,
-    EndpointUnavailableError,
-    PermanentError,
-    TransientError,
-)
+from assistant.google.errors import port_error
+from assistant.google.serial import SerialCalls
+from assistant.ports import CalendarPort, PermanentError, TransientError
 
 logger = logging.getLogger(__name__)
 
 SEND_UPDATES_VALUES = ("all", "externalOnly", "none")
 _EVENT_ID = re.compile(r"[a-v0-9]{5,1024}")
 MAX_PAGES = 100  # of one listing; Google puts 250 events on a page by default
-_RATE_LIMIT_REASONS = frozenset(
-    {"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"}
-)
-_QUOTA_REASONS = frozenset({"quotaExceeded", "dailyLimitExceeded"})
-_SIGN_IN_AGAIN = (
-    "the Google sign-in must be repeated: run `make auth` and update GOOGLE_REFRESH_TOKEN"
-)
-# OSError covers timeouts, refused and reset connections, unreachable networks and TLS errors.
-_NETWORK_ERRORS: tuple[type[BaseException], ...] = (
-    OSError,
-    http.client.HTTPException,
-    httplib2.error.ServerNotFoundError,
-    auth_exceptions.TransportError,
-)
 
 
 def validate_event_id(event_id: str) -> None:
@@ -83,7 +55,7 @@ class CalendarAdapter(CalendarPort):
         self._service = service
         self._calendar_id = calendar_id
         self._send_updates = send_updates
-        self._lock = asyncio.Lock()
+        self._calls = SerialCalls()
 
     async def list_events(self, start: datetime, end: datetime) -> list[BusyEvent]:
         """Events overlapping the window; recurring expanded, cancelled and declined left out."""
@@ -115,20 +87,15 @@ class CalendarAdapter(CalendarPort):
         return await self._run("read time zone", self._calendar_timezone)
 
     async def _run[T](self, operation: str, work: Callable[[], T]) -> T:
-        """Run ``work`` in a worker thread, alone, and map its failure to a port error."""
-        async with self._lock:
-            call = asyncio.ensure_future(asyncio.to_thread(work))
-            try:
-                return await asyncio.shield(call)
-            except asyncio.CancelledError:
-                await _wait_for_thread(call)
+        """Run ``work`` in a worker thread and map its failure to a port error."""
+        try:
+            return await self._calls.run(work)
+        except Exception as exc:
+            mapped = _map_error(operation, exc)
+            if mapped is None:
                 raise
-            except Exception as exc:
-                mapped = _map_error(operation, exc)
-                if mapped is None:
-                    raise
-            # Raised outside the handler, so the Google error is neither cause nor context.
-            raise mapped
+        # Raised outside the handler, so the Google error is neither cause nor context.
+        raise mapped
 
     # ----------------------------------------------------------------- in the worker thread
 
@@ -184,7 +151,7 @@ class CalendarAdapter(CalendarPort):
         try:
             request.execute()
         except HttpError as exc:
-            if _status(exc) != 409:
+            if exc.status_code != 409:
                 raise
             id_taken = True
         # Outside the handler, so that the Google error is not chained to the one raised here.
@@ -201,7 +168,7 @@ class CalendarAdapter(CalendarPort):
         try:
             item = request.execute()
         except HttpError as exc:
-            if _status(exc) in (404, 410):
+            if exc.status_code in (404, 410):
                 return False
             raise
         return bool(item.get("status") != "cancelled")
@@ -214,15 +181,6 @@ class CalendarAdapter(CalendarPort):
         )
         name = response.get("timeZone")
         return name if isinstance(name, str) and name else None
-
-
-async def _wait_for_thread(call: asyncio.Future[Any]) -> None:
-    """Hold on until a cancelled call's thread is done, so the service is never shared."""
-    while not call.done():
-        with contextlib.suppress(asyncio.CancelledError):
-            await asyncio.wait([call])
-    if not call.cancelled():
-        call.exception()  # retrieved here: the caller was cancelled and will not see it
 
 
 # --------------------------------------------------------------------------- mapping events
@@ -297,72 +255,10 @@ def _calendar_zone(name: Any) -> tzinfo:
 # --------------------------------------------------------------------------- errors
 
 
-def _map_error(operation: str, exc: Exception) -> Exception | None:
-    """The port error for ``exc``, or None when it is not a known API or transport error."""
-    prefix = f"Google Calendar {operation} failed"
-    if isinstance(exc, HttpError):
-        return _map_http_error(prefix, exc)
-    if isinstance(exc, auth_exceptions.RefreshError):
-        if exc.retryable:
-            return TransientError(f"{prefix}: could not refresh the access token")
-        code = _oauth_error_code(exc)
-        hint = (
-            "" if code == "invalid_grant" else "check GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET; "
-        )
-        return EndpointUnavailableError(
-            f"{prefix}: Google refused the refresh token ({code}); {hint}{_SIGN_IN_AGAIN}"
-        )
-    if isinstance(exc, _NETWORK_ERRORS):
-        return TransientError(f"{prefix}: {type(exc).__name__}")
-    return None
-
-
-def _map_http_error(prefix: str, exc: Any) -> Exception:
-    status = _status(exc)
-    reasons = _error_reasons(exc)
-    message = f"{prefix}: HTTP {status}"
-    if reasons:
-        message += f" ({', '.join(sorted(reasons))})"
-    if status == 401:  # google-auth has already refreshed the token and tried again
-        return EndpointUnavailableError(f"{message}; {_SIGN_IN_AGAIN}")
-    if status == 403 and reasons & _QUOTA_REASONS:
-        return EndpointUnavailableError(message)
-    if status in (429, 503) or (status == 403 and reasons & _RATE_LIMIT_REASONS):
-        return TransientError(message, retry_after_seconds=retry_after_seconds(exc.resp))
-    if status == 408 or status >= 500:
-        return TransientError(message)
-    return PermanentError(message)
-
-
-def _oauth_error_code(exc: auth_exceptions.RefreshError) -> str:
-    """The OAuth code ("invalid_grant") from google-auth's "code: description" text only."""
-    match = re.match(r"([a-z_]{1,40})(?::|$)", str(exc.args[0]) if exc.args else "")
-    return match.group(1) if match else "no error code"
-
-
-def _status(exc: Any) -> int:
-    return int(exc.resp.status)
-
-
-def _error_reasons(exc: Any) -> set[str]:
-    """``reason`` values from ``error.errors[]`` and ``error.details[]`` of the JSON body."""
-    try:
-        body = json.loads(exc.content)
-    except (TypeError, ValueError):
-        return set()
-    error = body.get("error") if isinstance(body, dict) else None
-    if not isinstance(error, dict):
-        return set()
-    reasons: set[str] = set()
-    for key in ("errors", "details"):
-        entries = error.get(key)
-        if isinstance(entries, list):
-            reasons |= {
-                entry["reason"]
-                for entry in entries
-                if isinstance(entry, dict) and isinstance(entry.get("reason"), str)
-            }
-    return reasons
+def _map_error(operation: str, exc: Exception) -> PermanentError | TransientError | None:
+    """``port_error`` for a calendar call, without Google's words: they may name the calendar,
+    a guest or the title of an event."""
+    return port_error(exc, f"Google Calendar {operation}", quote=False)
 
 
 # --------------------------------------------------------------------------- helpers

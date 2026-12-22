@@ -104,6 +104,47 @@ The 2 s hold even when the server goes silent in the middle of a query, and the 
 a breaker transaction left idle for 2 s, so a worker that loses its network in the middle of
 one does not keep the row locked for the others.
 
+### Errors of the Google APIs
+
+Gmail and Calendar share one table, `port_error` in `src/assistant/google/errors.py`;
+`tests/unit/google/test_errors.py` checks every row through both adapters. "Wait" is a
+`Retry-After` header: it is kept on every error that is tried again, whatever the status.
+
+| Google answers | Reason in the body | Error | Wait | Source |
+|---|---|---|---|---|
+| 401, after google-auth refreshed the token | any | `EndpointUnavailableError` | kept | [G], [C] |
+| 403 or 429 | `dailyLimitExceeded`, `quotaExceeded` | `EndpointUnavailableError` | kept | [G], [C]: documented with 403 only |
+| 403 | `accessNotConfigured`, `SERVICE_DISABLED` (the API is not enabled in the project) | `EndpointUnavailableError` | kept | [E], [S] |
+| 403 | `rateLimitExceeded`, `userRateLimitExceeded`, `RATE_LIMIT_EXCEEDED` | `TransientError` | kept | [G], [C], [P] |
+| 429 | any other, or none | `TransientError` | kept | [G], [C] |
+| 408 | any | `TransientError` | kept | [RFC 9110](https://httpwg.org/specs/rfc9110.html#status.408), [T]; neither guide mentions it |
+| 500 and above | any | `TransientError` | kept | [G], [C] |
+| any other: 400, 403, 404, 409, 410, 412 | any other, or none | `PermanentError` | none | [G], [C] |
+| the token refresh is refused (`invalid_grant`, `invalid_client`) | | `EndpointUnavailableError` | none | [G], [C]: repeat the sign-in |
+| the token refresh fails but may be repeated, or the network fails | | `TransientError` | none | |
+
+[G]: https://developers.google.com/workspace/gmail/api/guides/handle-errors
+[C]: https://developers.google.com/workspace/calendar/api/guides/errors
+[E]: https://developers.google.com/youtube/v3/docs/core_errors
+[S]: https://docs.cloud.google.com/service-health/docs/troubleshooting
+[P]: https://github.com/googleapis/googleapis/blob/master/google/api/error_reason.proto
+[T]: https://docs.cloud.google.com/storage/docs/retry-strategy
+
+- If a body names several reasons, one that stops every request wins over a rate limit.
+- The adapters handle some answers themselves: 404 and 410 when they ask whether an event exists,
+  409 for an event or label that exists already, 404 for a history cursor Gmail has forgotten
+  (`CursorExpiredError`) and for a deleted message (`NotFoundError`).
+- The Calendar guide suggests a backoff for 404 as well. Here it is permanent: the id does not
+  exist or the calendar is not shared with the account, and waiting changes neither.
+- `Retry-After` belongs to 503 in RFC 9110 and to 429 in
+  [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585#section-4). It is read as [RFC 9110](https://httpwg.org/specs/rfc9110.html#field.retry-after)
+  defines it, whole seconds or a date, and counts for one day at most. Neither guide names the
+  header. The Gmail guide says that a 429 comes with a retry time, but not where; only the header
+  is read.
+- **Not verified against the live APIs:** the reasons and their statuses come from the
+  documentation. A real error is needed to confirm which reason a project without the API enabled
+  gets, whether a quota reason ever comes with 429, and whether Google sends `Retry-After` at all.
+
 ## Cases
 
 Each row is a test; the test function's name starts with the row's number. Breaker rows run
