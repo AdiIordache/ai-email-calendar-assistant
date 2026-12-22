@@ -33,7 +33,7 @@ Then send an email to the inbox. It shows up on the dashboard within about a min
 The full guide, including the Google Cloud setup, ports, scaling and troubleshooting, is
 [docs/running.md](docs/running.md).
 
-**Before you test, set two things in `.env`:**
+**Before you test, set three things in `.env`:**
 
 - `INTERNAL_DOMAINS`: the domain(s) whose senders count as internal, for example
   `example.com`. It is empty by default, and then no sender is internal, so the "urgent message
@@ -41,6 +41,8 @@ The full guide, including the Google Cloud setup, ports, scaling and troubleshoo
 - `MANAGER_EMAIL`: who receives approval requests and answers them. Left empty, it is the
   inbox itself, which is the simplest setup for a test: the requests arrive in the same mailbox
   and you reply from it.
+- `MANAGER_NAME`: the name drafted replies are signed with. The default is the literal text
+  `the manager`.
 
 **One inbox, one running copy.** Two copies on the same inbox both answer every email.
 

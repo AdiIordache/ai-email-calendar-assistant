@@ -191,9 +191,14 @@ def render_approval_request(
     return approval_subject(request.token, email.subject), "\n".join(lines)
 
 
+_LEADING_URGENT = re.compile(r"^urgent\s*[:!\-\u2013\u2014]+\s*", re.IGNORECASE)
+
+
 def render_manager_notification(email: Email, decision: Decision) -> tuple[str, str]:
     """The (subject, body) of the note telling the manager an urgent email arrived."""
-    subject = f"[Assistant] URGENT: {single_line(email.subject)}".rstrip()
+    shown = single_line(email.subject)
+    shown = _LEADING_URGENT.sub("", shown) or shown  # the prefix below already says it
+    subject = f"[Assistant] URGENT: {shown}".rstrip()
     links = _links_for(decision)
     lines = [
         "An urgent email arrived. The assistant has starred it in your inbox.",

@@ -467,6 +467,22 @@ def test_outside_text_can_never_start_a_line_or_pose_as_a_verdict(
 # --------------------------------------------------------------------------- notification
 
 
+@pytest.mark.parametrize(
+    ("subject", "shown"),
+    [
+        ("URGENT: customs hold", "customs hold"),
+        ("Urgent! customs hold", "customs hold"),
+        ("urgent - customs hold", "customs hold"),
+        ("Urgently needed: forklift", "Urgently needed: forklift"),
+        ("URGENT:", "URGENT:"),
+    ],
+)
+def test_notification_subject_does_not_say_urgent_twice(subject: str, shown: str) -> None:
+    title, _ = render_manager_notification(email(subject=subject), decision(urgent=True))
+
+    assert title == f"[Assistant] URGENT: {shown}"
+
+
 def test_notification_names_the_sender_summary_and_the_star() -> None:
     mail = email(subject="Server down\nnow")
     urgent = decision(urgent=True, summary="The production server is down.")
