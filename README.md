@@ -201,6 +201,32 @@ test request.
 | `TEMPORAL_RETENTION_DAYS` (30) | how long the trace of a finished run is kept; about 2 GB of disk at the default, because every poll of the inbox is a run too |
 | `FULL_SYNC_DAYS` (7) | after a stop so long that Gmail forgot the position in the inbox (about a week), how many days back mail is still handled; never from before the first start |
 
+## MCP server (optional)
+
+An MCP client, such as an assistant on your desktop, can ask what this one did with the inbox. It
+is off by default. `make mcp` starts the stack as `make up` does, and the server with it.
+
+| Tool | What it returns |
+|---|---|
+| `list_emails` | the processed emails, newest first, with label, actions, outcome and how the approval ended; filters by label and outcome |
+| `get_email` | everything recorded about one email: also the summary, what the guardrails changed, model usage, the error, the workflow id |
+| `list_pending_approvals` | what waits for the manager, since when and until when |
+| `get_status` | counts per label and outcome, when the last email arrived, the circuit breakers |
+| `triage_email` | a dry run: what the assistant would do with an email you paste, and why |
+
+**Connect** over HTTP to `http://localhost:8765/mcp`, or let the client start the process itself
+over stdio: `uv --directory <this checkout> run python -m assistant.mcp_server --stdio`
+([docs/operations.md](docs/operations.md#the-mcp-server)).
+
+**It can only read.** No tool sends, books, labels or approves anything, because the agent that
+calls it may itself have read a hostile email, and approval belongs to the manager's own mail. The
+process holds no Google credential, and PostgreSQL refuses it every write. The dry run makes one
+model call, which costs what it always costs; it does not read the calendar and drafts no reply.
+
+**Its results quote strangers.** Sender, subject and summary come from emails. They are cleaned,
+cut and marked as untrusted, but the client's model still reads them. Bodies, drafts and approval
+tokens are never returned. Like the dashboard it has no login and is bound to localhost.
+
 ## Deploy to Google Cloud
 
 The same stack runs on one Compute Engine VM. With a Google Cloud project that has billing, the
@@ -293,10 +319,10 @@ setting where one is named:
   meeting is handled as a new request: the manager sees the proposal and decides.
 - **One host.** The stack runs on one machine without high availability. The growth path is a
   managed Temporal, a managed PostgreSQL and Gmail push delivery.
-- **The dashboard and the Temporal UI have no login.** They are bound to localhost. The
-  Temporal history holds the trimmed email text, drafts and approval tokens, unencrypted, for
-  `TEMPORAL_RETENTION_DAYS` after a run finished; whoever can read the database or the Temporal
-  UI can read them.
+- **The dashboard, the Temporal UI and the optional MCP server have no login.** They are bound to
+  localhost. The Temporal history holds the trimmed email text, drafts and approval tokens,
+  unencrypted, for `TEMPORAL_RETENTION_DAYS` after a run finished; whoever can read the database or
+  the Temporal UI can read them.
 - **Nothing is pruned.** The audit trail and the ledger grow by a few rows per email and no job
   removes old rows; at one inbox that is megabytes a year.
 - **A restored backup can answer mail twice.** The restored database has forgotten what happened
@@ -329,9 +355,8 @@ setting where one is named:
 ## Deliberately not built
 
 An agent loop or multi-agent framework, retrieval or a vector store, approval buttons in the
-dashboard, attachment parsing, Gmail push delivery, Kubernetes, a separate model-tracing stack,
-and the optional MCP server. Each would add moving parts without helping the scenarios in the
-task.
+dashboard, attachment parsing, Gmail push delivery, Kubernetes, and a separate model-tracing
+stack. Each would add moving parts without helping the scenarios in the task.
 
 ## Repository
 
@@ -348,6 +373,7 @@ task.
 | `src/assistant/pipeline/` | from a parsed email to a decision, the mails, the approval request, the audit entry |
 | `src/assistant/workflows/` | the email workflow, the poller, routing, activities |
 | `src/assistant/dashboard/` | the read-only dashboard |
+| `src/assistant/mcp_server/` | the optional, read-only MCP server |
 | `src/assistant/monitoring/` | what the dashboard and the worker both show: totals, metrics |
 | `src/assistant/resilience/` | circuit breakers, model failover, the retry policy |
 | `src/assistant/worker/` | the worker process |

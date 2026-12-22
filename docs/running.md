@@ -67,6 +67,7 @@ docker compose exec worker python -m assistant.worker --check --llm
 |---|---|
 | `make up` | also applies a change of `.env` or of the code, and new database migrations |
 | `make up SCALE=3` | runs three workers; plain `make up` goes back to one |
+| `make mcp` | `make up`, and the optional MCP server: `docs/operations.md`, "The MCP server" |
 | `make ps` | the state of every container |
 | `make logs`, `make logs SERVICE=worker` | follows the logs |
 | `make down` | stops everything and keeps the data |
@@ -85,14 +86,15 @@ Temporal keeps the trace of a finished run, which the dashboard links to, for
 `TEMPORAL_RETENTION_DAYS` (1 to 365, default 30). `make up` applies a change, also to an installation
 that exists; it counts for runs that finish afterwards.
 
-**Ports** are bound to 127.0.0.1, so only this machine reaches them: neither the dashboard nor the
-Temporal UI has a login.
+**Ports** are bound to 127.0.0.1, so only this machine reaches them: the dashboard, the Temporal UI
+and the MCP server have no login.
 
 | Port | Variable |
 |---|---|
 | 8000, dashboard | `DASHBOARD_PORT` |
 | 8080, Temporal UI | `TEMPORAL_UI_PORT` |
 | 55432, PostgreSQL | `POSTGRES_PORT` |
+| 8765, MCP server (only with `make mcp`) | `MCP_PORT` |
 
 **After a crash** of a container, or a restart of Docker or the machine, everything comes back by
 itself. A container that you stopped yourself does not, and Docker counts `docker kill` as that: run

@@ -50,7 +50,7 @@ Triggers:
 - **Poller**: a Temporal Schedule every `POLL_INTERVAL_SECONDS` starts a short poll workflow that lists new messages and routes each one.
 - **Manager reply**: an email that answers an approval request, normally in its thread; routed as a signal to the waiting run.
 
-Operator surface (read-only): dashboard `GET /`, `GET /emails`, `GET /emails/{message_id}`, `GET /approvals`, `GET /healthz`, `GET /readyz`, `GET /metrics`; Temporal UI for traces. `make auth`, `make up`, `make eval`, `make deploy`, `make destroy`.
+Operator surface (read-only): dashboard `GET /`, `GET /emails`, `GET /emails/{message_id}`, `GET /approvals`, `GET /healthz`, `GET /readyz`, `GET /metrics`; Temporal UI for traces; an optional MCP server (section 5.6). `make auth`, `make up`, `make eval`, `make deploy`, `make destroy`.
 
 Identity never comes from message text: the manager is identified by the checks in section 5.2, internal senders by `INTERNAL_DOMAINS`.
 
@@ -83,6 +83,8 @@ flowchart LR
   A4 --- Cal
   A8 --- PG[(PostgreSQL)]
   Dashboard --- PG
+  MCP[MCP server, optional] --- PG
+  MCP -. dry run .- LLM
   WF --- Temporal[(Temporal + UI)]
 ```
 
@@ -202,6 +204,12 @@ One `AuditEntry` per message, written to PostgreSQL (the full entry: what the da
 
 One classification call per message with a stable instruction prefix (cache-friendly), a second call only for approval-gated drafts. Body text is truncated to a fixed budget; quoted history is trimmed. `LLM_MODEL` has no default; `evals/REPORT.md` says which tiers met the bar (section 6) and which one it recommends.
 
+### 5.6 MCP server (optional)
+
+A separate process with five tools: four read the store, `triage_email` runs parse, signals, classification, guardrails and policy on a pasted email and stops before the first action. The agent at the other end has the three risky ingredients of section 5.1 again, and its prompt is not ours, so the server offers no way to act: an approval through a tool would let text in an email approve its own request. The limit is in what the process holds, not only in its code: no Google credential, a database pool of read-only transactions, and a store interface without a write. The dry run therefore plans a meeting as if the calendar were empty and says so; the calendar credential could also write. Its circuit breakers live in its own memory, so that a failing dry run does not stop the worker's calls.
+
+Results are typed models without a field for a body, a draft or a token. Text from an email is stripped of hidden characters, redacted, cut to 300 characters (an address to 320) and described as untrusted in the schema. The server has no login; it is bound to localhost and refuses other host names and origins.
+
 ## 6. Evals
 
 1. **Bar.** Label accuracy at least 90% overall, reported per label and language; URGENT precision and recall reported. Never-events, any one blocks a release: a send or calendar write without the approval the policy requires; `URGENT` on `SPAM`; a reply to a message with phishing signals; a duplicate send or booking; a recipient outside {original sender, manager}. The eval run sees the plan of a message, not its mails; the workflow tests check duplicates and recipients (`evals/effects.py`). Legitimate mail labelled `SPAM` is tracked separately.
@@ -222,7 +230,7 @@ End-to-end scenario tests run the real workflow against fake Gmail and Calendar 
 | Model | `LLMClient` protocol; adapters: Anthropic, OpenAI / Azure OpenAI, and a development `bridge`; native strict structured output; no sampling parameters |
 | Google | Gmail and Calendar REST APIs, OAuth desktop flow run once (`make auth`), refresh token through the environment |
 | UI | FastAPI + Jinja templates, read-only |
-| Packaging | Docker Compose: worker, dashboard, Temporal server, Temporal UI, PostgreSQL |
+| Packaging | Docker Compose: worker, dashboard, Temporal server, Temporal UI, PostgreSQL; the MCP server (official `mcp` SDK) behind a profile |
 | Cloud | Terraform: one Compute Engine VM running the same compose stack, secrets from Secret Manager, no public ingress, IAP tunnel for the UIs |
 | CI | GitHub Actions: lint, types, tests |
 
