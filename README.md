@@ -29,7 +29,7 @@ make stack-check          # optional: tests the running stack end to end, change
 | Page | Address | What it shows |
 |---|---|---|
 | Dashboard | http://localhost:8000 | every processed email with its label, actions and outcome; pending approvals; failures; connections |
-| Temporal UI | http://localhost:8080 | the step-by-step trace of each email's workflow |
+| Temporal UI | http://localhost:8080 | each email's run: a readable card of what was decided and done, and the step-by-step trace. Filter the list by label, outcome, approval and urgency (`docs/operations.md`, "Finding runs in Temporal") |
 
 Then send an email to the inbox. It shows up on the dashboard within about a minute.
 

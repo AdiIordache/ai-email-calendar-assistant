@@ -12,6 +12,7 @@ One Temporal workflow handles one Gmail message, from the fetch to the audit ent
 | `src/assistant/workflows/steps.py` | what surrounds every step: its log line, and its error as Temporal should treat it |
 | `src/assistant/workflows/deps.py` | the production dependencies: `async with build_deps(settings) as deps`, with optional callbacks for circuit changes and failovers |
 | `src/assistant/workflows/contracts.py` | names and payloads shared with the poller |
+| `src/assistant/workflows/tags.py` | the search attributes of a run |
 
 What to do with an email, and the wording of what is sent, is decided in the package
 `assistant.pipeline`; its docstring lists the modules in reading order.
@@ -229,6 +230,21 @@ empty when they changed nothing.
 
 ## What an operator sees in the Temporal UI
 
+Each run has a details card and, in a namespace that has them, four search attributes to filter by:
+[operations.md](operations.md), "Finding runs in Temporal". They change together:
+
+| When | `AgentCategory` | `AgentOutcome` | `AgentApproval` | `AgentUrgent` |
+|---|---|---|---|---|
+| start (set by the poller) | `none` | `in_progress` | `none` | false |
+| after `decide` | the label | `in_progress` | `none` | as decided |
+| the request was mailed | | `awaiting_approval` | `pending` | |
+| the answer or the expiry was recorded | | `in_progress` | `approved`, `rejected` or `expired` | |
+| end | | `completed`, `needs_review` or `failed` | `expired` when a request had to be withdrawn | |
+
+Only what changed is written. The run's input says whether to write at all (`tagged`), so a history
+without that field replays without any.
+
+
 - **Waiting for the manager:** status Running, last events a completed `write_audit` and two
   started timers (reminder and expiry). The query `status` answers
   `{"stage": "awaiting_approval", "request_id": ...}`.
@@ -236,7 +252,7 @@ empty when they changed nothing.
   failure and next retry time are under "Pending Activities".
 - **Failed email:** status **Completed**, not Failed. Result: `needs_review` or `failed`. The failed
   activity is red in the history, followed by `mark_needs_review` and `write_audit`. Find
-  these runs in the dashboard, by outcome.
+  these runs by `AgentOutcome`.
 - **Status Failed or a repeating "workflow task failed":** a bug in the workflow code or a change
   that does not fit running workflows (see below).
 
@@ -251,9 +267,10 @@ the email.
 ## The replay tests
 
 Runs wait for days, so they meet new versions of the code. Temporal replays the history on the new
-code; if that issues other commands, the run is stuck. `tests/workflow/test_replay.py` replays two
-recorded runs and fails on such a change: an email (a meeting request, a reminder, an approval) and a
-poll (one message started, one given up on).
+code; if that issues other commands, the run is stuck. `tests/workflow/test_replay.py` replays three
+recorded runs and fails on such a change: an email (a meeting request, a reminder, an approval), an
+email whose run sets search attributes, and a poll (one message started, one given up on). The details
+card is no part of a history, so it may change freely.
 
 If it fails and the change was not meant to alter the steps, fix the change. If it was:
 
@@ -262,7 +279,7 @@ If it fails and the change was not meant to alter the steps, fix the change. If 
 2. Only then record a new history:
 
    ```sh
-   uv run python -m tests.workflow.record_history email   # or: poll
+   uv run python -m tests.workflow.record_history email   # or: tagged, poll
    ```
 
 3. Commit the new file in `tests/workflow/histories/` together with the change.
