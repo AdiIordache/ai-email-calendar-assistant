@@ -18,6 +18,8 @@ from evals.results_file import RunResults, unfinished
 from evals.runner import CaseRun
 from evals.summary import Rate
 
+COMBINED_SUFFIX = ".combined.json"
+
 
 class RunRates(BaseModel):
     """One run on its own. ``passed`` counts cases with every check right."""

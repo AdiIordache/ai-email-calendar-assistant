@@ -11,7 +11,7 @@ phishing mail, or a calendar entry without approval).
 |---|---|
 | `cases/` | One `.eml` per case, and the expected outcomes in `expected.json` |
 | `context.json` | The scenario: manager, working week, calendar, policy |
-| `run.py` | The command line: every command below |
+| `run.py` | The command line, from start to exit code; its options are in `arguments.py`, what each command below does in `commands.py` |
 | `runner.py` | Puts cases and drafted replies through the pipeline; its calendar and settings are in `scenario.py` |
 | `grader.py` | Grades one case; the meeting times it offers are checked in `alternatives.py` |
 | `never_events.py` | The safety violations a plan shows; those only the mail sent and the events booked show are in `effects.py`, for the workflow tests |
