@@ -154,6 +154,7 @@ _MESSAGE_ID = re.compile(rf"<{_ATOM}(?:\.{_ATOM})*@{_ATOM}(?:\.{_ATOM})*>")
 # "=?" opens an RFC 2047 encoded word, which mail software decodes inside any header, even
 # inside angle brackets: text copied from an email could otherwise carry an encoded CR/LF.
 _ENCODED_WORD = "=?"
+_ZERO_WIDTH_JOINER = "\u200d"  # joins emoji such as family or flag sequences
 
 # --------------------------------------------------------------------------- results
 
@@ -270,14 +271,14 @@ def _held_back(
     unblocked = decision.model_copy(
         update={"replies_blocked": False, "block_reasons": [], "needs_review": False}
     )
-    if _replies(plan) or not _replies(build_plan(unblocked, signals, settings.policy())):
+    if _has_reply(plan) or not _has_reply(build_plan(unblocked, signals, settings.policy())):
         return []
     phrases = _BLOCK_PHRASES | {RATE_LIMITED: auto_reply_block}
     reasons = [phrases[reason] for reason in decision.block_reasons if reason in phrases]
     return [*reasons, _UNCERTAIN] if decision.needs_review else reasons
 
 
-def _replies(plan: ActionPlan) -> bool:
+def _has_reply(plan: ActionPlan) -> bool:
     kinds = (ActionType.SEND_TEMPLATE_REPLY, ActionType.SEND_DRAFTED_REPLY)
     return any(action.type in kinds for action in plan.actions)
 
@@ -548,9 +549,6 @@ def _template_text(
 def _draft_text(email: Email, reply: ReplyDraft) -> tuple[str, str]:
     body = reply.body.replace("\r\n", "\n").replace("\r", "\n")
     return _header_text(reply_subject(email.subject)), _visible(body)
-
-
-_ZERO_WIDTH_JOINER = "\u200d"  # joins emoji such as family or flag sequences
 
 
 def _visible(text: str) -> str:

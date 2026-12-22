@@ -27,7 +27,8 @@ from assistant.mail.parse import strip_quoted_reply
 
 _DRAFT, _CHAT = "DRAFT", "CHAT"  # Gmail system labels
 # How the subjects of the assistant's own mail to the manager start (domain.approval), casefolded.
-_NOTICE_TAG, _APPROVAL_TAG = "[assistant] urgent:", "[assistant approval "
+_NOTICE_TAG = "[assistant] urgent:"
+APPROVAL_TAG = "[assistant approval "
 _VERDICT_STATUS = {
     ApprovalVerdict.APPROVE: ApprovalStatus.APPROVED,
     ApprovalVerdict.REJECT: ApprovalStatus.REJECTED,
@@ -35,7 +36,7 @@ _VERDICT_STATUS = {
 
 
 class IgnoreReason(StrEnum):
-    """Why nothing is done with a message; counted in the ``poll_completed`` log line."""
+    """Why a message is no new email and no answer; counted in the ``poll_completed`` log line."""
 
     OWN_MAIL = "own_mail"  # sent by the assistant itself
     DRAFT = "draft"
@@ -51,7 +52,7 @@ class IgnoreReason(StrEnum):
 
 @dataclass(frozen=True)
 class Ignore:
-    """Nothing is done with the message."""
+    """The message starts no workflow and answers no request."""
 
     reason: IgnoreReason
 
@@ -142,7 +143,7 @@ def _answers_a_notice(
     proven manager mail: the subject alone would let anyone hide an email. A clear verdict that
     belongs to no known request stays a new email that somebody sees."""
     subject = email.subject.casefold()
-    if _NOTICE_TAG not in subject and _APPROVAL_TAG not in subject:
+    if _NOTICE_TAG not in subject and APPROVAL_TAG not in subject:
         return False
     if not is_authentic_manager_reply(
         email, signals, manager_address=manager_address, manager_is_inbox=manager_is_inbox

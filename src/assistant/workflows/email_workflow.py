@@ -17,7 +17,6 @@ from typing import Any
 from temporalio import workflow
 from temporalio.exceptions import (
     ActivityError,
-    ApplicationError,
     RetryState,
     is_cancelled_exception,
 )
@@ -50,6 +49,7 @@ with workflow.unsafe.imports_passed_through():
         AuditInput,
         Fetched,
         RunOptions,
+        application_error,
     )
     from assistant.workflows.contracts import (
         APPROVAL_SIGNAL,
@@ -438,16 +438,8 @@ class EmailWorkflow:
         return await within_budget()
 
 
-def _application_error(error: ActivityError) -> ApplicationError | None:
-    """What the activity last raised, also behind a timeout."""
-    cause: BaseException | None = error.cause
-    while cause is not None and not isinstance(cause, ApplicationError):
-        cause = cause.__cause__
-    return cause
-
-
 def _message_deleted(error: ActivityError | _StepFailed) -> bool:
-    cause = _application_error(error) if isinstance(error, ActivityError) else None
+    cause = application_error(error) if isinstance(error, ActivityError) else None
     return cause is not None and cause.type == MESSAGE_DELETED
 
 
@@ -455,7 +447,7 @@ def _reason(error: ActivityError | _StepFailed) -> str:
     """The step and the error it last ended with."""
     if isinstance(error, _StepFailed):
         return str(error)
-    cause = _application_error(error)
+    cause = application_error(error)
     if cause is None:
         return f"{error.activity_type} failed: {error.cause or error}"
     return f"{error.activity_type} failed: {cause.type}: {cause.message}"

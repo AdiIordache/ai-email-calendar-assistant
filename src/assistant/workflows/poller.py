@@ -65,7 +65,12 @@ with workflow.unsafe.imports_passed_through():
         PermanentError,
         TransientError,
     )
-    from assistant.workflows.activities import Activities, RunOptions, storable_time
+    from assistant.workflows.activities import (
+        Activities,
+        RunOptions,
+        application_error,
+        storable_time,
+    )
     from assistant.workflows.contracts import (
         APPROVAL_SIGNAL,
         EMAIL_WORKFLOW,
@@ -75,6 +80,7 @@ with workflow.unsafe.imports_passed_through():
         email_workflow_id,
     )
     from assistant.workflows.routing import (
+        APPROVAL_TAG,
         ApprovalReply,
         ApprovalReplyLate,
         ApprovalReplyRepeated,
@@ -100,7 +106,6 @@ MAX_STOPS = 10  # runs one message may end early, or miss, before it is given up
 ROUTE_BUDGET = timedelta(minutes=2)  # of one message in one run: the others are waiting
 # The error types Activities gives a refused call, a rejected sign-in and a passing failure.
 _CIRCUIT_OPEN, _ENDPOINT, _TRANSIENT = "CircuitOpen", "EndpointUnavailable", "Transient"
-_APPROVAL_TAG = "[assistant approval "  # in the subject of every request and its replies
 _RECENT_REQUESTS = 100  # how many of the newest approval requests are searched for a token
 
 
@@ -334,21 +339,33 @@ class PollerActivities(Activities):
                     await self._record_spam(email)
                 return Routed(kind=RouteKind.IGNORED, reason=reason.value)
         assert request is not None  # every other route is about it
-        match result:
-            case ApprovalReply(verdict=verdict) if await self._signal(request, verdict, email):
-                return Routed(kind=RouteKind.SIGNALLED)
+        return await self._act_on_answer(result, request, email)
+
+    async def _act_on_answer(
+        self,
+        answer: ApprovalReply | ApprovalReplyRepeated | ApprovalReplyUnclear | ApprovalReplyLate,
+        request: ApprovalRequest,
+        email: Email,
+    ) -> Routed:
+        """Hand the manager's answer to the waiting run, or say by mail why it had no effect."""
+        match answer:
             case ApprovalReplyRepeated():
                 return Routed(kind=RouteKind.SIGNALLED)
             case ApprovalReplyUnclear():
                 await self._clarify(request, email)
                 return Routed(kind=RouteKind.UNCLEAR)
-            case ApprovalReply() | ApprovalReplyLate():
-                # The run may have acted on this very answer since the request was read.
-                current = await self._deps.store.get_approval(request.request_id) or request
-                if decided_by(current, email):
+            case ApprovalReply(verdict=verdict):
+                if await self._signal(request, verdict, email):
                     return Routed(kind=RouteKind.SIGNALLED)
-                await self._tell_late(current, email)
-                return Routed(kind=RouteKind.LATE)
+            case ApprovalReplyLate():
+                pass
+        # Closed, or its run is over; that run may have acted on this very answer since the
+        # request was read.
+        current = await self._deps.store.get_approval(request.request_id) or request
+        if decided_by(current, email):
+            return Routed(kind=RouteKind.SIGNALLED)
+        await self._tell_late(current, email)
+        return Routed(kind=RouteKind.LATE)
 
     async def _request_answered_by(self, email: Email, signals: Signals) -> ApprovalRequest | None:
         """The approval request the message answers: the one of its thread, unless the manager's
@@ -390,7 +407,7 @@ class PollerActivities(Activities):
         """
         store = self._deps.store
         request = await store.get_approval_by_thread(email.thread_id)
-        if request is not None or _APPROVAL_TAG not in email.subject.casefold():
+        if request is not None or APPROVAL_TAG not in email.subject.casefold():
             return request
         for recent in await store.list_approvals(limit=_RECENT_REQUESTS):
             if recent.approval_thread_id is None and contains_token(
@@ -549,19 +566,19 @@ class PollerActivities(Activities):
             marked = True
         except (PermanentError, TransientError):
             marked = False
-        now = self._deps.clock()
         entry = pipeline.audit_entry(
-            Email(message_id=message_id, thread_id="", from_address="", date=now),
             None,
+            None,
+            message_id=message_id,
             workflow_id=email_workflow_id(message_id),
             actions=[],
             usage=[],
             outcome=Outcome.NEEDS_REVIEW if marked else Outcome.FAILED,
             error=reason,
-            now=now,
+            now=self._deps.clock(),
+            marked=marked,
         )
-        labels = [NEEDS_REVIEW_LABEL] if marked else []
-        await self._deps.store.upsert_audit(entry.model_copy(update={"labels": labels}))
+        await self._deps.store.upsert_audit(entry)
 
     def _failure(self, error: Exception) -> ApplicationError:
         """As for the email activities, but a bug is not retried for the whole budget: the
@@ -647,8 +664,8 @@ class PollInboxWorkflow:
                 raise
             # None: the attempts ran into their time limit and none reported an error.
             kind = _error_type(error)
-            again = kind in (_CIRCUIT_OPEN, _ENDPOINT, _TRANSIENT, None)
-            if again and not await self._run(PollerActivities.give_up_on, message_id):
+            may_pass = kind in (_CIRCUIT_OPEN, _ENDPOINT, _TRANSIENT, None)
+            if may_pass and not await self._run(PollerActivities.give_up_on, message_id):
                 if kind != _TRANSIENT:
                     raise
                 self._summary.more = True
@@ -690,20 +707,12 @@ class PollInboxWorkflow:
         )
 
 
-def _application_error(error: ActivityError) -> ApplicationError | None:
-    """What the activity last failed with, also behind a timeout; None when it never said."""
-    cause: BaseException | None = error.cause
-    while cause is not None and not isinstance(cause, ApplicationError):
-        cause = cause.__cause__
-    return cause
-
-
 def _error_type(error: ActivityError) -> str | None:
-    failure = _application_error(error)
+    failure = application_error(error)
     return None if failure is None else failure.type
 
 
 def _reason(error: ActivityError) -> str:
-    failure = _application_error(error)
+    failure = application_error(error)
     detail = str(error.cause or error) if failure is None else f"{failure.type}: {failure.message}"
     return f"{error.activity_type} failed: {detail}"
