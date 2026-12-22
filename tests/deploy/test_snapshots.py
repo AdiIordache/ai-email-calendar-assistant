@@ -119,7 +119,7 @@ def test_destroy_deletes_the_snapshots_of_the_schedule_after_the_vm(
     destroyed = next(index for index, call in enumerate(done) if " destroy" in call)
     listed = next(index for index, call in enumerate(done) if "snapshots list" in call)
     assert destroyed < listed < done.index(deleted)
-    assert "2 daily snapshots" in result.stdout
+    assert "Daily snapshots deleted: 2." in result.stdout
 
 
 def test_destroy_asks_only_for_snapshots_with_the_label_of_the_schedule(
