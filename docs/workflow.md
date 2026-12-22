@@ -12,7 +12,8 @@ One Temporal workflow handles one Gmail message, from the fetch to the audit ent
 | `src/assistant/workflows/deps.py` | the production dependencies: `async with build_deps(settings) as deps`, with optional callbacks for circuit changes and failovers |
 | `src/assistant/workflows/contracts.py` | names and payloads shared with the poller |
 
-What to do with an email, and the wording of what is sent, is decided in `assistant.pipeline`.
+What to do with an email, and the wording of what is sent, is decided in the package
+`assistant.pipeline`; its docstring lists the modules in reading order.
 
 ## Steps
 
@@ -214,7 +215,7 @@ not be confirmed: after a timeout the mail may still have gone out.
 `block_reasons` says why a reply or booking that was due was held back ("bulk mail", "automatic reply
 limit reached", "one automatic reply per thread", "urgent notice limit reached", "no urgent notice
 for automatic mail", "the approved time is no longer free", ...). The
-phrases are fixed in `assistant.pipeline`, never text from the mail or a provider. The dashboard shows
+phrases are fixed in `assistant.pipeline.reasons`, never text from the mail or a provider. The dashboard shows
 them as "Held back because". It is empty when nothing was held back.
 
 `overrides` says what the guardrails changed in the model's answer, for example "primary_label TASK ->

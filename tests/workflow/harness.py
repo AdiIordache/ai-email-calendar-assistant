@@ -28,7 +28,7 @@ from assistant.domain.models import (
     AuditEntry,
     Outcome,
 )
-from assistant.pipeline import Decided
+from assistant.pipeline.decisions import Decided
 from assistant.workflows.activities import Fetched
 from assistant.workflows.contracts import (
     APPROVAL_SIGNAL,

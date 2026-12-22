@@ -7,7 +7,7 @@ import base64
 import pytest
 
 from assistant.domain.models import AuthResult, Link
-from assistant.pipeline import trim_email
+from assistant.pipeline.trim import trim_email
 
 from ._signal_support import signals_of
 from ._support import make_email, parse

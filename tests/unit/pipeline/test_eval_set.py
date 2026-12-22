@@ -13,13 +13,10 @@ from dataclasses import dataclass
 import pytest
 
 from assistant.domain.models import ActionType, Email, OutgoingEmail, PrimaryLabel, Signals
-from assistant.pipeline import (
-    Decided,
+from assistant.pipeline.approval_request import build_approval_request
+from assistant.pipeline.decisions import Decided, classify, decide, draft
+from assistant.pipeline.outgoing import (
     approval_request_mail,
-    build_approval_request,
-    classify,
-    decide,
-    draft,
     drafted_reply,
     manager_notification,
     template_reply,

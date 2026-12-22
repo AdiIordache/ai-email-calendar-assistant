@@ -19,12 +19,10 @@ from assistant.domain.models import (
     TemplateId,
 )
 from assistant.domain.templates import render_template, reply_subject
-from assistant.pipeline import (
-    Decided,
-    Drafted,
+from assistant.pipeline.approval_request import build_approval_request
+from assistant.pipeline.decisions import Decided, Drafted, decide
+from assistant.pipeline.outgoing import (
     approval_request_mail,
-    build_approval_request,
-    decide,
     drafted_reply,
     manager_notification,
     template_reply,

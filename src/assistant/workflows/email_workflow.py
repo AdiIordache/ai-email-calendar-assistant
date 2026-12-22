@@ -34,15 +34,13 @@ with workflow.unsafe.imports_passed_through():
         ModelUsage,
         Outcome,
     )
-    from assistant.pipeline import (
+    from assistant.pipeline.audit import AuditInput, plan_needs_review
+    from assistant.pipeline.decisions import Decided, Drafted
+    from assistant.pipeline.outgoing import NoticeKind
+    from assistant.pipeline.reasons import (
         APPROVED_TIME_TAKEN,
         OFFERED_TIME_TAKEN,
         REQUEST_WITHDRAWN,
-        AuditInput,
-        Decided,
-        Drafted,
-        NoticeKind,
-        plan_needs_review,
     )
     from assistant.workflows.activities import (
         Activities,

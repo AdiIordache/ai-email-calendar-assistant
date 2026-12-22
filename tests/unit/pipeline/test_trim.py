@@ -13,7 +13,7 @@ import pytest
 from assistant.domain.models import SYS_SENT, Email, Link
 from assistant.llm.prompts import build_classify_request
 from assistant.mail.signals import compute_signals
-from assistant.pipeline import BODY_CUT_MARKER, KEPT_HEADERS, trim_email
+from assistant.pipeline.trim import BODY_CUT_MARKER, KEPT_HEADERS, trim_email
 from evals.loader import CASES_DIR, load_cases
 from tests.builders import make_email, parse_raw
 

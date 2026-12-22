@@ -22,7 +22,7 @@ from assistant.domain.models import (
     SlotStatus,
     TemplateId,
 )
-from assistant.pipeline import Decided, classify, decide
+from assistant.pipeline.decisions import Decided, classify, decide
 from evals.loader import load_cases, load_context
 from tests.builders import answer, parse_raw
 

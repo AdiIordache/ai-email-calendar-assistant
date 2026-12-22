@@ -22,14 +22,9 @@ from assistant.domain.models import (
 )
 from assistant.domain.templates import render_template
 from assistant.google.calendar import validate_event_id
-from assistant.pipeline import (
-    Decided,
-    Drafted,
-    approval_request_mail,
-    build_approval_request,
-    calendar_event,
-    decide,
-)
+from assistant.pipeline.approval_request import build_approval_request, calendar_event
+from assistant.pipeline.decisions import Decided, Drafted, decide
+from assistant.pipeline.outgoing import approval_request_mail
 from assistant.ports import PermanentError
 from tests.builders import (
     make_classification,

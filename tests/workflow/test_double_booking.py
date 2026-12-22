@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from assistant.domain.models import ApprovalStatus, BusyEvent, SlotStatus
-from assistant.pipeline import Decided, Drafted
+from assistant.pipeline.decisions import Decided, Drafted
 from assistant.workflows.activities import Activities, Booking
 from tests.builders import (
     make_classification,

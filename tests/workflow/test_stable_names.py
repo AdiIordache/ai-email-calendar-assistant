@@ -24,7 +24,8 @@ from assistant.domain.models import (
     Email,
     TemplateId,
 )
-from assistant.pipeline import Decided, Drafted, NoticeKind
+from assistant.pipeline.decisions import Decided, Drafted
+from assistant.pipeline.outgoing import NoticeKind
 from assistant.ports import TransientError
 from assistant.workflows.poller import MAX_CLARIFICATIONS, PollerActivities
 from tests.builders import (

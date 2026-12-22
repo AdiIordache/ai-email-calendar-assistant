@@ -23,7 +23,8 @@ from assistant.domain.models import (
     TemplateId,
 )
 from assistant.domain.policy import build_plan
-from assistant.pipeline import AUTO_REPLY_LIMIT_REACHED, ONE_AUTO_REPLY_PER_THREAD, Decided, decide
+from assistant.pipeline.decisions import Decided, decide
+from assistant.pipeline.reasons import AUTO_REPLY_LIMIT_REACHED, ONE_AUTO_REPLY_PER_THREAD
 from assistant.ports import NotFoundError, PermanentError, TransientError
 from assistant.scheduling.slots import search_window
 from assistant.scheduling.times import resolve_proposed_times

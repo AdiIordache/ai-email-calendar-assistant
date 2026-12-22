@@ -19,7 +19,8 @@ from assistant.domain.models import (
     Email,
     Outcome,
 )
-from assistant.pipeline import AuditInput, Decided, audit_entry, decide
+from assistant.pipeline.audit import AuditInput, audit_entry
+from assistant.pipeline.decisions import Decided, decide
 from assistant.ports import PermanentError
 from tests.builders import (
     make_classification,

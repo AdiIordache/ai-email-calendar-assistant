@@ -23,7 +23,8 @@ from assistant.domain.models import (
     ReplyKind,
     Signals,
 )
-from assistant.pipeline import AUTO_REPLY_LIMIT_REACHED, classify, decide
+from assistant.pipeline.decisions import classify, decide
+from assistant.pipeline.reasons import AUTO_REPLY_LIMIT_REACHED
 from evals.grader import never_events
 from tests.builders import answer, make_email, make_meeting, make_settings, proposed
 

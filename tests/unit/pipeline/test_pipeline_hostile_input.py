@@ -34,23 +34,17 @@ from assistant.domain.models import (
     TimeSlot,
 )
 from assistant.google.gmail import compose_message
-from assistant.pipeline import (
-    AUTO_REPLY_LIMIT_REACHED,
-    AuditInput,
-    Decided,
-    Drafted,
+from assistant.pipeline.approval_request import build_approval_request, calendar_event
+from assistant.pipeline.audit import AuditInput, audit_entry
+from assistant.pipeline.decisions import Decided, Drafted, classify, decide, draft
+from assistant.pipeline.outgoing import (
     approval_request_mail,
-    audit_entry,
-    build_approval_request,
-    calendar_event,
-    classify,
-    decide,
-    draft,
     drafted_reply,
     manager_notification,
     template_reply,
-    trim_email,
 )
+from assistant.pipeline.reasons import AUTO_REPLY_LIMIT_REACHED
+from assistant.pipeline.trim import trim_email
 from assistant.ports import PermanentError
 from evals.grader import never_events
 from tests.builders import (

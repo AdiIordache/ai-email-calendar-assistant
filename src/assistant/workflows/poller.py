@@ -30,7 +30,6 @@ from temporalio.exceptions import (
 from temporalio.service import RPCError, RPCStatusCode
 
 with workflow.unsafe.imports_passed_through():
-    from assistant import pipeline
     from assistant.domain import action_names, ids
     from assistant.domain.approval import (
         APPROVAL_SUBJECT_START,
@@ -58,6 +57,9 @@ with workflow.unsafe.imports_passed_through():
     from assistant.domain.templates import single_line
     from assistant.mail.quotes import strip_quoted_reply
     from assistant.mail.signals import compute_signals
+    from assistant.pipeline import reasons
+    from assistant.pipeline.audit import AuditInput, audit_entry
+    from assistant.pipeline.trim import trim_email
     from assistant.ports import (
         GOOGLE_CALL_TIMEOUT_SECONDS,
         CursorExpiredError,
@@ -546,15 +548,15 @@ class PollerActivities:
             type=ActionType.MOVE_TO_SPAM,
             mode=ApprovalMode.AUTO,
             status=ActionStatus.SKIPPED,
-            detail=pipeline.FILED_BY_GMAIL,
+            detail=reasons.FILED_BY_GMAIL,
         )
-        run = pipeline.AuditInput(
+        run = AuditInput(
             message_id=email.message_id,
-            email=pipeline.trim_email(email),
+            email=trim_email(email),
             actions=[filed],
             outcome=Outcome.COMPLETED,
         )
-        entry = pipeline.audit_entry(run, now=now, received_at=storable_time(email.date, now))
+        entry = audit_entry(run, now=now, received_at=storable_time(email.date, now))
         # The message had neither a run nor a decision; the label says what Gmail decided.
         changes = {"workflow_id": "", "labels": [PrimaryLabel.SPAM.value]}
         await self._deps.store.upsert_audit(entry.model_copy(update=changes))
@@ -569,13 +571,13 @@ class PollerActivities:
             marked = True
         except (PermanentError, TransientError):
             marked = False
-        run = pipeline.AuditInput(
+        run = AuditInput(
             message_id=message_id,
             outcome=Outcome.NEEDS_REVIEW if marked else Outcome.FAILED,
             error=reason,
             marked=marked,
         )
-        entry = pipeline.audit_entry(run, now=self._deps.clock())
+        entry = audit_entry(run, now=self._deps.clock())
         await self._deps.store.upsert_audit(entry)
 
 

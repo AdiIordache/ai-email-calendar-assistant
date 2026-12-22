@@ -76,6 +76,12 @@ def single_line(text: str) -> str:
     return " ".join("".join(kept).split())
 
 
+def capped_line(text: str, limit: int) -> str:
+    """Outside text on one line, invisible characters removed, at most ``limit`` long."""
+    flat = single_line(text)
+    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "\u2026"
+
+
 def _is_invisible(ch: str) -> bool:
     return unicodedata.category(ch) in CONTROL_FORMAT_AND_SURROGATE or ch in _BLANK_LOOKING
 

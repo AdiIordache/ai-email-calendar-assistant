@@ -321,6 +321,7 @@ task.
 | `src/assistant/google/` | Gmail and Calendar adapters, the sign-in helper |
 | `src/assistant/scheduling/` | the slot finder |
 | `src/assistant/store/` | PostgreSQL store and migrations |
+| `src/assistant/pipeline/` | from a parsed email to a decision, the mails, the approval request, the audit entry |
 | `src/assistant/workflows/` | the email workflow, the poller, routing, activities |
 | `src/assistant/dashboard/` | the read-only dashboard |
 | `src/assistant/monitoring/` | what the dashboard and the worker both show: totals, metrics |
