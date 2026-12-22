@@ -222,7 +222,7 @@ async def test_an_api_key_only_travels_over_tls(
     assert (used["api_key"], used["tls"]) == (key or None, tls)
 
 
-def test_a_hanging_poll_is_ended_and_polls_never_overlap() -> None:
+async def test_a_hanging_poll_is_ended_and_polls_never_overlap() -> None:
     """A poll without a limit would block the schedule for ever."""
     schedule = worker.poll_schedule(make_settings())
     assert isinstance(schedule.action, ScheduleActionStartWorkflow)
