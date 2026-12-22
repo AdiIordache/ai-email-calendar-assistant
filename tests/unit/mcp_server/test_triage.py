@@ -11,10 +11,12 @@ import json
 from pathlib import Path
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from assistant.domain.models import Classification, LLMRequest, LLMResponse
 from assistant.google.fake_calendar import FakeCalendar
 from assistant.mail.parse import parse_rfc822
+from assistant.mcp_server.tools import DRY_RUN_BUSY
 from assistant.mcp_server.triage import MODEL_FAILED, NEEDS_A_MODEL, model_seconds
 from assistant.pipeline.decisions import decide
 from assistant.ports import ContentRefusedError, LLMClient, TransientError
@@ -204,3 +206,42 @@ async def test_a_model_that_never_answers_is_given_up_on(monkeypatch: pytest.Mon
 
 def test_the_wait_leaves_room_for_the_fallback_model() -> None:
     assert 80 < model_seconds(make_settings(llm_timeout_seconds=40)) <= 90
+
+
+# --------------------------------------------------------------------------- one at a time
+
+
+class _HeldModel(LLMClient):
+    """Answers only when released, so that a test can call while a dry run is under way."""
+
+    def __init__(self) -> None:
+        self.asked = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def complete(self, request: LLMRequest) -> LLMResponse:
+        self.asked.set()
+        await self.release.wait()
+        return answer(make_classification(), "classify")
+
+
+async def test_a_second_dry_run_is_refused_while_one_is_under_way() -> None:
+    # Each dry run is a paid model call, and any local program can reach the server.
+    model = _HeldModel()
+    tools = make_tools(llm=model)
+    first = asyncio.create_task(tools.triage_email(_raw("016")))
+    await model.asked.wait()
+
+    with pytest.raises(ToolError, match=DRY_RUN_BUSY):
+        await tools.triage_email(_raw("016"))
+
+    model.release.set()
+    assert (await first).label is not None
+
+
+async def test_the_next_dry_run_is_answered_after_one_ended_well_or_badly() -> None:
+    tools = make_tools(llm=ScriptedLLM(TransientError("PRIVATE"), answer(make_classification(), "classify")))
+
+    with pytest.raises(ToolError, match=MODEL_FAILED):
+        await tools.triage_email(_raw("016"))
+
+    assert (await tools.triage_email(_raw("016"))).label is not None

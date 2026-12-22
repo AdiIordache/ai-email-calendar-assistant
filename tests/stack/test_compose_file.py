@@ -128,3 +128,9 @@ def test_the_image_and_the_checkout_use_the_same_python() -> None:
 def test_the_namespace_job_gets_the_configured_retention() -> None:
     line = "TEMPORAL_RETENTION_DAYS: ${TEMPORAL_RETENTION_DAYS:-30}"
     assert line in _service("temporal-namespace")
+
+
+def test_no_service_asks_for_more_than_a_plain_container() -> None:
+    # The services without a login drop every capability; one of these lines would give them back.
+    for wider in ("privileged", "cap_add", "network_mode", "pid:", "ipc:", "devices:", "docker.sock"):
+        assert wider not in COMPOSE, wider
