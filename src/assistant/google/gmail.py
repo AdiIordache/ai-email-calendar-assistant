@@ -346,9 +346,11 @@ def _error_reasons(content: bytes) -> set[str]:
     return reasons
 
 
-def retry_after_seconds(value: str | None, now: datetime) -> float | None:
+# Not ``http_errors.retry_after_seconds``: this one reads Retry-After only as RFC 9110 defines it,
+# whole seconds or an HTTP date. The shared one also reads decimal seconds and ``retry-after-ms``.
+def _gmail_retry_after_seconds(value: str | None, now: datetime) -> float | None:
     """A ``Retry-After`` header as seconds from ``now``, capped at a day; None when absent or
-    unreadable. The header is either delay-seconds or an HTTP date (RFC 9110)."""
+    unreadable."""
     if value is None:
         return None
     value = value.strip()
@@ -383,7 +385,7 @@ def _map_http_error(exc: Any, operation: str) -> PermanentError | TransientError
             f"(HTTP 401). {_SIGN_IN_AGAIN}"
         )
     reasons = _error_reasons(exc.content)
-    retry_after = retry_after_seconds(_retry_after_header(exc), datetime.now(UTC))
+    retry_after = _gmail_retry_after_seconds(_retry_after_header(exc), datetime.now(UTC))
     if status in (403, 429) and reasons & _QUOTA_REASONS:
         return EndpointUnavailableError(
             f"{message} (daily quota exhausted)", retry_after_seconds=retry_after
