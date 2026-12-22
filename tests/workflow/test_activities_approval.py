@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 import pytest
 from temporalio.exceptions import ApplicationError
 
+from assistant.domain.ids import ledger_key
 from assistant.domain.models import (
     ActionRecord,
     ActionStatus,
@@ -16,6 +17,7 @@ from assistant.domain.models import (
     ApprovalRequest,
     ApprovalStatus,
     Email,
+    LedgerState,
     ModelUsage,
     Outcome,
     ReplyDraft,
@@ -193,6 +195,23 @@ async def test_a_booking_that_never_arrived_is_made_again() -> None:
 
     assert (await world.env.run(world.activities.book_event, REQUEST_ID)).booked
     assert len(world.calendar.created) == 1
+
+
+async def test_a_recorded_booking_is_final_even_when_the_event_is_gone() -> None:
+    """The manager may delete the event: a repeated step must not bring it back."""
+    meeting = await _approved()
+    world = meeting.world
+    await world.env.run(world.activities.book_event, REQUEST_ID)
+    entry = await world.store.ledger_get(ledger_key(MESSAGE_ID, "create_calendar_event"))
+    assert entry is not None
+    assert entry.state is LedgerState.DONE
+    [event] = world.calendar.created
+    world.calendar.delete_event(event.event_id)
+
+    booking = await world.env.run(world.activities.book_event, REQUEST_ID)
+
+    assert booking.booked
+    assert world.calendar.create_attempts == 1
 
 
 async def test_a_slot_taken_since_is_not_booked() -> None:
