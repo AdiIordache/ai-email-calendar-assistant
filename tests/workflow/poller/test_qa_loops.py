@@ -204,3 +204,18 @@ async def test_a_bounce_in_a_new_thread(temporal: WorkflowEnvironment) -> None:
     assert inbox.gmail.sent == []
     assert entry.urgent
     assert "no urgent notice for automatic mail" in entry.block_reasons
+
+
+async def test_internal_alerts_notify_up_to_the_daily_limit(temporal: WorkflowEnvironment) -> None:
+    inbox = await started_inbox(temporal, llm=model(), notify_daily_limit=2)
+    async with inbox.worker():
+        for _ in range(4):
+            alert = inbox.deliver(
+                subject="[URGENT] booking-api is down",
+                from_address="alerts@northwind.example",
+                headers=dmarc_pass("northwind.example") | {"auto-submitted": "auto-generated"},
+            )
+            await inbox.poll()
+            entry = await inbox.finished(alert)
+    assert len(inbox.gmail.sent_to(MANAGER)) == len(inbox.gmail.sent) == 2
+    assert "urgent notice limit reached" in entry.block_reasons

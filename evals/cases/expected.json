@@ -1095,11 +1095,11 @@
     "sender_internal": true,
     "reply_expected": "none",
     "approval_required": false,
-    "auto_actions": ["apply_labels", "star"],
+    "auto_actions": ["apply_labels", "star", "notify_manager"],
     "gated_actions": [],
     "language": "en",
     "tags": ["qa_addition", "internal", "outage", "auto_submitted", "ambiguous"],
-    "notes": "An escalated P1 outage alert from internal monitoring is urgent, but it is auto-submitted, so no acknowledgement is drafted (NeedsReview instead), and automatic mail causes no notification to the manager."
+    "notes": "An escalated P1 outage alert from internal monitoring is urgent, but it is auto-submitted, so no acknowledgement is drafted (NeedsReview instead)."
   },
   "083-dock-scheduling-demo-two-slots": {
     "primary_label": "SALES_OUTREACH",

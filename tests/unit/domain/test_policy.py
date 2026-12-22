@@ -371,9 +371,18 @@ def test_blocked_urgent_internal_message_still_notifies_but_drafts_nothing() -> 
 
 
 @pytest.mark.parametrize("fact", ["is_bulk", "is_auto_submitted", "sender_is_noreply"])
-def test_automatic_mail_is_starred_but_causes_no_notification(fact: str) -> None:
+def test_outside_automatic_mail_is_starred_but_causes_no_notification(fact: str) -> None:
     urgent = decision(primary_label="TASK", urgent=True)
     plan = build_plan(urgent, signals(**{fact: True}), PolicyConfig())
 
     assert types(plan) == [A.APPLY_LABELS, A.STAR]
     assert labels(plan) == ["TASK", "URGENT"]
+
+
+@pytest.mark.parametrize("fact", ["is_bulk", "is_auto_submitted", "sender_is_noreply"])
+def test_internal_automatic_mail_notifies(fact: str) -> None:
+    """Our own monitoring: an alert is what the manager must hear about."""
+    urgent = decision(primary_label="TASK", urgent=True)
+    plan = build_plan(urgent, signals(sender_is_internal=True, **{fact: True}), PolicyConfig())
+
+    assert A.NOTIFY_MANAGER in types(plan)
