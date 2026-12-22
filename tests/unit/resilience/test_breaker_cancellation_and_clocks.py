@@ -10,12 +10,12 @@ from datetime import datetime, timedelta
 import pytest
 
 from assistant.ports import EndpointProblem, EndpointUnavailableError, TransientError
-from assistant.resilience import (
+from assistant.resilience.circuit import CircuitOpenError
+from assistant.resilience.rules import (
     Admission,
     BreakerMode,
     BreakerPolicy,
     BreakerStore,
-    CircuitOpenError,
     CircuitState,
     FailureKind,
     Transition,

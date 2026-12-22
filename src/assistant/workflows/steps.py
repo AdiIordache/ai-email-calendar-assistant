@@ -20,7 +20,8 @@ from assistant.ports import (
     PermanentError,
     TransientError,
 )
-from assistant.resilience import CircuitOpenError, retry_schedule
+from assistant.resilience.circuit import CircuitOpenError
+from assistant.resilience.retries import retry_schedule
 
 # The name is part of every line, so it stays the one operators know.
 logger = logging.getLogger("assistant.workflows.activities")

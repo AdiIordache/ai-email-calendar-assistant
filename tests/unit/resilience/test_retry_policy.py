@@ -8,7 +8,11 @@ from typing import Any
 import pytest
 
 from assistant.config import Settings
-from assistant.resilience import activity_retry_budget, activity_retry_policy, retry_schedule
+from assistant.resilience.retries import (
+    activity_retry_budget,
+    activity_retry_policy,
+    retry_schedule,
+)
 
 
 def _settings(**values: Any) -> Settings:

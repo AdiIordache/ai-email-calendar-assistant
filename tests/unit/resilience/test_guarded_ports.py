@@ -8,14 +8,9 @@ from typing import Any
 import pytest
 
 from assistant.ports import CalendarPort, GmailPort, LLMClient, PermanentError, TransientError
-from assistant.resilience import (
-    CircuitBreaker,
-    CircuitOpenError,
-    CircuitState,
-    GuardedCalendar,
-    GuardedGmail,
-    GuardedLLM,
-)
+from assistant.resilience.circuit import CircuitBreaker, CircuitOpenError
+from assistant.resilience.guarded import GuardedCalendar, GuardedGmail, GuardedLLM
+from assistant.resilience.rules import CircuitState
 from assistant.store.breakers import MemoryBreakerStore
 from tests.unit.resilience.support import POLICY, THRESHOLD, FakeClock, fail_times, status
 

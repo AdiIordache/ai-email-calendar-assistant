@@ -44,7 +44,7 @@ from assistant.domain.models import (
     Outcome,
 )
 from assistant.ports import PermanentError, TransientError
-from assistant.resilience import GMAIL, CircuitState, TransitionReason
+from assistant.resilience.rules import GMAIL, CircuitState, TransitionReason
 from assistant.store.breakers import MemoryBreakerStore
 from assistant.wiring import build_breakers
 from assistant.worker import schedule as schedule_module

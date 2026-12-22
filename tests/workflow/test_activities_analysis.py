@@ -19,7 +19,7 @@ from assistant.ports import (
     PermanentError,
     TransientError,
 )
-from assistant.resilience import CircuitOpenError
+from assistant.resilience.circuit import CircuitOpenError
 from tests.builders import (
     make_classification,
     make_draft,

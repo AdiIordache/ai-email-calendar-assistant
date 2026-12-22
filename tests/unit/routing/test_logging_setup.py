@@ -13,7 +13,7 @@ import pytest
 
 from assistant.logging_setup import JsonFormatter, configure_logging
 from assistant.ports import PermanentError
-from assistant.resilience import CircuitState, TransitionReason
+from assistant.resilience.rules import CircuitState, TransitionReason
 from assistant.workflows.deps import log_transition
 from tests.builders import make_settings
 

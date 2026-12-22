@@ -22,7 +22,9 @@ from assistant.ports import (
     PermanentError,
     TransientError,
 )
-from assistant.resilience import BreakerPolicy, CircuitBreaker, GuardedLLM
+from assistant.resilience.circuit import CircuitBreaker
+from assistant.resilience.guarded import GuardedLLM
+from assistant.resilience.rules import BreakerPolicy
 from assistant.store.breakers import MemoryBreakerStore
 from assistant.store.memory import MemoryStore
 from assistant.workflows.activities import Activities

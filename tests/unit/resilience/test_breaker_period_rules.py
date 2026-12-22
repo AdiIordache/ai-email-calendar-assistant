@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from assistant.ports import EndpointUnavailableError, TransientError
-from assistant.resilience import BreakerMode, BreakerStore, CircuitState
+from assistant.resilience.rules import BreakerMode, BreakerStore, CircuitState
 from tests.unit.resilience.support import (
     POLICY,
     RESET,

@@ -18,7 +18,6 @@ from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
-from assistant.breakers import CALENDAR, GMAIL, LLM
 from assistant.config import Settings
 from assistant.domain.ids import workflow_id
 from assistant.domain.models import (
@@ -35,7 +34,8 @@ from assistant.google.fake_calendar import FakeCalendar
 from assistant.llm.bridge import list_pending, store_answer
 from assistant.llm.factory import build_llm_client
 from assistant.ports import TransientError
-from assistant.resilience import CircuitState, GuardedCalendar, GuardedGmail, GuardedLLM
+from assistant.resilience.guarded import GuardedCalendar, GuardedGmail, GuardedLLM
+from assistant.resilience.rules import CALENDAR, GMAIL, LLM, CircuitState
 from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import Pool, PostgresStore
 from assistant.wiring import build_breakers

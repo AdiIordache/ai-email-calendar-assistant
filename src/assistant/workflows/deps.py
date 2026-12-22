@@ -20,16 +20,10 @@ from assistant.google.gmail import GmailAdapter
 from assistant.llm.factory import build_llm_client
 from assistant.mail.parse import parse_rfc822
 from assistant.ports import CalendarPort, GmailPort, LLMClient, PermanentError, Store
-from assistant.resilience import (
-    CALENDAR,
-    GMAIL,
-    CircuitState,
-    GuardedCalendar,
-    GuardedGmail,
-    OnChange,
-    TransitionReason,
-    activity_retry_policy,
-)
+from assistant.resilience.circuit import OnChange
+from assistant.resilience.guarded import GuardedCalendar, GuardedGmail
+from assistant.resilience.retries import activity_retry_policy
+from assistant.resilience.rules import CALENDAR, GMAIL, CircuitState, TransitionReason
 from assistant.store.breakers import MemoryBreakerStore, PostgresBreakerStore
 from assistant.store.postgres import PostgresStore, create_pool
 from assistant.wiring import build_breakers, build_resilient_llm

@@ -14,7 +14,7 @@ from googleapiclient.errors import HttpError
 from assistant.google.errors import port_error
 from assistant.llm.errors import status_error
 from assistant.ports import EndpointProblem, EndpointUnavailableError
-from assistant.resilience import endpoint_problem
+from assistant.resilience.circuit import endpoint_problem
 
 SECRET = "words of the provider"
 

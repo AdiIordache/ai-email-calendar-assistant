@@ -20,10 +20,10 @@ from datetime import UTC, datetime, timedelta
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from assistant.breakers import BreakerStore
 from assistant.config import LLMProvider, Settings
 from assistant.logging_setup import WEAK_VALUE_HINT, configure_logging, weak_secrets
 from assistant.ports import PermanentError, TransientError
+from assistant.resilience.rules import BreakerStore
 from assistant.worker.check import check
 from assistant.worker.connections import (
     MIGRATE_HINT,

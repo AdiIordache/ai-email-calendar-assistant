@@ -41,15 +41,25 @@ MAY_IMPORT: dict[str, set[str]] = {
     "store": {"config", "domain", "ports", "store"},
     "store.rules": {"ports"},  # what both stores accept: no PostgreSQL
     "store.memory": {"domain", "ports", "store.rules"},
-    "store.breakers": {"bounded_wait", "breakers", "ports", "store.postgres", "store.rules"},
-    # The circuit breakers: their rules, then the guards around the ports.
-    "breakers": {"config"},
-    "resilience": {"breakers", "config", "domain", "ports"},
+    "store.breakers": {
+        "bounded_wait",
+        "ports",
+        "resilience.rules",
+        "store.postgres",
+        "store.rules",
+    },
+    # Retries, circuit breakers and model failover.
+    "resilience": set(),  # a new module here needs a row of its own
+    "resilience.rules": {"config"},  # the breakers' rules: the dashboard and the stores use them
+    "resilience.retries": {"config", "resilience.rules"},
+    "resilience.circuit": {"ports", "resilience.rules"},
+    "resilience.guarded": {"domain.models", "ports", "resilience.circuit"},
+    "resilience.failover": {"domain.models", "ports", "resilience.circuit", "resilience.rules"},
     # Temporal. The workflows decide the order of the steps, the activities do them through ports.
     "workflows": set(),  # a new module here needs a row of its own
     "workflows.contracts": {"domain"},
     "workflows.routing": {"domain", "mail", "ports"},
-    "workflows.steps": {"config", "ports", "resilience"},
+    "workflows.steps": {"config", "ports", "resilience.circuit", "resilience.retries"},
     "workflows.side_effects": {"domain", "ports"},
     "workflows.activities": {
         "config",
@@ -57,7 +67,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "mail",
         "pipeline",
         "ports",
-        "resilience",
+        "resilience.retries",
         "store.rules",
         "workflows.side_effects",
         "workflows.steps",
@@ -84,32 +94,32 @@ MAY_IMPORT: dict[str, set[str]] = {
     "monitoring": {"domain", "monitoring"},
     # The dashboard reads the store and the breaker states: no Google, no model, no Temporal.
     "dashboard": {
-        "breakers",
         "config",
         "dashboard",
         "domain",
         "monitoring",
         "ports",
+        "resilience.rules",
         "store.rules",
     },
     # The composition roots. The dashboard's connects only the store.
     "dashboard.app": {
         "bounded_wait",
-        "breakers",
         "config",
         "dashboard",
         "domain",
         "monitoring",
         "ports",
+        "resilience.rules",
         "store",
     },
-    "wiring": {"breakers", "config", "llm.factory", "ports", "resilience"},
+    "wiring": {"config", "llm.factory", "ports", "resilience"},
     "workflows.deps": ANYTHING,
     "worker": ANYTHING,
     # Its parts that connect nothing.
     "worker.settings": {"config", "google.gmail", "ports"},
     "worker.schedule": {"config", "ports", "workflows.contracts"},
-    "worker.metrics": {"breakers", "domain", "monitoring", "ports", "workflows.poller"},
+    "worker.metrics": {"domain", "monitoring", "ports", "resilience.rules", "workflows.poller"},
     "worker.metrics_server": {"config", "monitoring", "ports", "worker.metrics"},
 }
 

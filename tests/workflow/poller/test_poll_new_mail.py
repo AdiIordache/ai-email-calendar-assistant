@@ -12,7 +12,7 @@ from temporalio.testing import WorkflowEnvironment
 from assistant.domain.ids import workflow_id
 from assistant.domain.models import Email, LedgerState, NewMessages, Outcome
 from assistant.ports import EndpointUnavailableError, PermanentError, TransientError
-from assistant.resilience import CircuitOpenError
+from assistant.resilience.circuit import CircuitOpenError
 from assistant.workflows import poller
 from assistant.workflows.poller import PollOutcome
 from tests.builders import RECEIVED_AT, make_classification
