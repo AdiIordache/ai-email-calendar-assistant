@@ -10,7 +10,7 @@ One Temporal workflow handles one Gmail message, from the fetch to the audit ent
 | `src/assistant/workflows/approval_steps.py` | the steps of an approval: 7, 8, 11 and 12 below, and `send_notice` |
 | `src/assistant/workflows/side_effects.py` | labels and mail, guarded against repetition by the ledger |
 | `src/assistant/workflows/steps.py` | what surrounds every step: its log line, and its error as Temporal should treat it |
-| `src/assistant/workflows/deps.py` | the production dependencies: `async with build_deps(settings) as deps`, with optional callbacks for circuit changes and failovers |
+| `src/assistant/workflows/deps.py` | the production dependencies: `async with build_deps(settings) as deps`; it logs circuit changes and failovers |
 | `src/assistant/workflows/contracts.py` | names and payloads shared with the poller |
 | `src/assistant/workflows/tags.py` | the search attributes of a run |
 
