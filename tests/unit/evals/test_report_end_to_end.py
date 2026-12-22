@@ -172,7 +172,7 @@ def _run() -> str:
         )
         for case_id, expected, decision, plan, proposal in rows
     ]
-    return render_markdown(summarize(graded), title="QA run", model="m", notes=[])
+    return render_markdown(summarize(graded), title="Test run", model="m", notes=[])
 
 
 # One line is longer than the line limit, so it is filled in below.
@@ -181,7 +181,7 @@ ACTIONS = (
     "got [apply_labels, send_template_reply]"
 )
 HAND_COMPUTED = """\
-# QA run
+# Test run
 
 - Model: `m`
 - Cases: 5

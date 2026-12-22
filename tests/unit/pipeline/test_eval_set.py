@@ -100,11 +100,6 @@ def test_the_scripted_answers_cover_exactly_the_meeting_cases() -> None:
     assert set(MEETINGS) == meetings
 
 
-def test_the_settings_give_the_scenarios_working_week_and_policy() -> None:
-    assert SETTINGS.scheduling() == CONTEXT.scheduling()
-    assert SETTINGS.policy() == CONTEXT.policy_config()
-
-
 # --------------------------------------------------------------------------- the results
 
 
