@@ -31,6 +31,7 @@ COMPLETE = {
 # Writes every call to $CALLS. FAKE_* variables choose what goes wrong.
 GCLOUD = r"""
 echo "gcloud $*" >>"$CALLS"
+echo "${CLOUDSDK_CORE_PROJECT:-gclouds-own-default}" >>"$CALLS.projects"
 case "$*" in
   "auth list"*) echo "${FAKE_ACCOUNT-me@example.com}" ;;
   "auth print-access-token"*) echo access-t0ken ;;
@@ -46,11 +47,15 @@ esac
 TERRAFORM = r"""
 echo "terraform $* token=${GOOGLE_OAUTH_ACCESS_TOKEN:+set}" >>"$CALLS"
 shift
+# What the real one does without outputs: a warning on stdout, and exit code 0.
+no_outputs() { printf '\033[33m│ Warning: No outputs found\n│\n│ The state file is empty.\n'; }
+if [ -n "${FAKE_NO_OUTPUTS:-}" ] && [ "$1" = output ]; then no_outputs; exit 0; fi
 case "$*" in
+  "state list") [ -n "${FAKE_NO_STATE:-}" ] && exit 1; echo google_compute_instance.vm ;;
   "output -raw instance_id")
     if grep -q "terraform .* apply" "$CALLS"; then echo 222
     elif [ -n "${FAKE_EXISTING:-}" ]; then echo "$FAKE_EXISTING"
-    else echo "no outputs" >&2; exit 1; fi ;;
+    else no_outputs; fi ;;
   "output -raw "*) case "$3" in
     instance_name) echo email-assistant ;; project_id) echo my-project ;;
     zone) echo europe-west3-a ;; secret_name) echo the-secret ;; bucket_name) echo the-bucket ;;
