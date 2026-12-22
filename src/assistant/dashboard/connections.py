@@ -7,16 +7,12 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from assistant.breakers import (
-    CALENDAR,
-    GMAIL,
-    LLM,
-    LLM_FALLBACK,
+    CIRCUITS,
     BreakerMode,
     BreakerStatus,
     CircuitState,
 )
 
-_KNOWN = (GMAIL, CALENDAR, LLM, LLM_FALLBACK)
 _TONES = {CircuitState.CLOSED: "ok", CircuitState.OPEN: "bad", CircuitState.HALF_OPEN: "wait"}
 
 
@@ -36,8 +32,8 @@ class Connection:
 def connections(stored: Mapping[str, BreakerStatus] | None) -> list[Connection]:
     """The known breakers, then any other stored one; ``None``: the states are unknown."""
     if stored is None:
-        return [Connection(name, "unknown", "muted") for name in _KNOWN]
-    names = [*_KNOWN, *sorted(set(stored) - set(_KNOWN))]
+        return [Connection(name, "unknown", "muted") for name in CIRCUITS]
+    names = [*CIRCUITS, *sorted(set(stored) - set(CIRCUITS))]
     return [_connection(name, stored.get(name)) for name in names]
 
 

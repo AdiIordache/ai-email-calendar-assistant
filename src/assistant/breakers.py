@@ -30,6 +30,8 @@ SERVER_WAIT_CAP_SECONDS = 3600.0
 TRIAL_LEASE_MARGIN_SECONDS = 75.0
 # The guarded dependencies: the names of the breakers.
 GMAIL, CALENDAR, LLM, LLM_FALLBACK = "gmail", "calendar", "llm", "llm_fallback"
+# All of them, in the order the metrics and the dashboard show them.
+CIRCUITS = (GMAIL, CALENDAR, LLM, LLM_FALLBACK)
 
 FORCED_OPEN_REASON = "forced open by an operator"
 # How the reason of a circuit opened by an endpoint error starts; what a person has to repair
