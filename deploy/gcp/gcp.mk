@@ -1,9 +1,5 @@
 # Cloud deployment, included by the Makefile in the repository's root. See deploy/gcp/README.md.
 
-# "make help" greps every makefile. With more than one, grep writes the file name before each
-# line, which hides the targets' names; -h leaves it out.
-help: MAKEFILE_LIST := -h $(MAKEFILE_LIST)
-
 .PHONY: deploy deploy-check destroy tunnel cloud-status cloud-logs
 
 deploy: ## Deploy the last commit to Google Cloud, or roll it out: make deploy [ARGS=--allow-dev-bridge]

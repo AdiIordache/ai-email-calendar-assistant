@@ -11,7 +11,7 @@ TEST_DB_CONTAINER ?= assistant-test-db
 .PHONY: help install auth fmt lint typecheck test test-db-up test-db-down check eval eval-export eval-import eval-combine
 
 help: ## List the available targets
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
+	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
 
 install: ## Create the virtualenv and install all dependencies
 	uv sync
