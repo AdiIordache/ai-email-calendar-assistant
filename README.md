@@ -198,6 +198,8 @@ make destroy    # removes everything, the database included (asks first)
   the VM at start.
 - **Logs and an alert.** Container logs go to Cloud Logging, and an alert fires when the worker
   has not read the inbox for 15 minutes (`ALERT_EMAIL`).
+- **A daily backup.** The VM's disk, which holds the database, gets one snapshot a day, kept for
+  7 days; the guide has the restore steps. `make destroy` removes these snapshots too.
 - **One VM is a deliberate limit**, enough for one inbox. The growth path (managed PostgreSQL,
   Temporal Cloud, a worker pool) is in the guide.
 
@@ -265,7 +267,12 @@ setting where one is named:
 - **One host.** The stack runs on one machine without high availability. The growth path is a
   managed Temporal, a managed PostgreSQL and Gmail push delivery.
 - **The dashboard and the Temporal UI have no login.** They are bound to localhost. The
-  Temporal history holds the trimmed email text, drafts and approval tokens.
+  Temporal history holds the trimmed email text, drafts and approval tokens, unencrypted;
+  whoever can read the database or the Temporal UI can read them.
+- **Nothing is pruned.** The audit trail and the ledger grow by a few rows per email and no job
+  removes old rows; at one inbox that is megabytes a year.
+- **A restored backup can answer mail twice.** The restored database has forgotten what happened
+  after the snapshot, so mail handled since then is handled again.
 - **Attachments are not read.** An invoice that is only an attachment is recognised from the
   email around it.
 - **A long outage ends in manual review.** Time without a running worker counts toward a step's
