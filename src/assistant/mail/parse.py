@@ -26,6 +26,7 @@ from assistant.mail.headers import (
     reply_to,
     rfc822_message_id,
     subject,
+    whole_characters,
 )
 from assistant.mail.html import read_html
 from assistant.mail.urls import bare_urls, resolve_link, without_urls
@@ -190,7 +191,7 @@ def _part_text(part: EmailMessage) -> str:
     payload = read_safely(lambda: part.get_payload(decode=True), None)
     if not isinstance(payload, bytes):
         return ""
-    return _decode_bytes(payload, read_safely(part.get_content_charset, None))
+    return whole_characters(_decode_bytes(payload, read_safely(part.get_content_charset, None)))
 
 
 def _decode_bytes(data: bytes, charset: str | None) -> str:

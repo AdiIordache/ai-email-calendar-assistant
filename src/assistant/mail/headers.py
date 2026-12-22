@@ -36,6 +36,10 @@ _FOLD = re.compile(r"\r?\n")
 # Everything str.splitlines() breaks on. Kept out of header values so the "\n"-joined
 # header map has exactly one line per header occurrence.
 _LINE_BREAKS = re.compile(r"[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]+")
+# Halves of a surrogate pair, which some charsets can spell (UTF-7) and UTF-8 and JSON cannot hold.
+# The parser also uses some of them for the bytes it could not decode (surrogate escapes).
+_SURROGATE = re.compile("[\ud800-\udfff]")
+_NO_ESCAPED_BYTE = re.compile("[\ud800-\udc7f\udd00-\udfff]")
 _MESSAGE_ID = re.compile(r"<[^<>\s]+>")
 # Structured headers the signals trust by their exact tokens. They are kept as written:
 # decoding RFC 2047 words, dropping NUL or turning line separators into spaces would let
@@ -248,6 +252,11 @@ def _decode_words(raw: str) -> str:
         return raw
 
 
+def whole_characters(text: str) -> str:
+    """Decoded text with U+FFFD for every half of a surrogate pair."""
+    return _SURROGATE.sub("\ufffd", text)
+
+
 def one_line(text: str) -> str:
     """Text from the parser as proper text on one line."""
     return _LINE_BREAKS.sub(" ", _clean(text))
@@ -256,8 +265,5 @@ def one_line(text: str) -> str:
 def _clean(text: str) -> str:
     """Proper text from parser output: undecodable bytes (kept by the parser as surrogate
     escapes) are read as UTF-8 with replacement, and NUL characters are dropped."""
-    try:
-        data = text.encode("utf-8", "surrogateescape")
-    except UnicodeEncodeError:
-        data = text.encode("utf-8", "replace")
+    data = _NO_ESCAPED_BYTE.sub("\ufffd", text).encode("utf-8", "surrogateescape")
     return data.decode("utf-8", "replace").replace("\x00", "")
