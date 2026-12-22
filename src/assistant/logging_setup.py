@@ -62,6 +62,9 @@ _TOKENS = [
         (rf"{_WORD_START}eyJ[\w-]+\.[\w-]+\.[\w-]*", _HIDDEN),
         # An approval token by itself: 32 characters (domain.ids), not one kind of letter only.
         (r"(?<![\w-])(?=[\w-]*[a-z])(?=[\w-]*[A-Z])(?=[\w-]*[\d_-])[\w-]{32}(?![\w-])", _HIDDEN),
+        # The start of an approval subject (domain.approval.APPROVAL_SUBJECT_START), then the
+        # token. Written again here because this module may not import the domain; a test
+        # keeps the two together.
         (r"(?i)(\[assistant approval )[^\]\s]+", rf"\1{_HIDDEN}"),
         (r"(\bRef: )[\w-]{16,}", rf"\1{_HIDDEN}"),
     )

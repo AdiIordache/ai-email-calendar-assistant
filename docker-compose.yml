@@ -177,8 +177,8 @@ services:
       retries: 6
       start_period: 60s
     restart: unless-stopped
-    # Running steps get 25 seconds to finish, and a request to Google that still runs then up to 60
-    # more (docs/operations.md); Docker's default kills at 10.
+    # Longer than a stopping worker needs in the usual worst case (docs/operations.md, "Stop");
+    # Docker's default kills at 10.
     stop_grace_period: 95s
     mem_limit: 512m
 

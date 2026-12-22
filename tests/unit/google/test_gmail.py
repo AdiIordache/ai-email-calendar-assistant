@@ -30,6 +30,7 @@ from googleapiclient.errors import HttpError
 from googleapiclient.http import HttpMock
 from httplib2.error import ServerNotFoundError
 
+from assistant.domain.approval import APPROVAL_SUBJECT_START
 from assistant.domain.models import Email, NewMessages, OutgoingEmail, SentMessage
 from assistant.google.gmail import FULL_SYNC_MAX, GmailAdapter, full_sync_query
 from assistant.ports import (
@@ -401,6 +402,12 @@ def test_the_bound_of_a_full_sync_is_in_whole_seconds_never_later_than_asked() -
     late = (SINCE + timedelta(microseconds=999_999)).astimezone(berlin)
 
     assert full_sync_query(SINCE) == full_sync_query(late) == SINCE_QUERY
+
+
+def test_the_full_sync_looks_for_sent_approval_requests_by_the_words_of_their_subject() -> None:
+    words = APPROVAL_SUBJECT_START.strip("[ ")
+
+    assert f'subject:"{words}"' in full_sync_query(SINCE)
 
 
 async def test_a_full_sync_follows_every_page_oldest_first(

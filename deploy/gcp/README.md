@@ -141,7 +141,7 @@ approvals you already gave. A meeting that was booked since then is not booked t
 
 **These commands have not been run on a real VM yet.** They put a snapshot back as the VM's disk, and first
 save the present disk as `before-restore`. Set the first two lines, and `SNAPSHOT` to a name from the list.
-Run them **one at a time**, and go on only when a command succeeded: the fourth one after the empty line
+Run them **one at a time**, and go on only when a command succeeded: the fifth one after the empty line
 deletes the disk.
 
 ```
@@ -150,6 +150,8 @@ ZONE=<zone>
 gcloud compute snapshots list --project=$PROJECT --sort-by=~creationTimestamp
 SNAPSHOT=<name>
 
+gcloud compute ssh email-assistant --project=$PROJECT --zone=$ZONE --tunnel-through-iap \
+  --command='sudo docker compose -p email-assistant stop worker'
 gcloud compute instances stop email-assistant --project=$PROJECT --zone=$ZONE
 gcloud compute disks snapshot email-assistant --project=$PROJECT --zone=$ZONE --snapshot-names=before-restore
 gcloud compute instances detach-disk email-assistant --project=$PROJECT --zone=$ZONE --disk=email-assistant

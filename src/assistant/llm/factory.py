@@ -2,7 +2,7 @@
 
 Every API client gets SDK retries disabled (Temporal owns retries) and the configured timeout.
 A required setting that is empty is a PermanentError naming the environment variable; the
-model is never defaulted silently, so a reviewer always knows which model answered. The
+model is never defaulted silently, so the owner always knows which model answered. The
 development bridge must be switched on explicitly, so a production configuration cannot
 end up waiting for hand-typed answers.
 """

@@ -40,11 +40,18 @@ first `poll_completed` line with `"outcome": "ok"` before you send test mail.
 
 1. takes no new work and gives running steps 25 seconds (`GRACEFUL_STOP`);
 2. cancels the steps that still run. A request to Google that is under way cannot be cut off, so the
-   process waits until it has ended: up to 60 seconds more when Google does not answer;
+   process waits until it has ended: up to 60 seconds more when Google does not answer. One step
+   can be several requests in a row (the pages of a calendar listing, or a refreshed sign-in before
+   the request), so several slow answers in a row can take longer than that;
 3. tells Temporal about each cancelled step, so that another worker repeats it soon, and ends.
 
-The container's stop period must cover all of that: `stop_grace_period` is 95 seconds (Docker's
-default is 10). A normal stop takes a few seconds.
+The container's stop period covers the usual worst case: `stop_grace_period` is 95 seconds (25, 60
+and 10 to spare; Docker's default is 10). A normal stop takes a few seconds.
+
+`make down` stops the worker before PostgreSQL and Temporal. Stopping or restarting the whole
+machine does not: all containers are told to stop at about the same time, and the machine may allow
+less than 95 seconds. Stop the worker first when you can:
+`docker compose -p email-assistant stop worker` (on the Google Cloud VM, with `sudo`).
 
 A mail that went out in step 2 is not recorded, only its intent is. The repeated step therefore
 looks for it in the sent mail before it sends anything (`docs/workflow.md`, "Nothing happens twice").

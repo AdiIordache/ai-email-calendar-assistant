@@ -91,7 +91,7 @@ class CalendarAdapter(CalendarPort):
         try:
             return await self._calls.run(work)
         except Exception as exc:
-            mapped = _map_error(operation, exc)
+            mapped = _map_error(exc, operation)
             if mapped is None:
                 raise
         # Raised outside the handler, so the Google error is neither cause nor context.
@@ -255,7 +255,7 @@ def _calendar_zone(name: Any) -> tzinfo:
 # --------------------------------------------------------------------------- errors
 
 
-def _map_error(operation: str, exc: Exception) -> PermanentError | TransientError | None:
+def _map_error(exc: Exception, operation: str) -> PermanentError | TransientError | None:
     """``port_error`` for a calendar call, without Google's words: they may name the calendar,
     a guest or the title of an event."""
     return port_error(exc, f"Google Calendar {operation}", quote=False)

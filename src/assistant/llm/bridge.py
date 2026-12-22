@@ -1,7 +1,7 @@
 """Development-only LLMClient: queue each request in PostgreSQL and wait for an answer.
 
 Instead of calling a paid API, ``complete`` stores the request in ``llm_bridge_requests`` and
-polls until a person or another agent answers it (``scripts/llm_bridge.py``). The row id is the
+polls until a person or another program answers it (``scripts/llm_bridge.py``). The row id is the
 SHA-256 of the canonical request JSON, so a retried activity re-uses its row, and an answer
 given earlier, instead of queueing a duplicate. Answers are validated against the Pydantic
 model named by the request's schema before they are stored and again before they are returned.
@@ -97,7 +97,7 @@ class BridgeLLMClient:
 
 @dataclass(frozen=True)
 class PendingRequest:
-    """A queued request as a person or agent needs it to write the answer."""
+    """A queued request as a person or program needs it to write the answer."""
 
     id: str
     request: LLMRequest

@@ -50,7 +50,7 @@ _BRIDGE_CONCURRENT_ACTIVITIES = 50
 # How long a stopping worker lets its activities finish; what is cancelled then is retried by
 # another worker. A request to Google that is under way cannot be cancelled: the process waits for
 # it (``google.serial``), so the container's stop period must be longer than this and
-# ``GOOGLE_CALL_TIMEOUT_SECONDS`` together.
+# ``GOOGLE_CALL_TIMEOUT_SECONDS`` together (docs/operations.md, "Stop", has the whole reckoning).
 GRACEFUL_STOP = timedelta(seconds=25)
 
 

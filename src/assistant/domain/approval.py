@@ -48,7 +48,9 @@ VERDICT_STATUS = {
     ApprovalVerdict.REJECT: ApprovalStatus.REJECTED,
 }
 
-# How the subjects of the mails to the manager start. Routing recognises answers by them.
+# How the subjects of the mails to the manager start. Routing recognises answers by them. The
+# words of the first also stand in the log redaction (logging_setup) and in Gmail's full-sync
+# query (google.gmail), which may not import this module; tests keep them together.
 APPROVAL_SUBJECT_START = "[Assistant approval "  # then the token
 URGENT_SUBJECT_START = "[Assistant] URGENT:"
 
