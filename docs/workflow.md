@@ -229,7 +229,8 @@ them as "Held back because". It is empty when nothing was held back.
   that does not fit running workflows (see below).
 
 The history holds the trimmed email, the draft and the approval token, so access to the Temporal
-UI must be restricted like access to the mailbox.
+UI must be restricted like access to the mailbox. A finished run stays there for
+`TEMPORAL_RETENTION_DAYS` (30).
 
 Each activity attempt logs one JSON line: `event`, `message_id`, `action`, `attempt`,
 `duration_ms`, `outcome` (`ok` or the error type) and, on failure, `error`. It holds no text from

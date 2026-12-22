@@ -175,7 +175,8 @@ polls. A poll spends at most 2 minutes on one message and then goes on with the 
 
 ## Private data
 
-The Temporal history holds the trimmed email, the draft and the approval token of every run, for as
-long as the namespace keeps finished runs. Whoever can open the Temporal UI can read them. The UI
+The Temporal history holds the trimmed email, the draft and the approval token of every run, for
+`TEMPORAL_RETENTION_DAYS` (30) after the run finished; then Temporal deletes it, and the link on the
+dashboard leads nowhere. Whoever can open the Temporal UI can read them. The UI
 has no login: compose binds it to localhost, and in the cloud it is reached through a tunnel. The
 dashboard has no login either and is reached the same way.

@@ -111,6 +111,7 @@ services:
     environment:
       TEMPORAL_ADDRESS: temporal:7233
       DEFAULT_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+      TEMPORAL_RETENTION_DAYS: ${TEMPORAL_RETENTION_DAYS:-30}
     volumes:
       - ./deploy/temporal:/scripts:ro
     entrypoint: ["/bin/sh"]
