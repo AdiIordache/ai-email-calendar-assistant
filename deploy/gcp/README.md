@@ -58,21 +58,23 @@ is on the VM's disk. `ARGS=--allow-replace` accepts the loss.
 |---|---|
 | VM `email-assistant`, `e2-standard-2`, Debian 12, 20 GB disk | the stack; the database is a Docker volume on this disk |
 | network, subnet, one firewall rule | SSH from Google's IAP range `35.235.240.0/20`, nothing else |
+| snapshot schedule on that disk | the backup of the database: one snapshot a day (it starts between 04:00 and 05:00 UTC), kept 7 days |
 | service account | the identity of the VM, with four narrow roles |
 | Secret Manager secret | your `.env` file |
 | private Cloud Storage bucket | the release: `git archive` of the last commit |
 | log-based metric, alert policy, email channel (with `ALERT_EMAIL`) | an alert when no poll of the inbox succeeded for 15 minutes |
 
 It also enables eight Google APIs in the project. `make destroy` leaves them enabled, and it leaves the
-log lines (30 days by default), disk snapshots that you made, and the SSH key that gcloud added to your
-account. Only the snapshots cost money.
+log lines (30 days by default), disk snapshots that you made by hand, and the SSH key that gcloud added to
+your account. Only the snapshots cost money. The daily snapshots are deleted.
 
 **Why 8 GB of memory.** The containers may use up to 3 GB. A rollout builds the image while they run,
 next to the system and Docker itself, and on 4 GB that leaves no margin. For a test,
 `GCP_MACHINE_TYPE=e2-medium` (4 GB) costs half: the stack needs only about 0.7 GB when idle.
 
 **Cost.** A rough estimate, not a quote: about 65 to 75 US dollars a month in Frankfurt, nearly all of
-it for the VM, plus the disk and the external address (a few dollars each). With `e2-medium` it is
+it for the VM, plus the disk and the external address (a few dollars each). The daily snapshots should add
+less than a dollar or two, because each one stores only what changed. With `e2-medium` it is
 about half. Check the [calculator](https://cloud.google.com/products/calculator) for today's prices. The
 model provider bills separately.
 
@@ -85,7 +87,8 @@ model provider bills separately.
   do the same without an address, but costs more and adds two resources.
 - **Secrets** go from your `.env` to Secret Manager, and from there to `/opt/assistant/.env` on the VM,
   readable by root only. They are never in the Terraform state, the VM's metadata or the release. Each
-  deployment destroys the older versions.
+  deployment destroys the older versions. The daily snapshots copy the whole disk, so they hold this file
+  and the database too: a key you replaced stays in them until they expire.
 - **Least privilege.** The VM may write logs and metrics, read that one secret and that one bucket.
   Containers cannot use this identity: a firewall rule on the VM keeps them from the metadata server. A
   systemd unit sets it before Docker starts, at every boot.
@@ -130,20 +133,61 @@ On the VM (`gcloud compute ssh email-assistant --project=<id> --zone=<zone> --tu
 `/opt/assistant/current`, and `sudo docker compose -p email-assistant ps` shows the containers. After a
 reboot the stack starts by itself.
 
+## Restore
+
+**Read this first: what you lose.** The database no longer knows what happened after the snapshot. The
+assistant reads the mail since then again: it **may answer it a second time**, and may ask you again for
+approvals you already gave. A meeting that was booked since then is not booked twice.
+
+**These commands have not been run on a real VM yet.** They put a snapshot back as the VM's disk, and first
+save the present disk as `before-restore`. Set the first two lines, and `SNAPSHOT` to a name from the list.
+Run them **one at a time**, and go on only when a command succeeded: the fourth one after the empty line
+deletes the disk.
+
+```
+PROJECT=<id>
+ZONE=<zone>
+gcloud compute snapshots list --project=$PROJECT --sort-by=~creationTimestamp
+SNAPSHOT=<name>
+
+gcloud compute instances stop email-assistant --project=$PROJECT --zone=$ZONE
+gcloud compute disks snapshot email-assistant --project=$PROJECT --zone=$ZONE --snapshot-names=before-restore
+gcloud compute instances detach-disk email-assistant --project=$PROJECT --zone=$ZONE --disk=email-assistant
+gcloud compute disks delete email-assistant --project=$PROJECT --zone=$ZONE
+gcloud compute disks create email-assistant --project=$PROJECT --zone=$ZONE \
+  --source-snapshot=$SNAPSHOT --type=pd-balanced --size=20GB
+gcloud compute instances attach-disk email-assistant --project=$PROJECT --zone=$ZONE \
+  --disk=email-assistant --boot --device-name=persistent-disk-0
+gcloud compute instances set-disk-auto-delete email-assistant --project=$PROJECT --zone=$ZONE \
+  --disk=email-assistant --auto-delete
+```
+
+The new disk must have the old
+name, because Terraform knows it by that. Then run `make deploy`: it starts the VM, puts the
+schedule on the new disk and tests the stack. If it says that it would replace the VM, stop, and do not use
+`--allow-replace`.
+
+Delete `before-restore` when all is well: `gcloud compute snapshots delete before-restore --project=<id>`.
+
 ## Limits, and how to grow
 
 One VM is a deliberate choice for one inbox. It has these limits:
 
 - **No high availability.** While the VM is down, mail waits; it is handled after the restart.
-- **The database is on the VM's disk**, without a backup. Before a risky change, make a snapshot:
+- **The database is on the VM's disk**, with one backup a day: up to a day of its data can be lost, and
+  nobody is told when a snapshot fails. The disk is copied while PostgreSQL runs, so a snapshot is
+  crash-consistent: it looks like a disk after a power cut, and PostgreSQL recovers from its log when it
+  starts. Before a risky change, make a snapshot yourself; it stays until you delete it:
   `gcloud compute disks snapshot email-assistant --project=<id> --zone=<zone>`.
+  Other numbers than one a day and 7 days: `snapshots_per_day` and `snapshot_retention_days` in
+  `deploy/gcp/terraform.tfvars` (see `terraform.tfvars.example`; this file may hold just these two lines).
 - **The Terraform state is a local file.** For a team, add a `backend "gcs"` block to `versions.tf`.
 
 Each part can be replaced by a managed one without a change of the code:
 
 | Need | Step |
 |---|---|
-| backups, a standby database | Cloud SQL for PostgreSQL (`DATABASE_URL`) |
+| backups to any minute, a standby database | Cloud SQL for PostgreSQL (`DATABASE_URL`) |
 | no Temporal server to run | Temporal Cloud (`TEMPORAL_ADDRESS`, `TEMPORAL_API_KEY`) |
 | no VM, more workers | the worker as a Cloud Run worker pool, the dashboard as a service behind IAP |
 
