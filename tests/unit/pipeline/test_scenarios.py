@@ -49,7 +49,7 @@ async def _scenario(case_id: str) -> tuple[Decided, CountingCalendar]:
         email,
         signals,
         classified.classification,
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=calendar,
         now=email.date,
         settings=SETTINGS,

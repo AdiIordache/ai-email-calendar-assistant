@@ -228,7 +228,7 @@ async def _decided(
         prepared.email,
         prepared.signals,
         classification,
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=eval_calendar(context),
         now=prepared.email.date,
         settings=settings,

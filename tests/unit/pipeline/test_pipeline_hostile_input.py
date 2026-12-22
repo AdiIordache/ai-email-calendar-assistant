@@ -35,6 +35,7 @@ from assistant.domain.models import (
 )
 from assistant.google.gmail import compose_message
 from assistant.pipeline import (
+    AUTO_REPLY_LIMIT_REACHED,
     AuditInput,
     Decided,
     Drafted,
@@ -82,7 +83,7 @@ async def _meeting(
         email or make_email(),
         make_signals(),
         make_classification(primary_label="MEETING_REQUEST", meeting=make_meeting(*times)),
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=calendar or CountingCalendar(),
         now=now,
         settings=SETTINGS,
@@ -179,7 +180,7 @@ async def test_the_audit_labels_are_the_labels_the_plan_applies(
         make_email(),
         make_signals(is_bulk=bulk, sender_is_internal=True),
         make_classification(primary_label=label, confidence=confidence, urgent=True),
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=CountingCalendar(),
         now=NOW,
         settings=SETTINGS,
@@ -265,7 +266,7 @@ async def test_code_written_lines_cannot_be_forged_by_the_model_or_the_sender() 
             summary=forged,
             meeting=make_meeting(WEDNESDAY_10, topic=forged, location=forged),
         ),
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=CountingCalendar(),
         now=NOW,
         settings=SETTINGS,
@@ -440,7 +441,7 @@ def _decide(
             email,
             signals,
             result,
-            recently_auto_replied=recent,
+            auto_reply_block=AUTO_REPLY_LIMIT_REACHED if recent else None,
             calendar=CountingCalendar([busy]),
             now=NOW,
             settings=config,

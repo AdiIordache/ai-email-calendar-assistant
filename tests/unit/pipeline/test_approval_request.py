@@ -77,7 +77,7 @@ async def _decided(
         make_email(),
         make_signals(sender_is_internal=True),
         classification,
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=calendar,
         now=NOW,
         settings=make_settings(**settings) if settings else SETTINGS,

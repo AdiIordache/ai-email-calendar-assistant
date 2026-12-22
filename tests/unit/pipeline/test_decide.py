@@ -23,7 +23,7 @@ from assistant.domain.models import (
     TemplateId,
 )
 from assistant.domain.policy import build_plan
-from assistant.pipeline import Decided, decide
+from assistant.pipeline import AUTO_REPLY_LIMIT_REACHED, ONE_AUTO_REPLY_PER_THREAD, Decided, decide
 from assistant.ports import NotFoundError, PermanentError, TransientError
 from assistant.scheduling.slots import search_window
 from assistant.scheduling.times import resolve_proposed_times
@@ -59,7 +59,7 @@ async def _decide(
     email: Email | None = None,
     signals: Signals | None = None,
     calendar: CountingCalendar | None = None,
-    recently_auto_replied: bool = False,
+    auto_reply_block: str | None = None,
     now: datetime = NOW,
     **settings: object,
 ) -> Decided:
@@ -67,7 +67,7 @@ async def _decide(
         email or make_email(),
         signals or make_signals(),
         classification,
-        recently_auto_replied=recently_auto_replied,
+        auto_reply_block=auto_reply_block,
         calendar=calendar if calendar is not None else CountingCalendar(),
         now=now,
         settings=make_settings(**settings) if settings else SETTINGS,
@@ -150,11 +150,13 @@ async def test_the_policy_configuration_comes_from_the_settings() -> None:
 
 async def test_a_recent_automatic_reply_suppresses_the_next_template() -> None:
     decided = await _decide(
-        make_classification(primary_label="SALES_OUTREACH"), recently_auto_replied=True
+        make_classification(primary_label="SALES_OUTREACH"),
+        auto_reply_block=ONE_AUTO_REPLY_PER_THREAD,
     )
 
     assert ActionType.SEND_TEMPLATE_REPLY not in [a.type for a in decided.plan.actions]
     assert decided.decision.replies_blocked
+    assert decided.held_back == [ONE_AUTO_REPLY_PER_THREAD]
 
 
 @pytest.mark.parametrize(
@@ -389,7 +391,9 @@ async def test_the_rate_limit_does_not_stop_an_approval_gated_meeting_reply() ->
     calendar = CountingCalendar()
 
     decided = await _decide(
-        _meeting_classification(WEDNESDAY_10), calendar=calendar, recently_auto_replied=True
+        _meeting_classification(WEDNESDAY_10),
+        calendar=calendar,
+        auto_reply_block=AUTO_REPLY_LIMIT_REACHED,
     )
 
     assert len(calendar.windows) == 1

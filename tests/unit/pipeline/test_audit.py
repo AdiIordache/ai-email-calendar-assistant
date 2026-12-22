@@ -51,7 +51,7 @@ async def _decided(classification: Classification, **signals: Any) -> Decided:
         make_email(),
         make_signals(**signals),
         classification,
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=CountingCalendar(),
         now=NOW,
         settings=make_settings(label_prefix="AI/"),

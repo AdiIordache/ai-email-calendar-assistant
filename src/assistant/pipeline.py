@@ -100,7 +100,6 @@ _BLOCK_PHRASES = {
     AUTO_SUBMITTED: "automatic mail",
     NOREPLY: "no-reply sender",
     FROM_SELF: "sent by the assistant's own address",
-    RATE_LIMITED: AUTO_REPLY_LIMIT_REACHED,
 }
 
 # The only headers any step reads. mail.signals needs Gmail's authentication results, the
@@ -213,18 +212,17 @@ async def decide(
     signals: Signals,
     classification: Classification,
     *,
-    recently_auto_replied: bool,
+    auto_reply_block: str | None,
     calendar: CalendarPort,
     now: datetime,
     settings: Settings,
-    auto_reply_block: str = AUTO_REPLY_LIMIT_REACHED,
     held: Sequence[TimeSlot] = (),
 ) -> Decided:
     """Guardrails, then policy; for a meeting the plan still books, the slot search.
 
-    ``recently_auto_replied`` means the sender gets no automatic reply now;
-    ``auto_reply_block`` is the phrase that says why. ``held`` are times other meetings that
-    wait for approval would take: they count as busy.
+    ``auto_reply_block`` is the phrase that says why the sender gets no automatic reply now,
+    None when one may go out. ``held`` are times other meetings that wait for approval would
+    take: they count as busy.
 
     The calendar is read once, and only when the plan still holds meeting actions (a
     blocked meeting request is handed to the manager without them). Calendar errors
@@ -232,7 +230,7 @@ async def decide(
     """
     _require_aware(now, "now")
     decision = apply_guardrails(
-        classification, signals, recently_auto_replied=recently_auto_replied
+        classification, signals, recently_auto_replied=auto_reply_block is not None
     )
     plan = build_plan(decision, signals, settings.policy())
     held_back = _held_back(decision, plan, signals, auto_reply_block, settings)
@@ -260,14 +258,16 @@ def _held_back(
     decision: Decision,
     plan: ActionPlan,
     signals: Signals,
-    auto_reply_block: str,
+    auto_reply_block: str | None,
     settings: Settings,
 ) -> list[str]:
     """Why the plan lacks a reply that the policy would otherwise hold; empty when it lacks none."""
     unblocked = decision.model_copy(update={"block_reasons": [], "needs_review": False})
     if _has_reply(plan) or not _has_reply(build_plan(unblocked, signals, settings.policy())):
         return []
-    phrases = _BLOCK_PHRASES | {RATE_LIMITED: auto_reply_block}
+    phrases = dict(_BLOCK_PHRASES)
+    if auto_reply_block is not None:
+        phrases[RATE_LIMITED] = auto_reply_block
     reasons = [phrases[reason] for reason in decision.block_reasons if reason in phrases]
     return [*reasons, _UNCERTAIN] if decision.needs_review else reasons
 

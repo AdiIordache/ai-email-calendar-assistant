@@ -57,7 +57,7 @@ async def _run(case: EvalCase) -> Run:
         email,
         signals,
         classified.classification,
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=calendar,
         now=email.date,
         settings=SETTINGS,

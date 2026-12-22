@@ -198,14 +198,12 @@ class Activities:
         """Guardrails, policy and, for a meeting, the slot search in the calendar."""
         async with self._steps.attempt("decide", email.message_id):
             now = self._deps.clock()
-            block = await self._auto_reply_block(email, now)
             decide = partial(
                 pipeline.decide,
                 email,
                 signals,
                 classification,
-                recently_auto_replied=block is not None,
-                auto_reply_block=block or pipeline.AUTO_REPLY_LIMIT_REACHED,
+                auto_reply_block=await self._auto_reply_block(email, now),
                 calendar=self._deps.calendar,
                 now=now,
                 settings=self._settings,

@@ -69,7 +69,7 @@ async def _meeting_decided(email: Email) -> Decided:
         email,
         make_signals(),
         make_classification(primary_label="MEETING_REQUEST", meeting=meeting),
-        recently_auto_replied=False,
+        auto_reply_block=None,
         calendar=CountingCalendar(),
         now=NOW,
         settings=SETTINGS,
