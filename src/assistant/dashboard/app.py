@@ -1,6 +1,6 @@
 """The read-only dashboard: the audit trail and the approvals, rendered on the server.
 
-``create_app`` builds the app over any ``Store`` (tests use ``MemoryStore``). The
+``create_app`` builds the app over any ``DashboardStore`` (tests use ``MemoryStore``). The
 module-level ``app`` is what uvicorn runs: its lifespan opens the PostgreSQL pool from
 the settings and closes it on shutdown, so importing this module connects to nothing.
 
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request
@@ -55,7 +55,7 @@ from assistant.dashboard.query import (
 from assistant.dashboard.security import AllowedHosts, SecurityHeaders, security_headers
 from assistant.dashboard.totals import NO_LABEL, WINDOW, is_urgent, summarize
 from assistant.domain.models import ApprovalStatus, AuditEntry, Outcome
-from assistant.ports import PermanentError, Store, TransientError
+from assistant.ports import AuditReader, PermanentError, StateReader, TransientError
 from assistant.store.postgres import PostgresStore, create_pool
 from assistant.store.rules import require_key
 
@@ -110,11 +110,19 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+class DashboardStore(StateReader, Protocol):
+    """All that the dashboard may ask of the store: it reads and changes nothing."""
+
+    async def get_cursor(self) -> str | None:
+        """One small value; the health check asks for it to see whether the store answers."""
+        ...
+
+
 @dataclass(frozen=True)
 class _Dashboard:
     """What the routes read from: set at startup, cleared at shutdown."""
 
-    store: Store
+    store: DashboardStore
     settings: Settings
     zone: ZoneInfo
     metrics: MetricsCache
@@ -122,7 +130,7 @@ class _Dashboard:
 
 
 def create_app(
-    store: Store,
+    store: DashboardStore,
     settings: Settings,
     *,
     clock: Clock = _utc_now,
@@ -152,7 +160,7 @@ async def _connect(app: FastAPI) -> AsyncIterator[None]:
 
 def _start(
     app: FastAPI,
-    store: Store,
+    store: DashboardStore,
     settings: Settings,
     clock: Clock,
     breakers: BreakerStore | None,
@@ -360,7 +368,7 @@ async def _approvals(request: Request) -> HTMLResponse:
     )
 
 
-async def _list_page(store: Store, query: ListQuery) -> tuple[list[AuditEntry], bool]:
+async def _list_page(store: AuditReader, query: ListQuery) -> tuple[list[AuditEntry], bool]:
     """The entries on the query's page, and whether a further page exists."""
     start = (query.page - 1) * PAGE_SIZE
     if query.unfiltered:

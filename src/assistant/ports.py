@@ -27,7 +27,7 @@ from assistant.domain.models import (
     TimeSlot,
 )
 
-# Seconds a caller waits for a named lock (``Store.lock``) before its step fails and is retried:
+# Seconds a caller waits for a named lock (``Locks.lock``) before its step fails and is retried:
 # several calendar round trips, and well inside the time limit of one attempt.
 LOCK_WAIT_SECONDS = 15.0
 
@@ -158,15 +158,18 @@ class LLMClient(Protocol):
         ...
 
 
-class Store(Protocol):
-    """The application's own state, shared by every worker and the dashboard.
+# The application's own state (``Store``, at the end) is made of the small interfaces below, one
+# for each thing it holds. A component asks for the smallest one that does its job, so its
+# signature says which data it can touch, and the two readers say that it changes nothing.
+#
+# For all of them: each method is atomic, also across processes. Times must be timezone-aware and
+# come back in UTC. A value the database cannot hold (a naive time, a NUL character, a key that is
+# too long) is a PermanentError, an unreachable database is a TransientError.
 
-    Each method is atomic, also across processes. Times must be timezone-aware and come back
-    in UTC. A value the database cannot hold (a naive time, a NUL character, a key that is too
-    long) is a PermanentError, an unreachable database is a TransientError.
-    """
 
-    # cursor
+class PollProgress(Protocol):
+    """How far the polls of the mailbox have come."""
+
     async def get_cursor(self) -> str | None:
         """The position in the mailbox to list from, or None before the first poll."""
         ...
@@ -176,18 +179,20 @@ class Store(Protocol):
         newer one."""
         ...
 
-    # times that must not move
     async def first_time(self, name: str, at: datetime) -> datetime:
         """The time kept under ``name``, in UTC. The first call stores ``at``; later ones change
         nothing and get that first time back."""
         ...
 
-    # processed messages
     async def mark_processed(self, message_id: str) -> bool:
         """Record the message as seen. True if recorded now, False if it was already there."""
         ...
 
-    # side-effect ledger
+
+class Ledger(Protocol):
+    """One entry per side effect, by its key: the intent, then the outcome. It is what makes a
+    repeated step act once."""
+
     async def ledger_begin(self, key: str, kind: str) -> LedgerEntry:
         """Record intent: NEW if created now, IN_FLIGHT if intent existed, DONE if completed."""
         ...
@@ -204,19 +209,32 @@ class Store(Protocol):
         """The entry, IN_FLIGHT or DONE, without recording an intent."""
         ...
 
-    # approvals
+
+class ApprovalReader(Protocol):
+    """The requests for the manager's approval, to look at."""
+
+    async def get_approval(self, request_id: str) -> ApprovalRequest | None: ...
+    async def get_approval_by_token(self, token: str) -> ApprovalRequest | None: ...
+    async def get_approval_by_thread(self, thread_id: str) -> ApprovalRequest | None:
+        """The most recent approval request whose approval thread is ``thread_id``."""
+        ...
+
+    async def list_approvals(
+        self, status: ApprovalStatus | None = None, limit: int | None = None
+    ) -> list[ApprovalRequest]:
+        """Newest first; at most ``limit`` of them (None: all)."""
+        ...
+
+
+class Approvals(ApprovalReader, Protocol):
+    """The requests for the manager's approval, each decided once."""
+
     async def save_approval(self, request: ApprovalRequest) -> None:
         """Insert the request, or replace it while it is pending; a decided one stays as it is.
 
         A save without a thread keeps the thread already known. PermanentError when the token
         belongs to another request.
         """
-        ...
-
-    async def get_approval(self, request_id: str) -> ApprovalRequest | None: ...
-    async def get_approval_by_token(self, token: str) -> ApprovalRequest | None: ...
-    async def get_approval_by_thread(self, thread_id: str) -> ApprovalRequest | None:
-        """The most recent approval request whose approval thread is ``thread_id``."""
         ...
 
     async def set_approval_thread(self, request_id: str, thread_id: str) -> None:
@@ -231,23 +249,32 @@ class Store(Protocol):
         PermanentError for an unknown request, or for PENDING, which is no decision."""
         ...
 
-    async def list_approvals(
-        self, status: ApprovalStatus | None = None, limit: int | None = None
-    ) -> list[ApprovalRequest]:
-        """Newest first; at most ``limit`` of them (None: all)."""
-        ...
 
-    # audit
-    async def upsert_audit(self, entry: AuditEntry) -> None:
-        """Store the message's one entry, unless the stored one has a later ``updated_at``."""
-        ...
+class AuditReader(Protocol):
+    """What was done with each message, to look at."""
 
     async def get_audit(self, message_id: str) -> AuditEntry | None: ...
     async def list_audit(self, limit: int = 100, offset: int = 0) -> list[AuditEntry]:
         """Most recently updated first."""
         ...
 
-    # automatic replies per address (compared without regard to case)
+
+class AuditTrail(AuditReader, Protocol):
+    """What was done with each message: one entry per message."""
+
+    async def upsert_audit(self, entry: AuditEntry) -> None:
+        """Store the message's one entry, unless the stored one has a later ``updated_at``."""
+        ...
+
+
+class StateReader(ApprovalReader, AuditReader, Protocol):
+    """All that the pages and the metrics show. Nothing here changes anything."""
+
+
+class SenderLimits(Protocol):
+    """How many mails one address may cause in a while: the automatic replies to it, and the
+    notifications to the manager about it. Addresses are compared without regard to case."""
+
     async def last_auto_reply_at(self, address: str) -> datetime | None: ...
     async def record_auto_reply(self, address: str, at: datetime) -> None:
         """Count a reply that has no key; the same address and time again is the same reply."""
@@ -274,7 +301,10 @@ class Store(Protocol):
         counted apart from the automatic replies."""
         ...
 
-    # meeting times between the decision and the approval request
+
+class SlotHolds(Protocol):
+    """Meeting times held between the decision and the approval request."""
+
     async def hold_slot(self, message_id: str, slot: TimeSlot, until: datetime) -> None:
         """Hold one time for the message; a later hold of the same message replaces it."""
         ...
@@ -284,10 +314,17 @@ class Store(Protocol):
         its status, holds nothing here: the request itself then says what it holds."""
         ...
 
-    # one at a time, across processes
+
+class Locks(Protocol):
+    """One at a time, across processes."""
+
     def lock(
         self, name: str, *, wait_seconds: float = LOCK_WAIT_SECONDS
     ) -> AbstractAsyncContextManager[None]:
         """Hold the named lock for the ``async with`` block. TransientError when it does not
         come free within ``wait_seconds``. A holder that dies releases it."""
         ...
+
+
+class Store(PollProgress, Ledger, Approvals, AuditTrail, SenderLimits, SlotHolds, Locks, Protocol):
+    """The application's own state, shared by every worker and the dashboard."""

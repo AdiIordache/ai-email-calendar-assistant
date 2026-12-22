@@ -82,7 +82,7 @@ from assistant.google.calendar import CalendarAdapter
 from assistant.google.gmail import recipient_address
 from assistant.llm.factory import build_llm_client
 from assistant.logging_setup import JsonFormatter, configure_logging, secret_values, weak_secrets
-from assistant.ports import PermanentError, Store, TransientError
+from assistant.ports import PermanentError, StateReader, TransientError
 from assistant.resilience import Breakers, GuardedLLM, OnChange, TransitionReason, build_breakers
 from assistant.store.postgres import Pool, create_pool, database_error
 from assistant.workflows.activities import Activities
@@ -353,7 +353,7 @@ class Metrics:
 
     def __init__(
         self,
-        store: Store,
+        store: StateReader,
         breakers: BreakerStore,
         counters: Counters | None = None,
         *,
