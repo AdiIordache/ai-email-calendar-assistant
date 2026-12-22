@@ -169,6 +169,8 @@ def test_the_ingress_rule_is_the_only_firewall_of_any_kind() -> None:
         "google_compute_subnetwork",
         "google_compute_firewall",
         "google_compute_instance",
+        "google_compute_resource_policy",  # the daily snapshots
+        "google_compute_disk_resource_policy_attachment",
     }
 
 

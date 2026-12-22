@@ -45,6 +45,10 @@ case "$*" in
   "secrets versions destroy"*) [ -z "${FAKE_NO_DESTROY:-}" ] ;;
   "compute instances get-serial-port-output"*)
     echo "Dec 22 startup-script: ${FAKE_MARKER-assistant-startup: ok release=abc}" ;;
+  "compute snapshots list"*)
+    [ -z "${FAKE_NO_SNAPSHOT_LIST:-}" ] || exit 1
+    printf '%s' "${FAKE_SNAPSHOTS:-}" ;;
+  "compute snapshots delete"*) [ -z "${FAKE_NO_SNAPSHOT_DELETE:-}" ] ;;
   "compute ssh"*) exit "${FAKE_SSH_EXIT:-0}" ;;
 esac
 """
@@ -64,6 +68,7 @@ case "$*" in
     instance_name) echo email-assistant ;; project_id) echo my-project ;;
     zone) echo europe-west3-a ;; secret_name) echo the-secret ;; bucket_name) echo the-bucket ;;
     esac ;;
+  destroy*) [ -z "${FAKE_DESTROY_ERROR:-}" ] ;;
   show*) echo "${FAKE_PLAN:-# google_compute_instance.vm will be created}" ;;
   apply*)
     if [ -n "${FAKE_APPLY_ERROR:-}" ] && [ ! -f "$CALLS.failed" ]; then
