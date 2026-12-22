@@ -18,7 +18,6 @@ from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
-from assistant import worker
 from assistant.breakers import CALENDAR, GMAIL, LLM
 from assistant.config import Settings
 from assistant.domain.models import (
@@ -39,6 +38,7 @@ from assistant.resilience import CircuitState, GuardedCalendar, GuardedGmail, Gu
 from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import Pool, PostgresStore
 from assistant.wiring import build_breakers
+from assistant.worker.process import run, serve
 from assistant.workflows import activities as activity_module
 from assistant.workflows import deps as workflow_deps
 from assistant.workflows.contracts import email_workflow_id
@@ -100,9 +100,7 @@ class Stack:
     async def worker(self) -> AsyncIterator[None]:
         stop = asyncio.Event()
         client = self.inbox.temporal.client
-        serving = asyncio.create_task(
-            worker.serve(self.inbox.world.deps, self.breakers, client, stop)
-        )
+        serving = asyncio.create_task(serve(self.inbox.world.deps, self.breakers, client, stop))
         try:
             yield
         finally:
@@ -208,7 +206,7 @@ async def test_a_worker_killed_in_the_middle_of_a_batch_repeats_nothing(
     stack.gmail.hang_to = inbox.settings.manager_address  # the approval request
 
     with monkeypatch.context() as patch:
-        patch.setattr(worker, "GRACEFUL_STOP", timedelta(0))
+        patch.setattr("assistant.worker.process.GRACEFUL_STOP", timedelta(0))
         async with stack.worker():
             polling = await inbox.start_poll()
             await asyncio.wait_for(stack.gmail.hanging.wait(), 30)
@@ -305,13 +303,13 @@ async def test_the_process_polls_on_its_schedule_until_it_is_stopped(
         llm.requests = asked
         return llm
 
-    monkeypatch.setattr(worker, "POLL_SCHEDULE_ID", schedule_id)
+    monkeypatch.setattr("assistant.worker.schedule.POLL_SCHEDULE_ID", schedule_id)
     monkeypatch.setattr(workflow_deps, "GmailAdapter", lambda *_, **__: gmail)
     monkeypatch.setattr(workflow_deps, "CalendarAdapter", lambda *_, **__: FakeCalendar())
     monkeypatch.setattr(workflow_deps, "build_llm_client", model)
     store = PostgresStore(pool)
     stop = asyncio.Event()
-    running = asyncio.create_task(worker.run(settings, stop))
+    running = asyncio.create_task(run(settings, stop))
     client = await Client.connect(address, data_converter=pydantic_data_converter)
     try:
         async with asyncio.timeout(60):

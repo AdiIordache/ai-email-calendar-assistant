@@ -99,6 +99,11 @@ MAY_IMPORT: dict[str, set[str]] = {
     "wiring": {"breakers", "config", "llm.factory", "ports", "resilience"},
     "workflows.deps": ANYTHING,
     "worker": ANYTHING,
+    # Its parts that connect nothing.
+    "worker.settings": {"config", "google.gmail", "ports"},
+    "worker.schedule": {"config", "ports", "workflows.contracts"},
+    "worker.metrics": {"breakers", "domain", "monitoring", "ports", "workflows.poller"},
+    "worker.metrics_server": {"config", "monitoring", "ports", "worker.metrics"},
 }
 
 # Imports that break a rule above and are kept, each with its reason.

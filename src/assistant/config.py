@@ -81,7 +81,7 @@ class Settings(BaseSettings):
     """Every environment variable the code reads, under its own name in lower case.
 
     What only a running worker needs is checked where the worker starts
-    (``assistant.worker.load_settings``), so other commands run with a partial ``.env``.
+    (``assistant.worker.settings.load_settings``), so other commands run with a partial ``.env``.
     """
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)

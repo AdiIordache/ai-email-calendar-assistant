@@ -7,8 +7,8 @@ from functools import partial
 
 import pytest
 import pytest_asyncio
+from temporalio.worker import Worker
 
-from assistant import worker
 from assistant.store.postgres import Pool, create_pool
 from tests.integration.workflow.conftest import dsn, workflow_schema
 from tests.workflow.poller.conftest import _no_open_runs, temporal
@@ -34,4 +34,4 @@ async def pool(dsn: str) -> AsyncIterator[Pool]:
 def _no_workflow_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every step replays the history. It also leaves nothing bound to a killed worker, for
     which the test server would wait."""
-    monkeypatch.setattr(worker, "Worker", partial(worker.Worker, max_cached_workflows=0))
+    monkeypatch.setattr("assistant.worker.process.Worker", partial(Worker, max_cached_workflows=0))

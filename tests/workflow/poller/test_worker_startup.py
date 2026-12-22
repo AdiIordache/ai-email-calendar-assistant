@@ -16,12 +16,16 @@ from typing import Any
 import pytest
 from temporalio.client import ScheduleActionStartWorkflow, ScheduleOverlapPolicy
 
-from assistant import worker
 from assistant.config import Settings
 from assistant.logging_setup import secret_values
 from assistant.ports import PermanentError, TransientError
 from assistant.resilience import BreakerPolicy, CircuitState, FailureKind, TransitionReason
 from assistant.store.breakers import MemoryBreakerStore
+from assistant.worker.connections import connect_temporal
+from assistant.worker.metrics import Counters
+from assistant.worker.process import run
+from assistant.worker.schedule import poll_schedule
+from assistant.worker.settings import load_settings
 from tests.unit.pipeline.support import make_settings
 from tests.workflow.test_deps import COMPLETE
 
@@ -46,7 +50,7 @@ async def test_a_setting_that_would_fail_later_is_named_at_the_start(
 ) -> None:
     monkeypatch.setenv(name, value)
     with pytest.raises(PermanentError, match=name):
-        worker.load_settings()
+        load_settings()
 
 
 async def test_an_unreadable_database_url_is_named_without_its_password() -> None:
@@ -79,7 +83,7 @@ async def test_the_password_is_known_in_every_form_of_the_url(url: str) -> None:
 
 async def test_an_unreachable_database_is_named() -> None:
     with pytest.raises(TransientError, match="DATABASE_URL"):
-        await worker.run(make_settings(**COMPLETE), asyncio.Event())
+        await run(make_settings(**COMPLETE), asyncio.Event())
 
 
 async def test_the_reason_why_the_database_refuses_is_logged() -> None:
@@ -133,16 +137,18 @@ def started(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         fake.schedules += 1
 
     async def serve(*args: Any) -> None:
-        counters = next(arg for arg in args if isinstance(arg, worker.Counters))
+        counters = next(arg for arg in args if isinstance(arg, Counters))
         fake.counted.append(counters.exposition().decode().splitlines())
 
-    monkeypatch.setattr(worker, "build_deps", dependencies)
-    monkeypatch.setattr(worker, "create_pool", pool)
-    monkeypatch.setattr(worker, "PostgresBreakerStore", lambda _: fake.breakers)
-    monkeypatch.setattr(worker, "pending_migrations", missing)
-    monkeypatch.setattr(worker, "connect_temporal", nothing)
-    monkeypatch.setattr(worker, "ensure_schedule", schedule)
-    monkeypatch.setattr(worker, "serve", serve)
+    monkeypatch.setattr("assistant.worker.connections.build_deps", dependencies)
+    monkeypatch.setattr("assistant.worker.connections.create_pool", pool)
+    monkeypatch.setattr(
+        "assistant.worker.connections.PostgresBreakerStore", lambda _: fake.breakers
+    )
+    monkeypatch.setattr("assistant.worker.process.pending_migrations", missing)
+    monkeypatch.setattr("assistant.worker.process.connect_temporal", nothing)
+    monkeypatch.setattr("assistant.worker.process.ensure_schedule", schedule)
+    monkeypatch.setattr("assistant.worker.process.serve", serve)
     return fake
 
 
@@ -151,7 +157,7 @@ async def test_the_process_counts_failovers_and_circuits_at_any_log_level(
 ) -> None:
     """``run`` hands its counters to the dependencies; the log is not involved."""
     monkeypatch.setattr(logging.getLogger("assistant"), "level", logging.CRITICAL)
-    await worker.run(make_settings(**COMPLETE), asyncio.Event())
+    await run(make_settings(**COMPLETE), asyncio.Event())
 
     [lines] = started.counted
     assert "assistant_model_failovers_total 1.0" in lines
@@ -164,7 +170,7 @@ async def test_the_process_counts_failovers_and_circuits_at_any_log_level(
 async def test_a_missing_migration_stops_the_start(started: SimpleNamespace) -> None:
     started.missing = ["0007_slot_holds.sql"]
     with pytest.raises(PermanentError, match=r"0007_slot_holds\.sql"):
-        await worker.run(make_settings(**COMPLETE), asyncio.Event())
+        await run(make_settings(**COMPLETE), asyncio.Event())
     assert (started.schedules, started.counted) == (0, [])
 
 
@@ -181,7 +187,7 @@ async def test_a_restart_tries_a_repaired_sign_in_at_once(started: SimpleNamespa
                 name, now=now, policy=policy, trial_started_at=None, kind=kind
             )
 
-    await worker.run(settings, asyncio.Event())
+    await run(settings, asyncio.Event())
 
     later = datetime.now(UTC)
     assert (await store.admit("gmail", now=later, policy=policy)).is_trial
@@ -195,7 +201,7 @@ async def test_the_start_warns_once_about_secrets_the_log_cannot_hide(
     url = "postgresql://w:hunter2@db/x"
     settings = make_settings(**COMPLETE | {"database_url": url, "openai_api_key": "abc"})
     with caplog.at_level(logging.WARNING, logger="assistant.worker"):
-        await worker.run(settings, asyncio.Event())
+        await run(settings, asyncio.Event())
     [record] = [r for r in caplog.records if "weak_secrets" in r.getMessage()]
     assert record.levelname == "WARNING"
     assert "DATABASE_URL" in record.getMessage()
@@ -212,14 +218,14 @@ async def test_an_api_key_only_travels_over_tls(
     async def connect(_: str, **options: Any) -> None:
         used.update(options)
 
-    monkeypatch.setattr(worker.Client, "connect", connect)
-    await worker.connect_temporal(make_settings(temporal_api_key=key))
+    monkeypatch.setattr("assistant.worker.connections.Client.connect", connect)
+    await connect_temporal(make_settings(temporal_api_key=key))
     assert (used["api_key"], used["tls"]) == (key or None, tls)
 
 
 async def test_a_hanging_poll_is_ended_and_polls_never_overlap() -> None:
     """A poll without a limit would block the schedule for ever."""
-    schedule = worker.poll_schedule(make_settings())
+    schedule = poll_schedule(make_settings())
     assert isinstance(schedule.action, ScheduleActionStartWorkflow)
     assert schedule.action.execution_timeout == timedelta(hours=3)
     assert schedule.policy.overlap is ScheduleOverlapPolicy.SKIP
