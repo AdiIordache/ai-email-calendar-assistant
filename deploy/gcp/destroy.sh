@@ -17,6 +17,11 @@ deployed="$(tf_output project_id)"
   die "This folder deployed to $deployed, but .env names $PROJECT. Correct GCP_PROJECT_ID first."
 [ -n "$PROJECT" ] || die "GCP_PROJECT_ID is empty in .env"
 
+if [ -z "$(terraform -chdir="$GCP_DIR" state list 2>/dev/null)" ]; then
+  die "This folder has no record of a deployment (no Terraform state), so nothing was deleted. A deployment from another folder must be destroyed there. To see whether a VM is left:
+  gcloud compute instances list --project=$PROJECT"
+fi
+
 if [ "${1:-}" != --yes ]; then
   say "This deletes the VM with its database (audit trail, approvals, workflow history), the uploaded"
   say "configuration and the release bucket in the project $PROJECT. It cannot be undone."
@@ -28,4 +33,4 @@ tf init -input=false
 tf destroy -input=false -auto-approve "${TF_VARS[@]}"
 say ""
 say "Everything the deployment created is gone. Left as they are: the project $PROJECT and the APIs"
-say "that were enabled in it (they cost nothing by themselves), and the log lines until they expire."
+say "that were enabled in it (they cost nothing by themselves), the log lines until they expire, and disk snapshots that you made."

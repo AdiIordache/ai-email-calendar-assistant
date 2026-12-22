@@ -7,7 +7,9 @@ locals {
 
 resource "google_project_service" "required" {
   for_each = toset([
+    "cloudresourcemanager.googleapis.com",
     "compute.googleapis.com",
+    "iam.googleapis.com",
     "iap.googleapis.com",
     "logging.googleapis.com",
     "monitoring.googleapis.com",
@@ -56,6 +58,8 @@ resource "google_compute_firewall" "iap_ssh" {
 resource "google_service_account" "vm" {
   account_id   = local.name
   display_name = "Email assistant VM"
+
+  depends_on = [google_project_service.required]
 }
 
 resource "google_project_iam_member" "vm" {
@@ -100,6 +104,11 @@ resource "google_storage_bucket" "release" {
 
   versioning {
     enabled = true
+  }
+
+  # The default keeps deleted objects for 7 days, and bills them, even after `make destroy`.
+  soft_delete_policy {
+    retention_duration_seconds = 0
   }
 
   lifecycle_rule {
