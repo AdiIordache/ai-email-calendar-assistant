@@ -17,6 +17,10 @@ from assistant.store.memory import MemoryStore
 from tests.builders import make_settings
 from tests.unit.dashboard.builders import UNREACHABLE_DATABASE
 from tests.unit.mcp_server.support import error_text
+from tests.unit.routing.test_logging_setup import _restored_loggers
+
+__all__ = ["_restored_loggers"]
+pytestmark = pytest.mark.usefixtures("_restored_loggers")  # main() configures the logging
 
 
 @pytest.fixture(autouse=True)
