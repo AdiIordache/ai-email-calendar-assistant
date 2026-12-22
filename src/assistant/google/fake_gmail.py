@@ -225,12 +225,15 @@ class FakeGmail(GmailPort):
 
     async def modify_labels(self, message_id: str, add: list[str], remove: list[str]) -> None:
         self._raise_injected("modify_labels")
+        # Like the adapter: a label nobody ever used is on no message. When that leaves nothing
+        # to change, Gmail is not asked, so a missing message goes unnoticed.
+        added = {self._label(name) for name in add}
+        removed = {self._existing_label(name) for name in remove} - {None}
+        if not added and not removed:
+            return
         stored = self._stored(message_id)
-        stored.labels.update(self._label(name) for name in add)
-        for name in remove:  # like the adapter: never create a label just to remove it
-            existing = self._existing_label(name)
-            if existing is not None:
-                stored.labels.discard(existing)
+        stored.labels.update(added)
+        stored.labels.difference_update(removed)
 
     async def send(self, mail: OutgoingEmail) -> SentMessage:
         self._raise_injected("send")
