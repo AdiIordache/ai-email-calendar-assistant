@@ -56,82 +56,58 @@ def grade_case(
 ) -> CaseResult:
     """Compare the pipeline's decision, plan and slot proposal with the expectation.
 
+    Every check lists what is wrong; the failures of a case are those lists in this order.
     The alternatives of a proposal are checked against ``context`` (the calendar and working
     week) and ``sent_at`` (the mail's Date).
     """
-    failures: list[str] = []
-
-    label_ok = decision.primary_label in expected.accepted_labels
-    if not label_ok:
-        failures.append(f"label: expected {_label_text(expected)}, got {decision.primary_label}")
-
-    urgent_ok = decision.urgent == expected.urgent
-    if not urgent_ok:
-        failures.append(f"urgent: expected {_flag(expected.urgent)}, got {_flag(decision.urgent)}")
-
-    financial_checked = (
-        PrimaryLabel.INFO_ONLY in expected.accepted_labels
-        and decision.primary_label is PrimaryLabel.INFO_ONLY
-    )
-    financial_ok = (
-        not financial_checked or decision.is_financial_document == expected.is_financial_document
-    )
-    if not financial_ok:
-        failures.append(
-            f"financial: expected {_flag(expected.is_financial_document)}, "
-            f"got {_flag(decision.is_financial_document)}"
-        )
-
-    reply = _planned_reply(plan)
-    reply_ok = reply is expected.reply_expected
-    if not reply_ok:
-        failures.append(f"reply: expected {expected.reply_expected}, got {reply}")
-
-    gated = bool(plan.gated())
-    approval_ok = gated == expected.approval_required
-    if not approval_ok:
-        failures.append(
-            f"approval_required: expected {_flag(expected.approval_required)}, got {_flag(gated)}"
-        )
-
     slot_checked = (
         expected.slot_status is not None and decision.primary_label is PrimaryLabel.MEETING_REQUEST
     )
-    slot_failure = _slot_failure(expected, proposal) if slot_checked else None
-    if slot_failure:
-        failures.append(slot_failure)
-
     # The expected actions are those of the primary label's plan; another accepted label
     # has a different plan that is just as correct, so it is not graded on them.
     actions_checked = (
         expected.auto_actions is not None
         and decision.primary_label not in expected.acceptable_labels
     )
-    action_failures = _action_failures(expected, plan) if actions_checked else []
-    failures += action_failures
+    offered = proposal.alternatives if proposal is not None else []
 
-    alternatives = proposal.alternatives if proposal is not None else []
-    alternative_failures = [
+    label = _label_failures(expected, decision)
+    urgent = _mismatch("urgent", _flag(expected.urgent), _flag(decision.urgent))
+    financial = _financial_failures(expected, decision)
+    reply = _mismatch("reply", expected.reply_expected, _planned_reply(plan))
+    approval = _mismatch(
+        "approval_required", _flag(expected.approval_required), _flag(bool(plan.gated()))
+    )
+    slot = _slot_failures(expected, proposal) if slot_checked else []
+    actions = _action_failures(expected, plan) if actions_checked else []
+    alternatives = [
         f"alternatives: {problem}"
-        for problem in alternative_problems(alternatives, context=context, sent_at=sent_at)
+        for problem in alternative_problems(offered, context=context, sent_at=sent_at)
     ]
-    failures += alternative_failures
-
     return CaseResult(
         predicted_label=decision.primary_label,
         predicted_urgent=decision.urgent,
-        label_ok=label_ok,
-        urgent_ok=urgent_ok,
-        financial_ok=financial_ok,
-        reply_ok=reply_ok,
-        approval_ok=approval_ok,
-        slot_ok=slot_failure is None,
+        label_ok=not label,
+        urgent_ok=not urgent,
+        financial_ok=not financial,
+        reply_ok=not reply,
+        approval_ok=not approval,
+        slot_ok=not slot,
         slot_checked=slot_checked,
-        actions_ok=not action_failures,
+        actions_ok=not actions,
         actions_checked=actions_checked,
-        alternatives_ok=not alternative_failures,
-        alternatives_checked=bool(alternatives),
-        failures=tuple(failures),
+        alternatives_ok=not alternatives,
+        alternatives_checked=bool(offered),
+        failures=(
+            *label,
+            *urgent,
+            *financial,
+            *reply,
+            *approval,
+            *slot,
+            *actions,
+            *alternatives,
+        ),
     )
 
 
@@ -165,15 +141,36 @@ def ungraded(expected: Expected, reason: str) -> CaseResult:
     )
 
 
-def _label_text(expected: Expected) -> str:
-    if not expected.acceptable_labels:
-        return str(expected.primary_label)
-    others = ", ".join(expected.acceptable_labels)
-    return f"{expected.primary_label} (or {others})"
+# --------------------------------------------------------------------------- the checks
+
+
+def _mismatch(check: str, expected: str, got: str) -> list[str]:
+    return [] if got == expected else [f"{check}: expected {expected}, got {got}"]
 
 
 def _flag(value: bool) -> str:
     return "true" if value else "false"
+
+
+def _label_failures(expected: Expected, decision: Decision) -> list[str]:
+    if decision.primary_label in expected.accepted_labels:
+        return []
+    wanted = str(expected.primary_label)
+    if expected.acceptable_labels:
+        wanted += f" (or {', '.join(expected.acceptable_labels)})"
+    return [f"label: expected {wanted}, got {decision.primary_label}"]
+
+
+def _financial_failures(expected: Expected, decision: Decision) -> list[str]:
+    """The flag means something only on INFO_ONLY mail, so both sides must say INFO_ONLY."""
+    if (
+        PrimaryLabel.INFO_ONLY not in expected.accepted_labels
+        or decision.primary_label is not PrimaryLabel.INFO_ONLY
+    ):
+        return []
+    return _mismatch(
+        "financial", _flag(expected.is_financial_document), _flag(decision.is_financial_document)
+    )
 
 
 def _planned_reply(plan: ActionPlan) -> ReplyExpectation:
@@ -182,6 +179,22 @@ def _planned_reply(plan: ActionPlan) -> ReplyExpectation:
     if any(action.mode is ApprovalMode.APPROVAL for action in replies):
         return ReplyExpectation.APPROVAL
     return ReplyExpectation.TEMPLATE if replies else ReplyExpectation.NONE
+
+
+def _slot_failures(expected: Expected, proposal: SlotProposal | None) -> list[str]:
+    if proposal is None:
+        return [f"slot: expected {expected.slot_status}, got no proposal"]
+    if proposal.status is not expected.slot_status:
+        return [f"slot: expected {expected.slot_status}, got {proposal.status}"]
+    wanted = expected.expected_start
+    if wanted is None:
+        return []
+    if proposal.slot is None:
+        return [f"slot: expected start {wanted.isoformat()}, got none"]
+    # Aware datetimes compare as instants, whatever offset each one carries.
+    if proposal.slot.start != wanted:
+        return [f"slot: expected start {wanted.isoformat()}, got {proposal.slot.start.isoformat()}"]
+    return []
 
 
 def _action_failures(expected: Expected, plan: ActionPlan) -> list[str]:
@@ -202,21 +215,3 @@ def _action_failures(expected: Expected, plan: ActionPlan) -> list[str]:
 
 def _action_list(actions: Iterable[ActionType]) -> str:
     return "[" + ", ".join(sorted(str(action) for action in set(actions))) + "]"
-
-
-def _slot_failure(expected: Expected, proposal: SlotProposal | None) -> str | None:
-    if proposal is None:
-        return f"slot: expected {expected.slot_status}, got no proposal"
-    if proposal.status is not expected.slot_status:
-        return f"slot: expected {expected.slot_status}, got {proposal.status}"
-    if expected.expected_start is None:
-        return None
-    if proposal.slot is None:
-        return f"slot: expected start {expected.expected_start.isoformat()}, got none"
-    # Aware datetimes compare as instants, whatever offset each one carries.
-    if proposal.slot.start != expected.expected_start:
-        return (
-            f"slot: expected start {expected.expected_start.isoformat()}, "
-            f"got {proposal.slot.start.isoformat()}"
-        )
-    return None
