@@ -156,14 +156,6 @@ class EvalContext(BaseModel):
             raise ValueError(f"unknown time zone {value!r}") from error
         return value
 
-    @field_validator("events")
-    @classmethod
-    def _aware_events(cls, events: tuple[BusyEvent, ...]) -> tuple[BusyEvent, ...]:
-        for event in events:
-            if event.start.tzinfo is None or event.end.tzinfo is None:
-                raise ValueError(f"event {event.summary!r} needs a UTC offset")
-        return events
-
 
 _EXPECTATIONS = TypeAdapter(dict[str, Expected])
 

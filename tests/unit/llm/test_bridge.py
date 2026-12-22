@@ -230,6 +230,17 @@ async def test_store_answer_rejects_unknown_invalid_and_already_answered(dsn: st
 
 
 @pytest.mark.postgres
+async def test_half_an_emoji_in_an_answer_is_replaced_before_it_is_stored(dsn: str) -> None:
+    """PostgreSQL refuses half a character in jsonb."""
+    request = make_request()
+    half = _answer_on_first_sleep(dsn, request, {"subject": "s \ud83c", "body": "b"})
+
+    response = await _client(dsn, FakeTime(on_sleep=half)).complete(request)
+
+    assert response.data == {"subject": "s \ufffd", "body": "b"}
+
+
+@pytest.mark.postgres
 async def test_migration_is_idempotent(dsn: str) -> None:
     async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as conn:
         await conn.execute(pg.MIGRATION.read_bytes())

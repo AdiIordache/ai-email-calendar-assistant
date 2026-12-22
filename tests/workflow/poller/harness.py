@@ -28,7 +28,6 @@ from assistant.domain.models import (
     LLMResponse,
     Outcome,
 )
-from assistant.workflows.activities import Activities
 from assistant.workflows.contracts import POLL_WORKFLOW
 from assistant.workflows.email_workflow import EmailWorkflow
 from assistant.workflows.poll_workflow import PollInboxWorkflow
@@ -44,6 +43,7 @@ from tests.builders import (
 )
 from tests.workflow.harness import ServerClock
 from tests.workflow.support import (
+    EmailActivities,
     Observed,
     ObservedGmail,
     RoleLLM,
@@ -134,7 +134,7 @@ class Inbox:
     def rebuild(self, **ports: Any) -> None:
         """Build the activities again on changed ports."""
         self.world.deps = replace(self.world.deps, **ports)
-        self.world.activities = Activities(self.world.deps)
+        self.world.activities = EmailActivities(self.world.deps)
         self.poller = PollerActivities(self.world.deps, on_poll=self._observe)
 
     def _observe(self, summary: PollSummary) -> None:

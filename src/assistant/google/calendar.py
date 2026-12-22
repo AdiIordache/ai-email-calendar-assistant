@@ -69,8 +69,6 @@ class CalendarAdapter(CalendarPort):
         A deleted event with the id is a ``PermanentError``: it is not created again.
         """
         validate_event_id(event.event_id)
-        _require_aware(event.start, "event start")
-        _require_aware(event.end, "event end")
         return await self._run("create event", lambda: self._create_event(event))
 
     async def event_exists(self, event_id: str) -> bool:
@@ -269,5 +267,6 @@ def _rfc3339_utc(value: datetime) -> str:
 
 
 def _require_aware(value: datetime, name: str) -> None:
+    """Guards the window of ``list_events``, which is no typed model; ``PermanentError``."""
     if value.utcoffset() is None:
         raise PermanentError(f"{name} must be timezone-aware")

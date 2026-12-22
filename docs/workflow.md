@@ -6,7 +6,8 @@ One Temporal workflow handles one Gmail message, from the fetch to the audit ent
 | File | Holds |
 |---|---|
 | `src/assistant/workflows/email_workflow.py` | the order of the steps, the wait for the manager, the endings |
-| `src/assistant/workflows/activities.py` | the steps: every read, model call and side effect |
+| `src/assistant/workflows/activities.py` | the steps: the reads, the model calls, the automatic actions, the audit entry |
+| `src/assistant/workflows/approval_steps.py` | the steps of an approval: 7, 8, 11 and 12 below, and `send_notice` |
 | `src/assistant/workflows/side_effects.py` | labels and mail, guarded against repetition by the ledger |
 | `src/assistant/workflows/steps.py` | what surrounds every step: its log line, and its error as Temporal should treat it |
 | `src/assistant/workflows/deps.py` | the production dependencies: `async with build_deps(settings) as deps`, with optional callbacks for circuit changes and failovers |

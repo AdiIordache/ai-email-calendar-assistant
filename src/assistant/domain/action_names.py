@@ -44,6 +44,6 @@ def approval_clarification(number: int, request_id: str) -> str:
     return f"approval_clarification:{number}:{request_id}"
 
 
-def approval_clarification_for(request_id: str, number: int) -> str:
+def clarification_owner(number: int, request_id: str) -> str:
     """No mail: the row that holds which answer the ``number``-th question is about."""
     return f"approval_clarification_for:{request_id}:{number}"

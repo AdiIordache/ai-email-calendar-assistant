@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -14,6 +15,10 @@ RESPONSE_MODELS: dict[str, type[BaseModel]] = {
     "Classification": Classification,
     "ReplyDraft": ReplyDraft,
 }
+
+# Half of a character: JSON can write one half of an emoji ("\ud83c"), but no UTF-8 text, and
+# so neither Temporal nor PostgreSQL, can hold it.
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
 def parse_classification(response: LLMResponse) -> Classification:
@@ -35,7 +40,7 @@ def validate_response(schema_name: str, data: dict[str, Any]) -> BaseModel:
 
 
 def _validate[M: BaseModel](model: type[M], data: dict[str, Any]) -> M:
-    normalized = normalize_enum_case(data, strict_json_schema(model))
+    normalized = normalize_enum_case(_whole_characters(data), strict_json_schema(model))
     try:
         return model.model_validate(normalized)
     except ValidationError as exc:
@@ -45,6 +50,18 @@ def _validate[M: BaseModel](model: type[M], data: dict[str, Any]) -> M:
             for error in exc.errors(include_input=False, include_url=False)
         )
         raise PermanentError(f"answer does not match {model.__name__}: {problems}") from exc
+
+
+def _whole_characters(data: Any) -> Any:
+    """A copy of ``data`` with U+FFFD for each half of a character, so that every accepted
+    answer can be written as JSON."""
+    if isinstance(data, str):
+        return _SURROGATE.sub("\ufffd", data)
+    if isinstance(data, dict):
+        return {k: _whole_characters(v) for k, v in data.items()}
+    if isinstance(data, list):
+        return [_whole_characters(item) for item in data]
+    return data
 
 
 def normalize_enum_case(data: Any, schema: dict[str, Any]) -> Any:

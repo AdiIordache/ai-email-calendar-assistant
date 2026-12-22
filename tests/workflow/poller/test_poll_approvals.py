@@ -20,7 +20,7 @@ from assistant.domain.models import (
     OutgoingEmail,
 )
 from assistant.ports import TransientError
-from assistant.workflows.poller import MAX_CLARIFICATIONS
+from assistant.workflows.manager_answers import MAX_CLARIFICATIONS
 from tests.workflow.harness import statuses
 from tests.workflow.support import MANAGER, OWN, SENDER, dmarc_pass
 

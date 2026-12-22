@@ -396,6 +396,7 @@ def _quote(text: str) -> str:
 
 
 def require_aware(value: datetime, name: str) -> None:
-    """Reject naive datetimes: converting one would silently use the host's zone."""
+    """Guards ``now`` and ``email_date``, plain arguments of this package: converting a naive one
+    would silently use the host's zone. ``ValueError``; ``pipeline.checks`` has its own."""
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{name} must be timezone-aware")

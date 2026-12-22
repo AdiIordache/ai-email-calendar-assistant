@@ -70,7 +70,7 @@ from assistant.worker.process import (
 from assistant.worker.schedule import ensure_schedule
 from assistant.worker.settings import load_settings
 from assistant.workflows.contracts import POLL_SCHEDULE_ID, POLL_WORKFLOW
-from assistant.workflows.poller import PollOutcome, PollSummary
+from assistant.workflows.poller import PollerActivities, PollOutcome, PollSummary
 from tests.builders import make_settings
 from tests.unit.dashboard.builders import approval, audit_entry
 from tests.workflow.support import ManualClock, World
@@ -411,6 +411,10 @@ async def test_a_stop_lets_the_running_activity_finish(
     assert completed in [event.event_type for event in history.events]  # not cancelled
     await handle.terminate()
     assert made[0]["max_concurrent_activities"] == MAX_CONCURRENT_ACTIVITIES
+    # The same steps as the workers of the other tests, so that none is missing in production.
+    tested = [*world.activities.all(), *PollerActivities(world.deps).all()]
+    registered = [step.__name__ for step in made[0]["activities"]]
+    assert sorted(registered) == sorted(step.__name__ for step in tested)
     events = [json.loads(r.getMessage())["event"] for r in caplog.records]
     assert events == ["worker_started", "worker_stopping", "worker_stopped"]
 

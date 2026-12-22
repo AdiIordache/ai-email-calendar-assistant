@@ -116,6 +116,17 @@ def require_page(operation: str, *, limit: int | None, offset: int = 0) -> None:
         raise PermanentError(f"{operation}: page bounds must be between 0 and 2**63 - 1")
 
 
+def storable_time(moment: datetime, fallback: datetime) -> datetime:
+    """``moment``, or ``fallback`` when a timestamptz cannot hand it back: without a time from
+    Gmail it is the sender's Date header, and a nonsense date there must not cost the message its
+    audit entry."""
+    try:
+        require_aware(moment=moment)
+    except PermanentError:
+        return fallback
+    return moment
+
+
 def as_utc(moment: datetime) -> datetime:
     """The instant in UTC: how both stores hand back the times they keep in columns.
 

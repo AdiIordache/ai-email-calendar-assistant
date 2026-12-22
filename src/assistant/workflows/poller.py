@@ -1,8 +1,9 @@
 """The activities of a poll: list the new messages, route each one, move the cursor.
 
-``workflows.poll_workflow`` decides their order, ``workflows.routing`` what a message is. Each
-may safely run again: a routed message has a finished ledger row, a workflow id exists once, and
-the notices to the manager go through the same ledger as every other mail (docs/workflow.md).
+``workflows.poll_workflow`` decides their order, ``workflows.routing`` what a message is, and
+``workflows.manager_answers`` handles an answer to an approval request. Each may safely run again:
+a routed message has a finished ledger row, a workflow id exists once, and the notices to the
+manager go through the same ledger as every other mail (docs/workflow.md).
 """
 
 from __future__ import annotations
@@ -18,34 +19,23 @@ from pydantic import BaseModel, Field
 from temporalio import activity
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
-from temporalio.service import RPCError, RPCStatusCode
+from temporalio.service import RPCError
 
 from assistant.domain import action_names, ids
-from assistant.domain.approval import (
-    APPROVAL_SUBJECT_START,
-    contains_token,
-    parse_verdict,
-    quotes_subject,
-)
 from assistant.domain.models import (
     NEEDS_REVIEW_LABEL,
     ActionRecord,
     ActionStatus,
     ActionType,
     ApprovalMode,
-    ApprovalRequest,
-    ApprovalStatus,
-    ApprovalVerdict,
     Email,
     LedgerState,
     NewMessages,
     Outcome,
     PrimaryLabel,
-    Signals,
 )
-from assistant.mail.quotes import strip_quoted_reply
 from assistant.mail.signals import compute_signals
-from assistant.pipeline import outgoing, reasons
+from assistant.pipeline import reasons
 from assistant.pipeline.audit import AuditInput, audit_entry
 from assistant.pipeline.trim import trim_email
 from assistant.ports import (
@@ -54,28 +44,23 @@ from assistant.ports import (
     PermanentError,
     TransientError,
 )
-from assistant.workflows.activities import storable_time
+from assistant.store.rules import storable_time
 from assistant.workflows.contracts import (
-    APPROVAL_SIGNAL,
     EMAIL_WORKFLOW,
-    ApprovalDecision,
     EmailWorkflowInput,
 )
+from assistant.workflows.manager_answers import ManagerAnswers
 from assistant.workflows.routing import (
-    ApprovalReply,
-    ApprovalReplyLate,
-    ApprovalReplyRepeated,
-    ApprovalReplyUnclear,
     Ignore,
     IgnoreReason,
     Manager,
     NewEmail,
-    decided_by,
+    RouteKind,
     not_incoming_reason,
     route,
 )
 from assistant.workflows.side_effects import SideEffects
-from assistant.workflows.steps import Steps
+from assistant.workflows.steps import Steps, temporal_error
 
 if TYPE_CHECKING:
     from assistant.workflows.deps import Deps
@@ -84,10 +69,8 @@ logger = logging.getLogger(__name__)
 
 MAX_BATCH = 100  # messages one run routes; the rest waits for the next run
 FIRST_START = "first_start"  # the name of the stored time of the first poll
-MAX_CLARIFICATIONS = 3  # questions to the manager per approval request
 BUG_ATTEMPTS = 5  # attempts at a message that fails with an unexpected exception
 MAX_STOPS = 10  # runs one message may end early, or miss, before it is given up on
-_RECENT_REQUESTS = 100  # how many of the newest approval requests are searched for a token
 
 
 # --------------------------------------------------------------------------- payloads
@@ -99,16 +82,6 @@ class Listed(BaseModel):
     message_ids: list[str]
     cursor: str
     more: bool = False
-
-
-class RouteKind(StrEnum):
-    """What became of one message; each value is also a counter of ``PollSummary``."""
-
-    STARTED = "started"  # a new email: its workflow runs
-    SIGNALLED = "signalled"  # APPROVE or REJECT, handed to the waiting workflow
-    UNCLEAR = "unclear"  # the manager was asked again (or often enough)
-    LATE = "late"  # an answer to a closed request
-    IGNORED = "ignored"
 
 
 class Routed(BaseModel):
@@ -154,6 +127,7 @@ class PollerActivities:
         self._deps = deps
         self._settings = deps.settings
         self._manager = Manager(deps.settings.manager_address, deps.settings.manager_is_inbox)
+        self._answers = ManagerAnswers(deps, self._manager)
         # A bug is not retried for the whole budget: the messages behind this one are waiting.
         self._steps = Steps(deps.settings, deps.jitter, bug_attempts=BUG_ATTEMPTS)
         self._effects = SideEffects(deps.store, deps.gmail)
@@ -307,7 +281,7 @@ class PollerActivities:
             internal_domains=settings.internal_domain_list,
             own_address=settings.gmail_address,
         )
-        request = await self._request_answered_by(email, signals)
+        request = await self._answers.request_answered_by(email, signals)
         result = route(
             email,
             signals,
@@ -324,79 +298,7 @@ class PollerActivities:
                     await self._record_spam(email)
                 return Routed(kind=RouteKind.IGNORED, reason=reason.value)
         assert request is not None  # every other route is about it
-        return await self._act_on_answer(result, request, email)
-
-    async def _act_on_answer(
-        self,
-        answer: ApprovalReply | ApprovalReplyRepeated | ApprovalReplyUnclear | ApprovalReplyLate,
-        request: ApprovalRequest,
-        email: Email,
-    ) -> Routed:
-        """Hand the manager's answer to the waiting run, or say by mail why it had no effect."""
-        match answer:
-            case ApprovalReplyRepeated():
-                return Routed(kind=RouteKind.SIGNALLED)
-            case ApprovalReplyUnclear():
-                await self._clarify(request, email)
-                return Routed(kind=RouteKind.UNCLEAR)
-            case ApprovalReply(verdict=verdict):
-                if await self._signal(request, verdict, email):
-                    return Routed(kind=RouteKind.SIGNALLED)
-            case ApprovalReplyLate():
-                pass
-        # Closed, or its run is over; that run may have acted on this very answer since the
-        # request was read.
-        current = await self._deps.store.get_approval(request.request_id) or request
-        if decided_by(current, email):
-            return Routed(kind=RouteKind.SIGNALLED)
-        await self._tell_late(current, email)
-        return Routed(kind=RouteKind.LATE)
-
-    async def _request_answered_by(self, email: Email, signals: Signals) -> ApprovalRequest | None:
-        """The approval request the message answers: the one of its thread, unless the manager's
-        mail program broke the thread and the mail carries the token of another one."""
-        request = await self._request_of_thread(email)
-        if request is not None and contains_token(email.subject, email.body_text, request.token):
-            return request
-        return await self._request_by_token(email, signals) or request
-
-    async def _request_by_token(self, email: Email, signals: Signals) -> ApprovalRequest | None:
-        """The one request whose token this mail of the manager carries, for a clear verdict
-        only: a forwarded request, or a question about it, is no answer."""
-        store = self._deps.store
-        if not self._manager.wrote(email, signals):
-            return None
-        if parse_verdict(strip_quoted_reply(email.body_text)) is ApprovalVerdict.UNCLEAR:
-            return None
-        for requests in (
-            await store.list_approvals(ApprovalStatus.PENDING),
-            await store.list_approvals(limit=_RECENT_REQUESTS),
-        ):
-            named = [r for r in requests if contains_token(email.subject, email.body_text, r.token)]
-            if len(named) == 1:
-                return named[0]
-            if named:  # which one is meant is a guess
-                return None
-        return None
-
-    async def _request_of_thread(self, email: Email) -> ApprovalRequest | None:
-        """The approval request of the message's thread.
-
-        The thread is stored just after the request was mailed. A reply that arrives in
-        between (the database was down) must not be taken for a new email, so it waits.
-        """
-        store = self._deps.store
-        request = await store.get_approval_by_thread(email.thread_id)
-        if request is not None or not quotes_subject(email.subject, APPROVAL_SUBJECT_START):
-            return request
-        for recent in await store.list_approvals(limit=_RECENT_REQUESTS):
-            if recent.approval_thread_id is None and contains_token(
-                email.subject, email.body_text, recent.token
-            ):
-                if recent.status is ApprovalStatus.PENDING:
-                    raise TransientError("the thread of this approval request is not stored yet")
-                return recent
-        return None
+        return Routed(kind=await self._answers.act_on(result, request, email))
 
     async def _in_notice_thread(self, email: Email) -> bool:
         """Whether the assistant opened this thread with a notification to the manager. A
@@ -418,57 +320,7 @@ class PollerActivities:
         except WorkflowAlreadyStartedError:
             logger.info(json.dumps({"event": "already_handled", "message_id": message_id}))
         except RPCError as error:
-            raise _temporal_error("start_workflow", error) from None
-
-    async def _signal(
-        self, request: ApprovalRequest, verdict: ApprovalVerdict, email: Email
-    ) -> bool:
-        """Hand the verdict to the waiting run; False when that run is over."""
-        decision = ApprovalDecision(
-            request_id=request.request_id,
-            verdict=verdict,
-            reply_message_id=email.message_id,
-            received_at=email.date,
-        )
-        handle = activity.client().get_workflow_handle(request.workflow_id)
-        try:
-            await handle.signal(APPROVAL_SIGNAL, decision)
-        except RPCError as error:
-            if error.status is RPCStatusCode.NOT_FOUND:
-                return False
-            raise _temporal_error("signal_workflow", error) from None
-        return True
-
-    # ----------------------------------------------------------------- mail to the manager
-
-    async def _clarify(self, request: ApprovalRequest, reply: Email) -> None:
-        """Ask the manager again, at most ``MAX_CLARIFICATIONS`` times per request."""
-        number = await self._clarification_number(request, reply)
-        if number is None:
-            return
-        mail = outgoing.clarification_mail(request, reply, number, settings=self._settings)
-        action = action_names.approval_clarification(number, request.request_id)
-        await self._effects.send(request.message_id, action, mail)
-
-    async def _clarification_number(self, request: ApprovalRequest, reply: Email) -> int | None:
-        """Which question this reply gets: the one it already has, else the next free one,
-        else None. Each number is a ledger row holding the reply it belongs to."""
-        store = self._deps.store
-        for number in range(1, MAX_CLARIFICATIONS + 1):
-            action = action_names.approval_clarification_for(request.request_id, number)
-            key = ids.ledger_key(request.message_id, action)
-            await store.ledger_begin(key, "clarification")
-            await store.ledger_complete(key, {"reply": reply.message_id})  # the first one stays
-            taken = await store.ledger_get(key)
-            if taken is not None and taken.result == {"reply": reply.message_id}:
-                return number
-        return None
-
-    async def _tell_late(self, request: ApprovalRequest, reply: Email) -> None:
-        """One notice per request, however many answers follow."""
-        mail = outgoing.late_answer_mail(request, reply, settings=self._settings)
-        action = action_names.approval_late(request.request_id)
-        await self._effects.send(request.message_id, action, mail)
+            raise temporal_error("start_workflow", error) from None
 
     # ----------------------------------------------------------------- bookkeeping
 
@@ -529,8 +381,3 @@ class PollerActivities:
 
 def _route_key(message_id: str) -> str:
     return ids.ledger_key(message_id, action_names.ROUTE)
-
-
-def _temporal_error(operation: str, error: RPCError) -> TransientError:
-    """Only the status goes on: the message of the error may quote anything."""
-    return TransientError(f"Temporal {operation} failed: {error.status.name}")

@@ -260,7 +260,7 @@ def test_every_activity_is_registered_with_the_worker() -> None:
     activities = World().activities
     defined = {
         name
-        for name in vars(type(activities))
+        for name in dir(activities)
         if hasattr(getattr(activities, name), "__temporal_activity_definition")
     }
 

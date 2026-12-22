@@ -38,7 +38,7 @@ from assistant.ports import (
 from tests.unit.llm import sdk_fakes as f
 from tests.unit.llm.builders import make_email, make_signals
 
-API_KEY = "qa-test-key-0123456789abcdef"  # fake key; the transport is mocked
+API_KEY = "test-key-0123456789abcdef"  # fake key; the transport is mocked
 SECRET_BODY = "QA-SECRET-EMAIL-TEXT the board meets on Tuesday"
 CLASSIFICATION = {
     "primary_label": "TASK",
@@ -341,7 +341,7 @@ async def test_other_retryable_statuses_stay_plain_transient(name: str, status: 
 
 
 NEEDS_A_PERSON = [
-    (401, "authentication_error", "invalid_api_key", "Incorrect API key provided: qa-t****cdef"),
+    (401, "authentication_error", "invalid_api_key", "Incorrect API key provided: test****cdef"),
     (402, "billing_error", "billing_error", "Your credit balance is too low."),
     (403, "permission_error", None, "Country, region, or territory not supported"),
     (404, "not_found_error", "DeploymentNotFound", "The API deployment does not exist."),
@@ -363,7 +363,7 @@ async def test_endpoint_problems_that_need_a_person(
     assert text.startswith(("anthropic:", "openai:", "azure_openai:"))
     assert str(status) in text
     assert message not in text  # the kind of problem only, not the provider's wording
-    assert "qa-t" not in text
+    assert "test****" not in text
 
 
 @pytest.mark.parametrize(

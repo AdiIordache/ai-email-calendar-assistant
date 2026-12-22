@@ -26,11 +26,10 @@ from assistant.resilience.rules import BreakerPolicy
 from assistant.store.breakers import PostgresBreakerStore
 from assistant.store.postgres import Pool, PostgresStore
 from assistant.workflows import deps as deps_module
-from assistant.workflows.activities import Activities
 from assistant.workflows.deps import build_deps
 from tests.builders import make_classification, make_settings
 from tests.workflow.harness import Run, statuses
-from tests.workflow.support import SENDER, ObservedPostgresStore, RoleLLM
+from tests.workflow.support import SENDER, EmailActivities, ObservedPostgresStore, RoleLLM
 from tests.workflow.test_deps import COMPLETE
 from tests.workflow.test_workflow_approval import meeting_run
 
@@ -56,7 +55,7 @@ async def _guarded_run(temporal: WorkflowEnvironment, pool: Pool) -> Run:
         calendar=GuardedCalendar(world.calendar, breaker("calendar")),
         llm=GuardedLLM(world.llm, breaker("llm")),
     )
-    world.activities = Activities(world.deps)
+    world.activities = EmailActivities(world.deps)
     return run
 
 

@@ -29,6 +29,7 @@ from assistant.ports import LLMClient, Store
 from assistant.store.memory import MemoryStore
 from assistant.store.postgres import PostgresStore
 from assistant.workflows.activities import Activities
+from assistant.workflows.approval_steps import ApprovalActivities
 from assistant.workflows.deps import Deps
 from tests.builders import RECEIVED_AT, answer, make_email, make_settings
 
@@ -177,6 +178,20 @@ class RoleLLM(LLMClient):
         return response.model_copy(update={"usage": usage})
 
 
+class EmailActivities(Activities, ApprovalActivities):
+    """Every step of the email workflow on one object, for the tests; the worker registers the
+    two classes one after the other."""
+
+    def __init__(self, deps: Deps) -> None:
+        Activities.__init__(self, deps)
+        ApprovalActivities.__init__(self, deps)
+
+    def all(self) -> list[Callable[..., Any]]:
+        """In the order of a run, where the audit entry is last."""
+        *before, audit = Activities.all(self)
+        return [*before, *ApprovalActivities.all(self), audit]
+
+
 class World:
     """One set of fakes and the activities built on them."""
 
@@ -205,7 +220,7 @@ class World:
             clock=self.clock,
             jitter=lambda: 0.0,
         )
-        self.activities = Activities(self.deps)
+        self.activities = EmailActivities(self.deps)
 
     def deliver(self, **overrides: Any) -> Email:
         email = make_email(**({"headers": dmarc_pass()} | overrides))

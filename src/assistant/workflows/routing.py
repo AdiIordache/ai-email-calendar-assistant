@@ -117,6 +117,16 @@ type Route = (
 )
 
 
+class RouteKind(StrEnum):
+    """What became of one message; each value is also a counter of ``poller.PollSummary``."""
+
+    STARTED = "started"  # a new email: its workflow runs
+    SIGNALLED = "signalled"  # APPROVE or REJECT, handed to the waiting workflow
+    UNCLEAR = "unclear"  # the manager was asked again (or often enough)
+    LATE = "late"  # an answer to a closed request
+    IGNORED = "ignored"
+
+
 def route(
     email: Email,
     signals: Signals,

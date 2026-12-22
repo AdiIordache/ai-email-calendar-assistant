@@ -37,11 +37,6 @@ _SECRET_NAME = re.compile(r"(?i)(?:api_?key|secret|password|_token)$")
 # one .env.example publishes, would blank "assistant" or "manager" in every line.
 _SHORTEST_HIDDEN = 8
 _PUBLISHED = frozenset({"assistant", "temporal"})
-# What to tell a person about the variables that ``weak_secrets`` names.
-WEAK_VALUE_HINT = (
-    "shorter than 8 characters or the template's own password, so log lines cannot hide it "
-    "everywhere; use a longer one outside local use"
-)
 # Names under which no event may carry a value: mail content and people.
 _PRIVATE_NAMES = frozenset(
     {"subject", "body", "body_text", "draft", "draft_body", "draft_subject", "summary"}

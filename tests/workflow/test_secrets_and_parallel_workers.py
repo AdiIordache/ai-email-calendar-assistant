@@ -27,12 +27,11 @@ from assistant.resilience.guarded import GuardedLLM
 from assistant.resilience.rules import BreakerPolicy
 from assistant.store.breakers import MemoryBreakerStore
 from assistant.store.memory import MemoryStore
-from assistant.workflows.activities import Activities
 from assistant.workflows.email_workflow import EmailWorkflow
 from tests.builders import make_classification, make_draft, make_meeting, proposed
 
 from .harness import Run, new_run
-from .support import MANAGER, SENDER, RoleLLM, World
+from .support import MANAGER, SENDER, EmailActivities, RoleLLM, World
 from .test_workflow_approval import SLOT, meeting_run
 
 pytestmark = [pytest.mark.workflow, pytest.mark.asyncio(loop_scope="session")]
@@ -115,7 +114,7 @@ async def test_an_open_circuit_names_its_reason_and_no_provider_text(
         with pytest.raises(TransientError):
             await breaker.call(fails)
     world.deps = replace(world.deps, llm=GuardedLLM(world.llm, breaker))
-    world.activities = Activities(world.deps)
+    world.activities = EmailActivities(world.deps)
 
     entry = await run.handled()
 
@@ -152,7 +151,7 @@ async def test_two_workers_share_twelve_messages_without_a_duplicate(
         client,
         task_queue=first.task_queue,
         workflows=[EmailWorkflow],
-        activities=Activities(first.world.deps).all(),
+        activities=EmailActivities(first.world.deps).all(),
         max_cached_workflows=0,
     )
 

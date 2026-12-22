@@ -12,6 +12,11 @@ from assistant.ports import PermanentError
 
 _MAX_POLL_INTERVAL_SECONDS = 24 * 3600
 _MAX_APPROVAL_HOURS = 365 * 24
+# What to tell a person about the variables that ``logging_setup.weak_secrets`` names.
+WEAK_VALUE_HINT = (
+    "shorter than 8 characters or the template's own password, so log lines cannot hide it "
+    "everywhere; use a longer one outside local use"
+)
 
 
 def load_settings() -> Settings:
