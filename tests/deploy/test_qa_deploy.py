@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.deploy.conftest import GCP, Run, Stub
+from tests.deploy.conftest import GCP, ROOT, Run, Stub
 from tests.deploy.test_deploy_script import COMPLETE, GCLOUD, Calls, Script, calls, script
 from tests.deploy.test_terraform import _blocks
 
@@ -206,3 +206,37 @@ def test_no_test_can_reach_an_installed_cloud_tool(
     result = run("bash", "-c", tool)
     assert result.returncode != 0
     assert "reached" not in result.stdout
+
+
+# ------------------------------------------------------------------ make up says what failed
+
+GCPLOGS_ERROR = (
+    "Error response from daemon: failed to create task for container: failed to initialize "
+    "logging driver: unable to connect or authenticate with Google Cloud Logging"
+)
+
+
+@pytest.mark.parametrize(
+    ("output", "names_env"),
+    [
+        (GCPLOGS_ERROR, False),
+        ("FAILED   configuration: LLM_MODEL is empty", True),
+    ],
+)
+def test_make_up_blames_the_env_file_only_for_a_wrong_configuration(
+    run: Run, stub: Stub, scratch: Path, output: str, names_env: bool
+) -> None:
+    stub("docker", f"case \"$*\" in *' run '*) echo '{output}'; exit 1 ;; esac")
+    (scratch / ".env").touch()
+    result = run("make", "-f", ROOT / "Makefile", "up", cwd=scratch)
+    assert result.returncode != 0
+    assert output in result.stdout
+    assert ("Correct .env" in result.stdout) is names_env
+    assert "No service was started or changed" in result.stdout
+
+
+def test_the_readme_names_the_default_network_and_how_to_delete_it() -> None:
+    text = " ".join((GCP / "README.md").read_text(encoding="utf-8").split())
+    security = text.split("## Security")[1].split("## Logs")[0]
+    assert "gcloud compute networks delete default --project=<id>" in security
+    assert "gcloud compute firewall-rules delete default-allow-" in security

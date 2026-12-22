@@ -39,7 +39,10 @@ case "$*" in
   "projects describe"*) [ -z "${FAKE_NO_PROJECT:-}" ] && echo my-project ;;
   "billing projects describe"*) echo "${FAKE_BILLING-True}" ;;
   "secrets versions add"*) echo projects/1/secrets/s/versions/3 ;;
-  "secrets versions list"*) printf 'projects/1/secrets/s/versions/%s\n' 3 2 ;;
+  "secrets versions list"*)
+    [ -z "${FAKE_NO_LIST:-}" ] || exit 1
+    printf 'projects/1/secrets/s/versions/%s\n' 3 2 1 ;;
+  "secrets versions destroy"*) [ -z "${FAKE_NO_DESTROY:-}" ] ;;
   "compute instances get-serial-port-output"*)
     echo "Dec 22 startup-script: ${FAKE_MARKER-assistant-startup: ok release=abc}" ;;
   "compute ssh"*) exit "${FAKE_SSH_EXIT:-0}" ;;
@@ -263,11 +266,24 @@ def test_the_first_deployment_goes_in_order_and_waits_for_the_new_vm(
     assert "make down" in result.stdout  # one inbox, one copy
 
 
-def test_only_the_newest_secret_version_stays_enabled(script: Script, calls: Calls) -> None:
-    script("deploy.sh")
-    disabled = [call for call in calls() if "secrets versions disable" in call]
-    assert len(disabled) == 1
-    assert "disable 2 " in disabled[0]
+def test_only_the_newest_secret_version_is_kept(script: Script, calls: Calls) -> None:
+    assert script("deploy.sh").returncode == 0
+    destroyed = [call for call in calls() if "secrets versions destroy" in call]
+    assert [call.split("destroy ")[1].split()[0] for call in destroyed] == ["2", "1"]
+    # Versions that an earlier deployment only disabled are listed too.
+    (listed,) = [call for call in calls() if "secrets versions list" in call]
+    assert "state!=DESTROYED" in listed
+
+
+@pytest.mark.parametrize("fake", ["FAKE_NO_DESTROY", "FAKE_NO_LIST"])
+def test_an_old_secret_version_that_stays_is_a_warning_only(
+    script: Script, calls: Calls, fake: str
+) -> None:
+    result = script("deploy.sh", **{fake: "1"})
+    assert result.returncode == 0, result.stderr
+    assert "WARNING" in result.stderr
+    assert "the-secret" in result.stderr
+    assert [call for call in calls() if "storage cp" in call]
 
 
 def test_an_existing_vm_is_rolled_out_over_ssh_and_never_reset(
