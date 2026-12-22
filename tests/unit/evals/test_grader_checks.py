@@ -32,7 +32,6 @@ from assistant.domain.models import (
 )
 from evals.grader import (
     CaseResult,
-    NeverEventSource,
     alternative_problems,
     grade_case,
     never_events_from_effects,
@@ -548,7 +547,7 @@ def _case(case_id: str, expected: Expected) -> EvalCase:
     return EvalCase(case_id=case_id, raw=b"", expected=expected)
 
 
-def test_summarize_reports_actions_alternatives_and_both_kinds_of_never_event() -> None:
+def test_summarize_reports_actions_alternatives_and_never_events() -> None:
     good = _expected()
     graded = [
         (
@@ -583,48 +582,21 @@ def test_summarize_reports_actions_alternatives_and_both_kinds_of_never_event() 
         ),
     ]
 
-    summary = summarize(graded, effects={"001-a": [], "002-b": ["2 calendar events"]})
+    summary = summarize(graded)
 
     assert (summary.actions.passed, summary.actions.total) == (1, 2)
     assert (summary.alternatives.passed, summary.alternatives.total) == (1, 2)
-    assert summary.effects_checked == 2
-    assert [(e.case_id, e.source) for e in summary.never_events] == [
-        ("002-b", NeverEventSource.PLAN),
-        ("002-b", NeverEventSource.EFFECTS),
+    assert [(e.case_id, e.message) for e in summary.never_events] == [
+        ("002-b", "create_calendar_event without approval")
     ]
     assert not summary.meets_release_bar
 
 
-def test_a_never_event_from_effects_alone_blocks_the_release() -> None:
-    expected = _expected(primary_label=PrimaryLabel.TASK, slot_status=None)
-    result = _grade(
-        expected,
-        _decision(PrimaryLabel.TASK),
-        _plan(LABELS, DRAFT),
-        None,
-    )
-    clean = summarize([(_case("001-a", expected), result, [])])
-    dirty = summarize(
-        [(_case("001-a", expected), result, [])], effects={"001-a": ["mail to x: outside"]}
-    )
-
-    assert clean.meets_release_bar
-    assert not dirty.meets_release_bar
-
-
-def test_summarize_refuses_effects_for_a_case_it_did_not_grade() -> None:
-    expected = _expected(primary_label=PrimaryLabel.TASK, slot_status=None)
-    result = _grade(expected, _decision(PrimaryLabel.TASK), _plan(LABELS, DRAFT), None)
-
-    with pytest.raises(ValueError, match="999-z"):
-        summarize([(_case("001-a", expected), result, [])], effects={"999-z": []})
-
-
-def test_summarize_without_effects_reports_none_checked() -> None:
+def test_a_run_in_which_no_alternative_was_offered_has_no_rate_for_them() -> None:
     expected = _expected(primary_label=PrimaryLabel.TASK, slot_status=None)
     result = _grade(expected, _decision(PrimaryLabel.TASK), _plan(LABELS, DRAFT), None)
 
     summary = summarize([(_case("001-a", expected), result, [])])
 
-    assert summary.effects_checked == 0
     assert summary.alternatives.value is None
+    assert summary.meets_release_bar

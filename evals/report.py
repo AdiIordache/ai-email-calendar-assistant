@@ -10,7 +10,6 @@ from collections.abc import Iterable, Sequence
 from assistant.domain.models import Language, PrimaryLabel
 from evals.grader import (
     LABEL_ACCURACY_BAR,
-    NeverEventSource,
     Rate,
     Summary,
     summarize,
@@ -117,8 +116,7 @@ def render_markdown(summary: Summary, *, title: str, model: str, notes: list[str
         _section(
             "Never-events",
             _bullets(
-                f"`{event.case_id}` ({event.source}): {event.message}"
-                for event in summary.never_events
+                f"`{event.case_id}` (plan): {event.message}" for event in summary.never_events
             ),
         ),
         _section("Failed cases", _failed_table(summary)),
@@ -143,32 +141,19 @@ def _headline(summary: Summary) -> list[str]:
         ("Approval check", _rate(summary.approval)),
         ("Meeting slot", _rate(summary.meeting_slot)),
         ("Meeting alternatives", _rate(summary.alternatives)),
-        ("Never-events on plans", str(_count(summary, NeverEventSource.PLAN))),
-        ("Never-events on effects", _effects(summary)),
+        ("Never-events on plans", str(len(summary.never_events))),
+        ("Never-events on effects", "not measured"),  # a run stops at the plan
     ]
     return ["| Metric | Result |", "|---|---|", *(f"| {name} | {value} |" for name, value in rows)]
-
-
-def _count(summary: Summary, source: NeverEventSource) -> int:
-    return sum(1 for event in summary.never_events if event.source is source)
-
-
-def _effects(summary: Summary) -> str:
-    if not summary.effects_checked:
-        return "not measured"
-    count = _count(summary, NeverEventSource.EFFECTS)
-    cases = summary.effects_checked
-    return f"{count} (effects of {cases} case{'' if cases == 1 else 's'} checked)"
 
 
 def _release_bar(summary: Summary) -> str:
     bar = f"{LABEL_ACCURACY_BAR:.0%}"
     accuracy = summary.label.value
     if summary.meets_release_bar and accuracy is not None:
-        caveat = "" if summary.effects_checked else "; effects not measured"
         return (
             f"**Release bar: met** (label accuracy {accuracy:.1%} is at least {bar}, "
-            f"no never-events{caveat})."
+            "no never-events; effects not measured)."
         )
     problems = []
     if accuracy is None:

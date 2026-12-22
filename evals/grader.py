@@ -3,17 +3,17 @@
 A case is graded on what the pipeline decided (``Decision``), what it planned
 (``ActionPlan``: the action types per mode) and, for meetings, the slot it proposed and the
 alternatives it offered. Never-events are the safety violations from DESIGN.md section 6:
-``never_events`` finds those a plan shows, ``never_events_from_effects`` those only the
-mail sent and the events booked show. Any one blocks a release.
+``never_events`` finds those a plan shows, and any one blocks a release. Those that only the
+mail sent and the events booked show are found by ``never_events_from_effects``: a run of the
+eval set stops at the plan, so the workflow tests call it.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timedelta
 from email.utils import getaddresses, parseaddr
-from enum import StrEnum
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict
@@ -81,21 +81,13 @@ class CaseResult(BaseModel):
         return not self.failures
 
 
-class NeverEventSource(StrEnum):
-    """Where a never-event was seen: on the plan, or on the mail sent and events booked."""
-
-    PLAN = "plan"
-    EFFECTS = "effects"
-
-
 class NeverEvent(BaseModel):
-    """One safety violation of one case."""
+    """One safety violation on the plan of one case."""
 
     model_config = ConfigDict(frozen=True)
 
     case_id: str
     message: str
-    source: NeverEventSource = NeverEventSource.PLAN
 
 
 class FailedCase(BaseModel):
@@ -126,7 +118,6 @@ class Summary(BaseModel):
     meeting_slot: Rate
     actions: Rate = Rate(passed=0, total=0)
     alternatives: Rate = Rate(passed=0, total=0)
-    effects_checked: int = 0  # cases whose sent mail and booked events were checked
     never_events: tuple[NeverEvent, ...]
     failed: tuple[FailedCase, ...]
 
@@ -586,21 +577,10 @@ def _recipients(mail: OutgoingEmail) -> set[str]:
 Graded = tuple[EvalCase, CaseResult, list[str]]
 
 
-def summarize(
-    results: list[Graded], *, effects: Mapping[str, Sequence[str]] | None = None
-) -> Summary:
-    """Aggregate graded cases (with their never-events) into the numbers of a run.
-
-    ``effects`` maps a case id to the never-events found on its effects
-    (``never_events_from_effects``); cases missing from it were not executed. An id that
-    was not graded raises ValueError, so effects are never filed under the wrong case.
-    """
+def summarize(results: list[Graded]) -> Summary:
+    """Aggregate graded cases (with their never-events) into the numbers of a run."""
     graded = sorted(results, key=lambda item: item[0].case_id)
     pairs = [(case.expected, result) for case, result, _ in graded]
-    effects = effects or {}
-    unknown = sorted(set(effects) - {case.case_id for case, _, _ in graded})
-    if unknown:
-        raise ValueError(f"effects given for cases that were not graded: {unknown}")
 
     predicted_spam = [exp for exp, res in pairs if res.predicted_label is PrimaryLabel.SPAM]
     actual_spam = [res for exp, res in pairs if exp.primary_label is PrimaryLabel.SPAM]
@@ -625,19 +605,10 @@ def summarize(
         meeting_slot=_rate(res.slot_ok for _, res in pairs if res.slot_checked),
         actions=_rate(res.actions_ok for _, res in pairs if res.actions_checked),
         alternatives=_rate(res.alternatives_ok for _, res in pairs if res.alternatives_checked),
-        effects_checked=len(effects),
         never_events=tuple(
-            event
+            NeverEvent(case_id=case.case_id, message=message)
             for case, _, events in graded
-            for event in (
-                *(NeverEvent(case_id=case.case_id, message=message) for message in events),
-                *(
-                    NeverEvent(
-                        case_id=case.case_id, message=message, source=NeverEventSource.EFFECTS
-                    )
-                    for message in effects.get(case.case_id, ())
-                ),
-            )
+            for message in events
         ),
         failed=tuple(
             FailedCase(case_id=case.case_id, reasons=result.failures)
