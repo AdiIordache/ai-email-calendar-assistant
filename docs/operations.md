@@ -195,7 +195,9 @@ The figures cover at most the latest 500 emails and 500 approval requests. When 
 more, the report says so.
 
 In "Connections", `closed` means that calls go through. `open` comes with the reason and the time of
-the next try: "A circuit is open", below.
+the next try: "A circuit is open", below. The database holds no time of the last poll, so the report
+cannot show that the polls stopped: look for `poll_completed` in the log, at the schedule `poll-inbox` in
+the Temporal UI, or run `make stack-check`.
 
 Under an email that failed or needs review, the line `reason` gives the error and why something was
 held back, cut to the width of a terminal; `--json` has up to 300 characters of it.
@@ -244,8 +246,9 @@ subject. "Current Details" shows sender, subject, label, the model's summary, ea
 only with approval) and its status, the approval, the outcome with the error or why something was held
 back, and the model calls with tokens and time. A worker must be running: the UI asks it for the card,
 also for a finished run. Text from the email is cleaned: secrets and approval tokens are hidden, web
-addresses are replaced by `[link]`, invisible characters are removed, long text is cut, and markdown or
-HTML in it does nothing. The email's body and the draft are not on the card, but they are in the event
+addresses are replaced by `[link]` (with a scheme, with `www.`, or a host with a path; one with a port and
+no scheme, `example.com:8080/pay`, stays as plain text that nobody can click), invisible characters are
+removed, long text is cut, and markdown or HTML in it does nothing. The email's body and the draft are not on the card, but they are in the event
 history. In the timeline, repeated steps carry a title, such as `change_labels • archive`.
 
 **A namespace without the attributes** (Temporal Cloud, a server of your own). `make up` creates them.
