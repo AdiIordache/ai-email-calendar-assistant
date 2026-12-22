@@ -44,12 +44,15 @@ async def test_a_crash_does_not_replace_the_entry_of_spam_the_assistant_moved(
     inbox = await started_inbox(
         temporal, llm=LabelLLM({"X": make_classification(primary_label="SPAM")})
     )
+    cursor = await inbox.store.get_cursor()
     message_id = inbox.deliver(subject="[X] offer")
     async with inbox.worker():
         await inbox.poll()
         entry = await inbox.finished(message_id)
         del inbox.store._ledger[f"{message_id}:route"]  # type: ignore[attr-defined]
-        await inbox.world.env.run(inbox.poller.route_message, message_id)
+        inbox.store._cursor = cursor  # type: ignore[attr-defined]
+        again = await inbox.poll()
 
+    assert again.ignored_reasons == {"filed_as_spam": 1}
     assert entry.labels == [PrimaryLabel.SPAM]
     assert await inbox.store.get_audit(message_id) == entry

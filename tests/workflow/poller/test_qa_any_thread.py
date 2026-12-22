@@ -100,8 +100,24 @@ async def test_one_proof_is_not_enough(
         summary = await inbox.poll()
         assert (await inbox.request()).status is ApprovalStatus.PENDING
 
-    assert summary.signalled == 0
+    assert (summary.signalled, summary.started) == (0, 1)  # somebody sees it, nothing obeys it
     assert inbox.world.calendar.created == []
+
+
+async def test_a_verdict_that_names_two_requests_is_not_guessed(
+    temporal: WorkflowEnvironment,
+) -> None:
+    async with asked_inbox(temporal) as (inbox, _):
+        second = inbox.deliver()
+        await inbox.poll()
+        await inbox.handled(second, Outcome.AWAITING_APPROVAL)
+        tokens = [f"> Ref: {r.token}" for r in await inbox.store.list_approvals()]
+        await new_thread(inbox, "\n".join(["APPROVE", *tokens]), subject="Re: your requests")
+        summary = await inbox.poll()
+        states = {r.status for r in await inbox.store.list_approvals()}
+
+    assert summary.signalled == 0
+    assert states == {ApprovalStatus.PENDING}
 
 
 async def test_outside_mail_is_no_approval_when_the_manager_is_the_inbox(
