@@ -68,7 +68,11 @@ def build_gmail_service(settings: Settings) -> Any:
 
 
 def build_calendar_service(settings: Settings) -> Any:
-    """The Calendar v3 discovery client. Uses the discovery document bundled with the library."""
+    """The Calendar v3 discovery client. Uses the discovery document bundled with the library.
+
+    The library's own transport is enough here, although it may repeat an insert whose
+    connection dropped: the event carries its own id, so Google answers the repeat with 409.
+    """
     return build("calendar", "v3", credentials=build_credentials(settings), cache_discovery=False)
 
 
@@ -133,9 +137,9 @@ def main(*, settings: Settings | None = None, flow_factory: FlowFactory | None =
         }
     }
     flow = flow_factory(client_config, list(SCOPES))
-    # access_type=offline asks for a refresh token; prompt=consent makes Google issue a new
-    # one even when this client was authorised before.
     try:
+        # access_type=offline asks for a refresh token; prompt=consent makes Google issue a
+        # new one even when this client was authorised before.
         credentials = flow.run_local_server(port=0, access_type="offline", prompt="consent")
     except Exception as exc:  # the OAuth library raises many unrelated error classes here
         # The error text can carry the authorisation response, so only its class is shown.

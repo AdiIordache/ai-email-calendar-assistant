@@ -25,7 +25,7 @@ from typing import Any, Final
 
 from google.auth.exceptions import RefreshError, TransportError
 from googleapiclient.errors import HttpError
-from httplib2.error import ServerNotFoundError  # type: ignore[import-untyped]
+from httplib2.error import ServerNotFoundError  # type: ignore[import-untyped]  # no type hints
 
 from assistant.domain.models import SYS_SENT, Email, NewMessages, OutgoingEmail, SentMessage
 from assistant.google.transport import RequestNotRepeated
@@ -48,7 +48,7 @@ _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 # find_sent without a usable thread: how far back and how many SENT messages it reads.
 _FIND_SENT_WINDOW: Final = timedelta(days=3)
 _FIND_SENT_MAX: Final = 100
-_FIND_SENT_PAGE: Final = 50
+_FIND_SENT_PAGE: Final = 50  # messages per listing: each one costs a read of its own
 _MAX_PAGE_SIZE: Final = 500  # Gmail's limit for maxResults
 FULL_SYNC_MAX: Final = 2000  # messages one full sync lists; older ones are left out
 # Error reasons (error.errors[].reason or error.details[].reason) as the public Gmail API
@@ -462,8 +462,7 @@ class GmailAdapter(GmailPort):
         self._user_id = user_id
         self._full_sync_max = full_sync_max
         self._clock = clock or _utc_now
-        # One request at a time, in call order: held from before a request starts until its
-        # worker thread has finished, also when the caller was cancelled meanwhile.
+        # Held while a request runs, also after its caller was cancelled (see _execute).
         self._lock = asyncio.Lock()
         self._label_cache: dict[str, str] | None = None  # case-folded name -> label id
 

@@ -53,7 +53,11 @@ MAX_UNION_PROPERTIES = 16
 
 
 def strict_json_schema(model: type[BaseModel]) -> dict[str, Any]:
-    """The strict-mode JSON schema for ``model``; PermanentError if the subset cannot express it."""
+    """The strict-mode JSON schema for ``model``; PermanentError if the subset cannot express it.
+
+    Descriptions are kept, and Pydantic takes them from docstrings: the docstring of ``model``,
+    or of a model or enum it uses, is text the language model reads.
+    """
     raw = model.model_json_schema(mode="validation")
     converter = _Converter(raw.get("$defs", {}))
     schema = converter.convert(raw, path=model.__name__, depth=1, seen=())
@@ -65,6 +69,8 @@ def strict_json_schema(model: type[BaseModel]) -> dict[str, Any]:
 
 
 class _Converter:
+    """Converts one Pydantic schema, counting its properties and union types on the way."""
+
     def __init__(self, defs: dict[str, Any]) -> None:
         self._defs = defs
         self.properties = 0

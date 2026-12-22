@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Final
 
+# Neither library ships type information, so their classes are Any to mypy (the ignores below).
 import google_auth_httplib2  # type: ignore[import-untyped]
 import httplib2  # type: ignore[import-untyped]
 
@@ -26,7 +27,11 @@ class RequestNotRepeated(httplib2.HttpLib2Error):  # type: ignore[misc]
 
 
 class NoRepeatWriteHttp(httplib2.Http):  # type: ignore[misc]
-    """``httplib2.Http`` that never repeats a request other than GET or HEAD by itself."""
+    """``httplib2.Http`` that never repeats a request other than GET or HEAD by itself.
+
+    httplib2 has no setting for this, so the class overrides its private ``_conn_request``,
+    the method that holds the retry loop: check it when httplib2 is upgraded.
+    """
 
     def _conn_request(
         self, conn: Any, request_uri: str, method: str, body: Any, headers: Any

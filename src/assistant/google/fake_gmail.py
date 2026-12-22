@@ -56,7 +56,7 @@ _PORT_METHODS: Final = frozenset(
 )
 _DRAFT: Final = "DRAFT"
 _UNREAD: Final = "UNREAD"
-# The adapter's find_sent bounds when the key is not in the given thread.
+# The same bounds as the adapter's find_sent when the key is not in the given thread.
 _FIND_SENT_WINDOW: Final = timedelta(days=3)
 _FIND_SENT_MAX: Final = 100
 # Reply and forward prefixes Gmail ignores when it compares subjects (English, German,
@@ -236,6 +236,7 @@ class FakeGmail(GmailPort):
     async def send(self, mail: OutgoingEmail) -> SentMessage:
         self._raise_injected("send")
         compose_message(mail)  # the real adapter's guards
+        # Gmail would send it again. Here it fails the test: preventing it is the ledger's job.
         if any(earlier.message_id == mail.message_id for earlier in self.sent):
             raise AssertionError(f"duplicate send of idempotency key {mail.message_id}")
         if mail.thread_id and mail.thread_id not in self._thread_ids():
@@ -274,7 +275,7 @@ class FakeGmail(GmailPort):
             for stored in newest_first:
                 if stored.email.thread_id == thread_id and _is_sent_with_key(stored, wanted):
                     return _sent_message(stored)
-        # Like the adapter: then the newest sent mail, at most 100, back to three days.
+        # Like the adapter: then the newest sent mail, within the same bounds.
         oldest = self._clock() - _FIND_SENT_WINDOW
         sent = [stored for stored in newest_first if SYS_SENT in stored.labels]
         for stored in sent[:_FIND_SENT_MAX]:
