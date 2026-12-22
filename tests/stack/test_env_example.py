@@ -13,7 +13,7 @@ ROOT = Path(__file__).parents[2]
 TEMPLATE = ROOT / ".env.example"
 COMPOSE = ROOT / "docker-compose.yml"
 # Read by the cloud deployment (deploy/gcp), not by the application or the compose file.
-CLOUD = {"GCP_PROJECT_ID", "GCP_REGION", "GCP_ZONE"}
+CLOUD = {"GCP_PROJECT_ID", "GCP_REGION", "GCP_ZONE", "GCP_MACHINE_TYPE", "ALERT_EMAIL"}
 # A setting that compose fixes for its containers is listed commented out: "# NAME=value".
 _LINE = re.compile(r"^(?P<comment># ?)?(?P<name>[A-Z][A-Z0-9_]*)=(?P<value>.*)$", re.MULTILINE)
 

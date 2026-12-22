@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -71,7 +72,7 @@ def test_the_release_bucket_is_private() -> None:
 def test_no_secret_value_goes_through_terraform() -> None:
     text = _terraform()
     assert "google_secret_manager_secret_version" not in text
-    assert ".env" not in text
+    assert re.findall(r"file\w*\((.*?)\)", text) == ['"${path.module}/startup.sh"']
     assert not re.search(r"(?i)password|api_key|refresh_token|client_secret", text)
 
 
@@ -87,7 +88,9 @@ def test_the_override_only_changes_where_the_logs_go() -> None:
     text = OVERRIDE.read_text(encoding="utf-8")
     assert "ports:" not in text
     base = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    services = re.findall(r"(?m)^  ([\w-]+):$", base.split("\nservices:\n")[1].split("\nvolumes:")[0])
+    services = re.findall(
+        r"(?m)^  ([\w-]+):$", base.split("\nservices:\n")[1].split("\nvolumes:")[0]
+    )
     assert len(services) == 8
     assert re.findall(r"(?m)^  ([\w-]+):", text.split("\nservices:\n")[1]) == services
 
@@ -104,9 +107,10 @@ def test_compose_accepts_the_override(run: Run, scratch: Path) -> None:
     result = run("docker", "compose", "-f", "docker-compose.yml", "-f", OVERRIDE.name,
                  "config", cwd=project, env={"HOME": os.environ["HOME"]})  # fmt: skip
     assert result.returncode == 0, result.stderr
-    assert result.stdout.count("driver: gcplogs") == 8
-    assert "json-file" not in result.stdout
-    assert "max-size" not in result.stdout
+    merged = result.stdout.split("\nx-")[0]  # the anchors are printed too, as written
+    assert len(re.findall(r"    logging:\n      driver: gcplogs\n", merged)) == 8
+    assert "json-file" not in merged
+    assert "max-size" not in merged
     assert set(re.findall(r"host_ip: (.*)", result.stdout)) == {"127.0.0.1"}
 
 
@@ -139,7 +143,10 @@ def test_the_terraform_code_is_valid(run: Run, scratch: Path) -> None:
     """Downloads the provider once, into a cache inside the repository."""
     cache = ROOT / ".pytest_cache" / "terraform-plugins"
     cache.mkdir(parents=True, exist_ok=True)
-    env = {"TF_DATA_DIR": str(scratch / "tf"), "TF_PLUGIN_CACHE_DIR": str(cache)}
+    # Terraform talks to the provider over a socket there; the scratch folder's path is too long.
+    temporary = tempfile.gettempdir()
+    env = {"TF_DATA_DIR": str(scratch / "tf"), "TF_PLUGIN_CACHE_DIR": str(cache),
+           "TMPDIR": temporary}  # fmt: skip
     init = run("terraform", f"-chdir={GCP}", "init", "-backend=false", "-input=false",
                "-lockfile=readonly", env=env)  # fmt: skip
     if init.returncode and "registry.terraform.io" in init.stderr:
