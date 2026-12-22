@@ -61,6 +61,7 @@ from assistant.workflows.routing import (
 )
 from assistant.workflows.side_effects import SideEffects
 from assistant.workflows.steps import Steps, temporal_error
+from assistant.workflows.tags import RunTags
 
 if TYPE_CHECKING:
     from assistant.workflows.deps import Deps
@@ -123,7 +124,14 @@ class PollSummary(BaseModel):
 class PollerActivities:
     """The activities of a poll, beside those of the emails it starts. Register ``all()``."""
 
-    def __init__(self, deps: Deps, *, on_poll: Callable[[PollSummary], None] | None = None) -> None:
+    def __init__(
+        self,
+        deps: Deps,
+        *,
+        on_poll: Callable[[PollSummary], None] | None = None,
+        tag_runs: bool = False,
+    ) -> None:
+        """``tag_runs``: the namespace has the search attributes of ``workflows.tags``."""
         self._deps = deps
         self._settings = deps.settings
         self._manager = Manager(deps.settings.manager_address, deps.settings.manager_is_inbox)
@@ -132,6 +140,7 @@ class PollerActivities:
         self._steps = Steps(deps.settings, deps.jitter, bug_attempts=BUG_ATTEMPTS)
         self._effects = SideEffects(deps.store, deps.gmail)
         self._on_poll = on_poll
+        self._tag_runs = tag_runs
 
     def all(self) -> list[Callable[..., Any]]:
         """For the worker. ``PollInboxWorkflow`` also uses ``Activities.load_options``."""
@@ -311,11 +320,12 @@ class PollerActivities:
         try:
             await activity.client().start_workflow(
                 EMAIL_WORKFLOW,
-                EmailWorkflowInput(message_id=message_id),
+                EmailWorkflowInput(message_id=message_id, tagged=self._tag_runs),
                 id=ids.workflow_id(message_id),
                 task_queue=activity.info().task_queue,
                 id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                 id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+                search_attributes=RunTags().attributes() if self._tag_runs else None,
             )
         except WorkflowAlreadyStartedError:
             logger.info(json.dumps({"event": "already_handled", "message_id": message_id}))

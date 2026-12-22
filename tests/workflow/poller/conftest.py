@@ -12,7 +12,7 @@ import pytest_asyncio
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
-from tests.workflow.conftest import SERVER_DIR
+from tests.workflow.conftest import SERVER_DIR, register_attributes
 
 from .harness import end_open_runs
 
@@ -23,6 +23,7 @@ async def temporal() -> AsyncIterator[WorkflowEnvironment]:
     async with await WorkflowEnvironment.start_time_skipping(
         data_converter=pydantic_data_converter, download_dest_dir=str(SERVER_DIR)
     ) as environment:
+        await register_attributes(environment)
         yield environment
 
 

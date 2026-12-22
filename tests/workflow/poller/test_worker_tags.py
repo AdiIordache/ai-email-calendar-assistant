@@ -120,7 +120,7 @@ async def test_the_check_reports_it_as_a_warning(monkeypatch: pytest.MonkeyPatch
     assert await check.check_temporal(make_settings()) == "namespace mail"
 
     client = _client({})
-    with pytest.raises(check._Warning, match="namespace mail; .*AgentCategory"):
+    with pytest.raises(check._Warning, match=r"namespace mail; .*AgentCategory"):
         await check.check_temporal(make_settings())
 
 

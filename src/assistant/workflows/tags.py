@@ -23,8 +23,9 @@ OUTCOME = SearchAttributeKey.for_keyword("AgentOutcome")
 APPROVAL = SearchAttributeKey.for_keyword("AgentApproval")
 URGENT = SearchAttributeKey.for_bool("AgentUrgent")
 
-# The one list of names and types; ``deploy/temporal/create-namespace.sh`` registers the same (a test
-# compares them). With PostgreSQL a namespace holds at most 10 Keyword and 3 Bool attributes.
+# The one list of names and types. ``deploy/temporal/create-namespace.sh`` registers the same ones
+# (a test compares them). With PostgreSQL a namespace holds at most 10 Keyword and 3 Bool
+# attributes, shared by all agents in it.
 ATTRIBUTES = {
     CATEGORY.name: "Keyword",
     OUTCOME.name: "Keyword",

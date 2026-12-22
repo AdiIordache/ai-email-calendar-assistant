@@ -25,6 +25,7 @@ from assistant.worker.connections import (
     connections,
     pending_migrations,
 )
+from assistant.worker.search_attributes import tagging_problem
 from assistant.worker.settings import WEAK_VALUE_HINT
 from assistant.workflows.deps import Deps
 
@@ -105,6 +106,11 @@ async def check_temporal(settings: Settings) -> str:
         raise PermanentError(
             f"TEMPORAL_NAMESPACE {client.namespace} cannot be read: {error.status.name}"
         ) from None
+    problem = await tagging_problem(client)
+    if problem is not None:
+        raise _Warning(
+            f"namespace {client.namespace}; runs get no search attributes to filter by: {problem}"
+        )
     return f"namespace {client.namespace}"
 
 

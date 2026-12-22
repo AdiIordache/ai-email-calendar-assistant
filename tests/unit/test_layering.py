@@ -141,6 +141,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "workflows.routing",
         "workflows.side_effects",
         "workflows.steps",
+        "workflows.tags",
     },
     "workflows.poll_workflow": {
         "ports",
@@ -218,6 +219,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     # Its parts that connect nothing.
     "worker.settings": {"config", "google.gmail", "ports"},
     "worker.schedule": {"config", "ports", "workflows.contracts"},
+    "worker.search_attributes": {"workflows.tags"},
     "worker.metrics": {"domain", "monitoring", "ports", "resilience.rules", "workflows.poller"},
     "worker.metrics_server": {"config", "monitoring", "ports", "worker.metrics"},
 }

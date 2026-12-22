@@ -59,6 +59,7 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/worker/settings.py` | the settings that stop a start |
 | `src/assistant/worker/connections.py` | connects the services, PostgreSQL and Temporal |
 | `src/assistant/worker/schedule.py` | the Temporal schedule that starts the polls |
+| `src/assistant/worker/search_attributes.py` | whether the namespace has the search attributes, asked once at the start |
 | `src/assistant/worker/check.py` | `--check`: tests the configuration and the connections |
 | `src/assistant/worker/metrics.py` | the metrics of one worker |
 | `src/assistant/worker/metrics_server.py` | serves `/metrics` and `/healthz` |

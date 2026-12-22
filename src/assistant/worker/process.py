@@ -34,6 +34,7 @@ from assistant.worker.connections import (
 from assistant.worker.metrics import Counters, CountFailures, Metrics
 from assistant.worker.metrics_server import http_server, metrics_app
 from assistant.worker.schedule import ensure_schedule
+from assistant.worker.search_attributes import runs_can_be_tagged
 from assistant.worker.settings import WEAK_VALUE_HINT, load_settings
 from assistant.workflows.activities import Activities
 from assistant.workflows.approval_steps import ApprovalActivities
@@ -138,6 +139,7 @@ async def serve(
     settings = deps.settings
     counters = counters or Counters()
     metrics = Metrics(deps.store, breaker_store, counters, clock=deps.clock)
+    tag_runs = await runs_can_be_tagged(client)
     worker = Worker(
         client,
         task_queue=settings.temporal_task_queue,
@@ -145,7 +147,7 @@ async def serve(
         activities=[
             *Activities(deps).all(),
             *ApprovalActivities(deps).all(),
-            *PollerActivities(deps, on_poll=counters.polled).all(),
+            *PollerActivities(deps, on_poll=counters.polled, tag_runs=tag_runs).all(),
         ],
         interceptors=[CountFailures(counters)],
         max_concurrent_activities=concurrent_activities(settings),
