@@ -107,7 +107,21 @@ def main(
                 return app.report(app.load(args.name).results, args.report)
             case _:  # run
                 settings = _live_settings(settings_factory)
-                return asyncio.run(app.run(args, settings, client_factory(settings)))
+                return asyncio.run(
+                    app.run(
+                        args.name,
+                        settings,
+                        client_factory(settings),
+                        start=args.yes,
+                        resume=args.resume,
+                        drafts=args.drafts,
+                        concurrency=args.concurrency,
+                        max_total_tokens=args.max_total_tokens,
+                        input_usd_per_mtok=args.input_usd_per_mtok,
+                        output_usd_per_mtok=args.output_usd_per_mtok,
+                        report=args.report,
+                    )
+                )
     except (RunnerError, PermanentError) as error:
         print(f"error: {error}", file=sys.stderr)
         return USAGE
@@ -244,12 +258,26 @@ class _App:
 
     # ----------------------------------------------------------------- live
 
-    async def run(self, args: argparse.Namespace, settings: Settings, llm: LLMClient) -> int:
-        """A live run: says what it will cost, and asks nothing of the model without --yes."""
-        file = await self._live_file(args.name, settings, resume=args.resume)
-        prices = _prices(args.input_usd_per_mtok, args.output_usd_per_mtok)
+    async def run(
+        self,
+        name: str,
+        settings: Settings,
+        llm: LLMClient,
+        *,
+        start: bool,
+        resume: bool,
+        drafts: bool,
+        concurrency: int,
+        max_total_tokens: int | None,
+        input_usd_per_mtok: float | None,
+        output_usd_per_mtok: float | None,
+        report: Path | None,
+    ) -> int:
+        """A live run: says what it will cost, and asks nothing of the model without ``start``."""
+        file = await self._live_file(name, settings, resume=resume)
+        prices = _prices(input_usd_per_mtok, output_usd_per_mtok)
         budget = Budget(
-            max_total_tokens=args.max_total_tokens,
+            max_total_tokens=max_total_tokens,
             max_usd=settings.llm_max_spend_usd,
             prices=prices,
             spent=file.results.spent,
@@ -258,10 +286,10 @@ class _App:
         estimate = sum([estimate_input_tokens((await self._prepare(c)).request) for c in todo])
         print(f"{len(todo)} cases to run with {file.results.model} ({file.results.provider})")
         print(f"input: about {estimate} tokens (an estimate: characters / 4); output comes on top")
-        if args.drafts:
+        if drafts:
             print("drafted replies are a second call for some cases and also come on top")
         _check_input_cost(estimate, prices, budget, cap=settings.llm_max_spend_usd)
-        if not args.yes:
+        if not start:
             print("nothing was sent; add --yes to start")
             return USAGE
 
@@ -272,17 +300,17 @@ class _App:
 
         metered = MeteredLLM(llm, budget)
         scenario = (metered, self._settings, self._context)
-        await run_all(todo, *scenario, concurrency=args.concurrency, on_result=save)
-        if args.drafts:
+        await run_all(todo, *scenario, concurrency=concurrency, on_result=save)
+        if drafts:
             print(f"{len(drafts_to_do(file.results.cases))} replies to draft")
             await run_drafts(
                 self._cases,
                 file.results.cases,
                 *scenario,
-                concurrency=args.concurrency,
+                concurrency=concurrency,
                 on_result=lambda run: file.add(run, spent=budget.spent),
             )
-        return self.report(file.results, args.report)
+        return self.report(file.results, report)
 
     async def _live_file(self, name: str, settings: Settings, *, resume: bool) -> ResultsFile:
         provider, model = settings.llm_provider.value, settings.llm_model.strip()
