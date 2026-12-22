@@ -10,7 +10,6 @@ from urllib.parse import quote
 import pytest
 
 from assistant.domain.ids import new_approval_token
-
 from assistant.logging_setup import configure_logging, weak_secrets
 from tests.unit.pipeline.support import make_settings
 
@@ -68,9 +67,10 @@ def _written(stream: io.StringIO, **event: object) -> dict[str, object]:
     return line
 
 
+@pytest.mark.usefixtures("_restored_loggers")
 @pytest.mark.parametrize("password", ["manager", "s3cret7", "assistant", "temporal"])
 def test_a_weak_password_does_not_blank_ordinary_words(
-    _restored_loggers: None, password: str
+    password: str,
 ) -> None:
     """Shorter than 8 characters, or a password the repository's own template publishes."""
     url = f"postgresql://worker:{password}@db:5432/x"
@@ -89,13 +89,15 @@ def test_a_weak_password_does_not_blank_ordinary_words(
         password=password,
         error=f"cannot open {url} or password={password} host=db",
     )
+    del line["logger"]  # it holds the word "assistant"
     assert "abc" not in str(line)
     assert password not in str(line)
     assert weak_secrets(settings) == ["DATABASE_URL", "OPENAI_API_KEY"]
 
 
+@pytest.mark.usefixtures("_restored_loggers")
 @pytest.mark.parametrize("password", ["eightchr", "correcthorse", "a/b@c:dé-9"])
-def test_a_longer_secret_is_hidden_everywhere(_restored_loggers: None, password: str) -> None:
+def test_a_longer_secret_is_hidden_everywhere(password: str) -> None:
     settings = make_settings(database_url=f"host=db user=w password={password}")
     stream = io.StringIO()
     configure_logging(settings, stream=stream)

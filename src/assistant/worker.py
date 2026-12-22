@@ -81,7 +81,7 @@ from assistant.google.auth import build_calendar_service
 from assistant.google.calendar import CalendarAdapter
 from assistant.google.gmail import recipient_address
 from assistant.llm.factory import build_llm_client
-from assistant.logging_setup import JsonFormatter, configure_logging, secret_values
+from assistant.logging_setup import JsonFormatter, configure_logging, secret_values, weak_secrets
 from assistant.ports import PermanentError, Store, TransientError
 from assistant.resilience import Breakers, GuardedLLM, OnChange, TransitionReason, build_breakers
 from assistant.store.postgres import Pool, create_pool, database_error
@@ -112,6 +112,12 @@ _MIGRATE_HINT = "run python -m assistant.store.migrate"
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+_WEAK = (
+    "shorter than 8 characters or the template's own password, so log lines cannot hide it "
+    "everywhere; use a longer one outside local use"
+)
 
 
 def _log(event: str, **fields: object) -> None:
@@ -520,6 +526,9 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
         missing = await pending_migrations(c.pool)
         if missing:
             raise PermanentError(f"the database misses {', '.join(missing)}: {_MIGRATE_HINT}")
+        if weak := weak_secrets(settings):
+            text = json.dumps({"event": "weak_secrets", "variables": weak, "problem": _WEAK})
+            logger.warning(text)
         await retry_repaired_endpoints(c.breaker_store)
         client = await connect_temporal(settings)
         await ensure_schedule(client, settings)
@@ -615,6 +624,8 @@ async def check(settings: Settings, *, llm: bool, report: Callable[[str], None])
 
     def configured() -> None:
         line("ok", "configuration", f"model provider {settings.llm_provider.value}")
+        if weak := weak_secrets(settings):
+            line("warning", "secrets", f"{', '.join(weak)}: {_WEAK}")
 
     try:
         async with connections(settings) as c:

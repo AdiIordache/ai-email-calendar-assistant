@@ -47,6 +47,7 @@ calendar. Like every call, its calls to Google and the model count in the circui
 | Line | Passes when |
 |---|---|
 | `configuration` | every required variable is set and valid |
+| `secrets` | only shown, as a `warning`, when a password or key is too weak to be hidden in log text; names the variable |
 | `database` | PostgreSQL answers and every migration is applied |
 | `temporal` | the server answers and the namespace exists |
 | `gmail` | the signed-in account is `GMAIL_ADDRESS` |
@@ -66,6 +67,7 @@ from WARNING on whatever it says, because at DEBUG they write whole prompts.
 |---|---|
 | `worker_started`, `worker_stopping`, `worker_stopped` | the life of the process |
 | `circuit_due_after_restart` | at the start: `dependency` was refused for a key or sign-in and is tried again at once |
+| `weak_secrets` (WARNING) | at the start: these variables hold a secret shorter than 8 characters or the one from `.env.example`. Log lines hide it in URLs and behind names such as `password=`, not as a word in a text |
 | `worker_failed` (CRITICAL) | the worker could not start or broke; `error` says why |
 | `poll_completed` | one finished poll, see below |
 | `list_new`, `route_message`, `save_cursor`, `give_up_on`, `record_failure` | one attempt of a step of the poll |
