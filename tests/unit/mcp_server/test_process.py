@@ -65,7 +65,7 @@ async def url(environment: dict[str, str], tmp_path: Path) -> AsyncIterator[str]
         yield url
         process.send_signal(signal.SIGTERM)
         output, _ = process.communicate(timeout=10)
-        assert process.returncode == 0
+        assert process.returncode == -signal.SIGTERM  # uvicorn stops, then raises it again
         assert b'"event": "mcp_tool_call"' in output
     finally:
         process.kill()
