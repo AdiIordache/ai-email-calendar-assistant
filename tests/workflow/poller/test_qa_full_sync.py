@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 
 import pytest
 from temporalio.testing import WorkflowEnvironment
 
+from assistant.google import fake_gmail
 from assistant.ports import TransientError
 from tests.unit.pipeline.support import RECEIVED_AT
 from tests.workflow.support import ManualClock, ObservedStore
 
-from .harness import new_inbox
+from .harness import new_inbox, started_inbox
 
 pytestmark = [pytest.mark.workflow, pytest.mark.asyncio(loop_scope="session")]
 
@@ -66,3 +68,21 @@ async def test_a_cursor_that_cannot_be_stored_leaves_the_start_open(
     listed = await inbox.world.env.run(inbox.poller.list_new)
 
     assert listed.message_ids == []
+
+
+async def test_the_log_line_says_when_mail_was_cut_off(
+    temporal: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(fake_gmail, "FULL_SYNC_MAX", 2)
+    inbox = await started_inbox(temporal)
+    inbox.gmail.expire_cursor()
+    later = await temporal.get_current_time() + timedelta(minutes=1)
+    ids = [inbox.deliver(date=later) for _ in range(3)]
+
+    listed = await inbox.world.env.run(inbox.poller.list_new)
+
+    assert listed.message_ids == ids[1:]
+    lines = [json.loads(r.message) for r in caplog.records if '"full_sync"' in r.message]
+    assert [(line["listed"], line["truncated"]) for line in lines] == [(2, True)]

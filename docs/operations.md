@@ -193,3 +193,10 @@ The Temporal history holds the trimmed email, the draft and the approval token o
 dashboard leads nowhere. Whoever can open the Temporal UI can read them. The UI
 has no login: compose binds it to localhost, and in the cloud it is reached through a tunnel. The
 dashboard has no login either and is reached the same way.
+
+**Disk space.** Every poll is a run too, and is kept as long as the others. An empty poll takes about
+25 KB in PostgreSQL (measured with Temporal 1.33.0, right after `VACUUM FULL`; a live database needs
+more). Polling every 30 seconds adds about 75 MB a day: 2 GB or more for 30 days, and 27 GB for 365,
+which does not fit on the 20 GB disk of the VM in `deploy/gcp`. Make the disk larger, or
+`POLL_INTERVAL_SECONDS` longer, before you raise `TEMPORAL_RETENTION_DAYS`. A shorter retention frees
+space only slowly, because a run that finished before the change keeps its old date.
