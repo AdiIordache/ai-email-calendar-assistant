@@ -402,7 +402,7 @@ async def test_an_email_counts_as_unfinished_until_its_run_has_written_its_entry
     """The store reads this from the row that routing leaves behind."""
     inbox = await started_inbox(temporal, llm=task_llm())
     message_id = inbox.deliver()
-    inbox.deliver(from_address=inbox.settings.gmail_address, labels=["SENT"])  # ignored
+    inbox.deliver(label_ids=["DRAFT"])  # ignored: no run
     async with inbox.worker():
         await inbox.poll()
         await inbox.finished(message_id)
