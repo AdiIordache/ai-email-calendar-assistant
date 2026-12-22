@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 import signal
 import subprocess
@@ -58,18 +57,15 @@ async def url(environment: dict[str, str], tmp_path: Path) -> AsyncIterator[str]
     )
     url = f"http://127.0.0.1:{environment['MCP_PORT']}"
     try:
-        async with asyncio.timeout(30), httpx.AsyncClient() as client:
-            while True:
-                try:
-                    assert (await client.get(f"{url}/healthz")).status_code == 200
-                    break
-                except httpx.TransportError:
-                    assert process.poll() is None, "the server ended"
-                    await asyncio.sleep(0.05)
+        assert process.stdout
+        started = process.stdout.readline()  # it listens before it says so
+        assert b'"event": "mcp_server_started"' in started
+        async with httpx.AsyncClient() as client:
+            assert (await client.get(f"{url}/healthz")).status_code == 200
         yield url
         process.send_signal(signal.SIGTERM)
         output, _ = process.communicate(timeout=10)
-        assert b'"event": "mcp_server_started"' in output
+        assert process.returncode == 0
         assert b'"event": "mcp_tool_call"' in output
     finally:
         process.kill()
