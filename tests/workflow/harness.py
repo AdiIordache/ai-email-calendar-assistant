@@ -38,6 +38,7 @@ from assistant.workflows.contracts import (
     EmailWorkflowResult,
 )
 from assistant.workflows.email_workflow import EmailWorkflow
+from assistant.workflows.tags import RunTags
 from evals.effects import never_events_from_effects
 from evals.never_events import never_events
 from tests.builders import RECEIVED_AT
@@ -66,6 +67,7 @@ class Run:
     def __init__(self, temporal: WorkflowEnvironment, world: World, message_id: str) -> None:
         self.temporal, self.world, self.message_id = temporal, world, message_id
         self.task_queue = f"test-{uuid.uuid4()}"
+        self.tagged = False
         self._handle: Handle | None = None
 
     @property
@@ -89,11 +91,12 @@ class Run:
     async def start(self) -> Handle:
         self._handle = await self.temporal.client.start_workflow(
             EMAIL_WORKFLOW,
-            EmailWorkflowInput(message_id=self.message_id),
+            EmailWorkflowInput(message_id=self.message_id, tagged=self.tagged),
             id=workflow_id(self.message_id),
             task_queue=self.task_queue,
             id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
             result_type=EmailWorkflowResult,
+            search_attributes=RunTags().attributes() if self.tagged else None,
         )
         return self._handle
 
