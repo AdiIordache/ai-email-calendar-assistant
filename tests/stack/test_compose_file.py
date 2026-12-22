@@ -70,3 +70,8 @@ def test_the_image_and_the_checkout_use_the_same_python() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert re.fullmatch(r"3\.12\.\d+", version)
     assert set(re.findall(r"^FROM python:(\S+?)-slim", dockerfile, re.MULTILINE)) == {version}
+
+
+def test_the_namespace_job_gets_the_configured_retention() -> None:
+    line = "TEMPORAL_RETENTION_DAYS: ${TEMPORAL_RETENTION_DAYS:-30}"
+    assert line in _service("temporal-namespace")
