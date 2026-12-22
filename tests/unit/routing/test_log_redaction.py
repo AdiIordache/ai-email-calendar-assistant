@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 import pytest
 
+from assistant.domain.approval import approval_subject, token_line
 from assistant.domain.ids import new_approval_token
 from assistant.logging_setup import configure_logging, weak_secrets
 from tests.builders import make_settings
@@ -43,6 +44,25 @@ def test_approval_tokens_as_they_are_made_never_come_out(log: Log) -> None:
     for token in tokens:
         logger.error("request %s is unknown", token)
     assert sum(token in log.text for token in tokens) <= 3  # letters only: once in 230
+
+
+@pytest.mark.parametrize("token", [TOKEN, "a" * 32, "-" * 32, "_9" * 16])
+@pytest.mark.parametrize("original", ["", "Contract", "[a] b] c", "\r\nBcc: x", "ä" * 900])
+def test_the_token_never_comes_out_of_the_subject_of_a_request(
+    log: Log, token: str, original: str
+) -> None:
+    """``logging_setup`` has its own pattern for how the subject starts. A token of one kind of
+    letter has no shape of its own, so only that pattern can hide it."""
+    subject = approval_subject(token, original)
+    for text in (subject, f"Re: {subject}", subject.upper(), f"Fwd: {subject!r}"):
+        logger.error(text)
+        logger.error(json.dumps({"event": "x", "error": text}))
+    assert token.casefold() not in log.text.casefold()
+
+
+def test_the_token_never_comes_out_of_the_line_in_the_body_of_a_request(log: Log) -> None:
+    logger.error("the mail ends with %s", token_line("a" * 32))
+    assert "a" * 32 not in log.text
 
 
 def test_ids_an_operator_needs_stay_readable(log: Log) -> None:
