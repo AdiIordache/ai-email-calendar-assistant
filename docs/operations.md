@@ -65,6 +65,11 @@ working on it.
 configuration). They share the work, and one schedule serves them all. Each worker runs at most 4
 steps at a time, so a backlog after an outage does not hit a provider all at once.
 
+**Versions before and after the search attributes do not mix.** A run with attributes that a worker from
+before them takes over, or started, is stuck in the UI with a "Nondeterminism error", and an answer of
+the manager does nothing there. So stop every old worker (`docker compose stop worker`) before you start
+the first new one, and before you go back to such a version let the open runs finish.
+
 ## `--check`
 
 One line per check; exit code 0 when all pass, 1 otherwise. It changes nothing in the mailbox or the
@@ -253,7 +258,8 @@ temporal operator search-attribute create --namespace <name> --name AgentUrgent 
 (Temporal Cloud has its own page and tool for this.) A worker looks once, when it starts. When one is
 missing or of another type, or the server does not answer the question, it logs `runs_not_tagged` and
 works as usual: its runs have the card but no attributes. Runs started before the change stay as they
-are. Do not remove an attribute while workers run: their open runs would be stuck until it is back. With
+are. Do not remove an attribute while workers run: their open runs would be stuck until it is back, and
+new mail could not be started; after 10 polls each such email is given up on and labelled `NeedsReview`. With
 PostgreSQL a namespace holds at most 10 Keyword and 3 Bool attributes, shared by all agents in it.
 
 ## What to do when
@@ -261,7 +267,8 @@ PostgreSQL a namespace holds at most 10 Keyword and 3 Bool attributes, shared by
 **An email is labelled `NeedsReview`.** Open its run in the Temporal UI
 ("Finding runs in Temporal"): its card says why, and which actions were done. Do what is
 missing by hand, then remove the label. The assistant does not take the email up again. An email
-without a run has only its line in `make report`.
+without a run has only its line in `make report`, which does not say why: read `error` in its
+`audit_entry` log line, or ask the MCP server (`get_email`).
 
 **An approval seems stuck.** `make report` shows `approval: pending` at the email, and how
 long the oldest request has waited.
