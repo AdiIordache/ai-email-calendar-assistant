@@ -17,8 +17,9 @@ from temporalio.worker import Replayer
 
 from assistant.workflows.contracts import EMAIL_WORKFLOW, EmailWorkflowInput
 from assistant.workflows.email_workflow import EmailWorkflow
+from assistant.workflows.poller import PollInboxWorkflow
 
-from .record_history import HISTORY
+from .record_history import HISTORY, POLL_HISTORY
 
 pytestmark = pytest.mark.workflow
 
@@ -73,3 +74,37 @@ async def test_a_changed_workflow_would_be_noticed() -> None:
 
     with pytest.raises(workflow.NondeterminismError):
         await replayer.replay_workflow(_history())
+
+
+# --------------------------------------------------------------------------- the poll
+
+
+def _poll_history() -> WorkflowHistory:
+    return WorkflowHistory.from_json("poll-recorded", POLL_HISTORY.read_text(encoding="utf-8"))
+
+
+async def test_the_recorded_poll_replays() -> None:
+    """A poll is short, but one that runs while a new version is deployed must still end."""
+    replayer = Replayer(workflows=[PollInboxWorkflow], data_converter=pydantic_data_converter)
+
+    await replayer.replay_workflow(_poll_history())
+
+
+def test_the_recorded_poll_covers_every_step() -> None:
+    events: list[dict[str, Any]] = json.loads(POLL_HISTORY.read_text(encoding="utf-8"))["events"]
+    scheduled = [
+        event["activityTaskScheduledEventAttributes"]["activityType"]["name"]
+        for event in events
+        if "activityTaskScheduledEventAttributes" in event
+    ]
+
+    assert scheduled == [
+        "load_options",
+        "list_new",
+        "route_message",
+        "route_message",
+        "give_up_on",
+        "record_failure",
+        "save_cursor",
+        "report_poll",
+    ]

@@ -241,11 +241,12 @@ Each activity attempt logs one JSON line: `event`, `message_id`, `action`, `atte
 `duration_ms`, `outcome` (`ok` or the error type) and, on failure, `error`. It holds no text from
 the email.
 
-## The replay test
+## The replay tests
 
 Runs wait for days, so they meet new versions of the code. Temporal replays the history on the new
-code; if that issues other commands, the run is stuck. `tests/workflow/test_replay.py` replays a
-recorded run (a meeting request, a reminder, an approval) and fails on such a change.
+code; if that issues other commands, the run is stuck. `tests/workflow/test_replay.py` replays two
+recorded runs and fails on such a change: an email (a meeting request, a reminder, an approval) and a
+poll (one message started, one given up on).
 
 If it fails and the change was not meant to alter the steps, fix the change. If it was:
 
@@ -254,7 +255,7 @@ If it fails and the change was not meant to alter the steps, fix the change. If 
 2. Only then record a new history:
 
    ```sh
-   uv run python -m tests.workflow.record_history
+   uv run python -m tests.workflow.record_history email   # or: poll
    ```
 
 3. Commit the new file in `tests/workflow/histories/` together with the change.
