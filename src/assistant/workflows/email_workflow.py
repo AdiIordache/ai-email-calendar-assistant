@@ -58,6 +58,7 @@ with workflow.unsafe.imports_passed_through():
         EmailWorkflowStatus,
     )
     from assistant.workflows.steps import MESSAGE_DELETED, application_error, failure_reason
+    from assistant.workflows.tags import RunTags
 
 _NOT_REACHED = "not reached: an earlier step failed"
 # The step kept failing until its time or its attempts were used up; it was not refused.
@@ -87,12 +88,15 @@ class EmailWorkflow:
         self._held_back: list[str] = []  # reasons found while carrying out the plan
         self._retried_steps: list[str] = []  # steps that needed a second retry budget
         self._decisions: list[ApprovalDecision] = []  # every signal, in arrival order
+        self._tagged = False
+        self._tags = RunTags()  # what the run's search attributes say
 
     # ----------------------------------------------------------------- outside interface
 
     @workflow.run
     async def run(self, start: EmailWorkflowInput) -> EmailWorkflowResult:
         self._message_id = start.message_id
+        self._tagged = start.tagged
         try:
             outcome = await self._handle()
         except (ActivityError, _StepFailed) as error:
@@ -103,6 +107,7 @@ class EmailWorkflow:
             else:
                 outcome = await self._end_failed(_reason(error))
         self._stage = "done"
+        self._show(outcome)
         return EmailWorkflowResult(message_id=self._message_id, outcome=outcome)
 
     @workflow.signal(name=APPROVAL_SIGNAL)
@@ -139,6 +144,7 @@ class EmailWorkflow:
         ]
 
         self._stage = "acting"
+        self._show()
         for index, action in self._actions(ApprovalMode.AUTO):
             await self._perform(index, self._automatic(action, self._fetched, decided))
         if decided.plan.gated():
@@ -185,6 +191,7 @@ class EmailWorkflow:
         await self._io(ApprovalActivities.send_approval_request, request, fetched.email, decided)
         self._stage = "awaiting_approval"
         self._mark_gated(ActionStatus.PENDING_APPROVAL)
+        self._show(Outcome.AWAITING_APPROVAL)
         # The request is out: an audit entry that cannot be written must not lose the answer.
         await self._best_effort(self._audit(Outcome.AWAITING_APPROVAL))
         expires_at = prepared_at + (request.expires_at - request.created_at)
@@ -207,6 +214,7 @@ class EmailWorkflow:
             ApprovalActivities.record_decision, request.request_id, wanted, decided_at
         )
         self._mark_gated(ActionStatus(self._status.value))
+        self._show()
         if self._status is ApprovalStatus.APPROVED:
             self._stage = "executing_approved"
             await self._execute(request, fetched, decided)
@@ -320,6 +328,7 @@ class EmailWorkflow:
             if await self._best_effort(closed):
                 self._held_back.append(REQUEST_WITHDRAWN)
                 await self._best_effort(self._notice(request, NoticeKind.WITHDRAWN))
+            self._status = ApprovalStatus.EXPIRED
         marked = await self._best_effort(self._io(Activities.mark_needs_review, self._message_id))
         outcome = Outcome.NEEDS_REVIEW if marked else Outcome.FAILED
         return await self._end(outcome, error=reason, marked=marked)
@@ -344,6 +353,23 @@ class EmailWorkflow:
             **details,
         )
         await self._io(Activities.write_audit, entry)
+
+    # ----------------------------------------------------------------- what Temporal shows
+
+    def _show(self, outcome: Outcome | None = None) -> None:
+        """Bring the run's search attributes up to date; no outcome means in progress. The
+        namespace may lack them: then the run's input says so, and nothing is set."""
+        if not self._tagged:
+            return
+        decision = self._decided.decision if self._decided else None
+        tags = RunTags(
+            category=decision.primary_label if decision else None,
+            outcome=outcome,
+            approval=self._status if self._request else None,
+            urgent=decision.urgent if decision else False,
+        )
+        workflow.upsert_search_attributes(tags.changes_since(self._tags))
+        self._tags = tags
 
     # ----------------------------------------------------------------- bookkeeping
 

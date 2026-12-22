@@ -23,6 +23,9 @@ class EmailWorkflowInput(BaseModel):
     """The argument of ``EmailWorkflow``."""
 
     message_id: str  # Gmail message id
+    # Whether the namespace has the search attributes of ``workflows.tags``. Setting one it lacks
+    # would block the run for ever, so the default, also of older histories, is not to.
+    tagged: bool = False
 
 
 class ApprovalDecision(BaseModel):

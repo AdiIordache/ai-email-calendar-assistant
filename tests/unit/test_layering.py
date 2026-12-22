@@ -82,6 +82,7 @@ MAY_IMPORT: dict[str, set[str]] = {
     # Temporal. The workflows decide the order of the steps, the activities do them through ports.
     "workflows": set(),  # a new module here needs a row of its own
     "workflows.contracts": {"domain"},
+    "workflows.tags": {"domain.models"},
     "workflows.routing": {"domain", "mail", "ports"},
     "workflows.steps": {"config", "ports", "resilience.circuit", "resilience.retries"},
     "workflows.side_effects": {"domain", "ports"},
@@ -115,6 +116,7 @@ MAY_IMPORT: dict[str, set[str]] = {
         "workflows.approval_steps",
         "workflows.contracts",
         "workflows.steps",
+        "workflows.tags",
     },
     "workflows.manager_answers": {
         "domain",

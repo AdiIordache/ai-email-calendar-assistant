@@ -52,6 +52,7 @@ Every module of the assistant and its evals, in the order to read them. The firs
 | `src/assistant/workflows/routing.py` | decides what a message is |
 | `src/assistant/workflows/manager_answers.py` | finds the approval request an answer belongs to and acts on the answer |
 | `src/assistant/workflows/contracts.py` | names and payloads the workflows, the poller and the worker share |
+| `src/assistant/workflows/tags.py` | the search attributes by which Temporal finds and counts the runs |
 | `src/assistant/workflows/deps.py` | builds the real adapters the steps use |
 | `src/assistant/worker/process.py` | the worker from its command line to its end |
 | `src/assistant/worker/__main__.py` | makes `python -m assistant.worker` work |
