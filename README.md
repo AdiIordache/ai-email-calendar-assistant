@@ -39,7 +39,8 @@ Then send an email to the inbox. It is handled within about a minute.
 **See what happened:**
 
 - **The Temporal UI**, http://localhost:8080 (`make up` prints the address): one run per email,
-  with a readable card of what was decided and done, and the trace of every step. Filter the list by
+  with a readable card of what was decided and done, and the trace of every step. The list also
+  holds one short `poll-inbox` run per poll: filter by workflow type `EmailWorkflow`, and by
   label, outcome, approval and urgency: [docs/operations.md](docs/operations.md), "Finding runs in
   Temporal".
 - **`make report`** prints in the terminal the recent emails with label, actions, outcome and why
