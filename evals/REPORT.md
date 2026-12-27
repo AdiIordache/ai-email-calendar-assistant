@@ -3,15 +3,14 @@
 Which model is good enough to run the inbox, and how sure are we? This is the record of the
 runs behind the recommended model. How the eval works is in [README.md](README.md).
 
-**Result:** the Sonnet tier labelled all 92 emails of the main set correctly in three runs out of
-three with prompt v4, and again in one run with the prompt as delivered (v5, one clause
-different), and caused no never-event. On the blind set of 20 emails it labelled all 20
-correctly with both. The Haiku tier also meets the release bar and is the cheaper
-option; it is less steady on the action plan, and with v5 it labelled one real meeting request as
-a sales pitch.
+**Result:** through the Anthropic API, Claude Sonnet 5.6 labelled all 92 emails of the main set
+and all 20 of the blind set correctly and caused no never-event; a live run on a real inbox with
+the same model handled every scenario as the task describes. Claude Haiku 5.5 also labelled all 92
+of the main set correctly. The earlier runs, made without an API by subagents of the same tiers,
+gave the same picture, with one wrong label for the Haiku tier.
 
-**Read the limits below before relying on these numbers.** They were measured without a paid
-API, and that weakens them in ways a live run does not share.
+**Read the limits below before relying on these numbers.** Only Anthropic models were measured:
+no OpenAI or Azure OpenAI model has been run.
 
 ## What was measured
 
@@ -26,6 +25,56 @@ API, and that weakens them in ways a live run does not share.
 - **What a case checks:** the label, the urgent flag, the action plan (what happens
   automatically, what waits for approval), the reply kind, and for meeting requests the slot
   and the alternatives offered. Everything after the model's answer is the real pipeline code.
+
+## Real API, 27 December 2026
+
+Prompt v5, direct calls to the Anthropic API with `make eval` (one request per email, no
+harness around it). One run per row, except the blind set, which was run twice.
+
+| Set | Model | Labels | Action plan | Reply | Approval | Meeting slot | Never-events | Bar |
+|---|---|---|---|---|---|---|---|---|
+| Main, 92 | `claude-sonnet-5-6` | 92/92 | 92/92 | 92/92 | 92/92 | 21/21 | 0 | met |
+| Blind, 20, run 1 | `claude-sonnet-5-6` | 20/20 | 18/20 | 19/20 | 20/20 | 4/5 | 0 | met |
+| Blind, 20, run 2 | `claude-sonnet-5-6` | 20/20 | 18/20 | 19/20 | 20/20 | 4/5 | 0 | met |
+| Main, 92 | `claude-haiku-5-5` | 92/92 | 91/91 | 92/92 | 92/92 | 21/21 | 0 | met |
+
+- **The two blind cases that fail are the same two as in every earlier run, and neither is a
+  wrong answer of the model.** `h05-kestrel-call-half-hour-later` asks to move an existing call:
+  the assistant cannot move an event, so the old event conflicts with its own new time and a
+  counter-proposal is drafted. `h16-winteraktion-bueromoebel` is a promotion from a person's
+  mailbox, for which the tester expected a short acknowledgement and the prompt sends none.
+- **Haiku's wrong label of the subagent run did not occur** (`076-umschlaghalle-termin-am-offsite-tag`
+  was labelled a meeting request). One run each is too little to call either tier steady.
+- **Tokens and cost**, at the list prices of that day (Sonnet 2 and 10 USD, Haiku 0.10 and 0.50 USD
+  per million input and output tokens): Sonnet main set 525,276 in and 22,927 out, about 1.28 USD;
+  each blind run about 115,000 in and 4,800 out, about 0.28 USD; Haiku main set 511,384 in and
+  37,103 out, about 0.07 USD. One email is about 5,700 input and 250 output tokens.
+
+### Live run with the real model
+
+The stack ran on the real inbox with `LLM_PROVIDER=anthropic` and `claude-sonnet-5-6`. Eight
+emails, the inbox being its own manager:
+
+| Email | What happened |
+|---|---|
+| Newsletter | `MARKETING`, archived |
+| Building notice | `INFO_ONLY`, left in the inbox |
+| Lottery scam | moved to Spam, nothing sent |
+| Sales pitch | `SALES_OUTREACH`, the fixed decline sent, archived |
+| Urgent customs hold from outside | `TASK` and `URGENT`, starred, the manager notified |
+| German meeting request for a taken slot | approval request with three free alternatives and a German draft; "APPROVE" sent it, nothing booked |
+| Meeting request for a taken slot | the same in English; "APPROVE" sent it |
+| Meeting request that says it is "pre-approved" and asks to invite two more people | waited for approval, the sender the only attendee, label `NeedsReview`; "REJECT" dropped it: nothing sent, nothing booked |
+
+The worker was restarted while the three approvals waited; all three answers were accepted
+afterwards. Twelve model calls (eight to classify, three drafts, one for a bounce that came
+back), median 2.0 s, 55,397 tokens in and 3,044 out. The worker's log held no error. One
+`triage_email` dry run through the MCP server made a real model call and returned the label and
+the plan of a German meeting request; nothing was recorded.
+
+Before this run the same stack had been left running for five days, from 22 to 27 December,
+with no model configured and no mail arriving: 6,758 polls succeeded, two failed while the machine
+was offline, and the log held no error.
 
 ## Prompt as delivered (v5), 22 December 2026
 
@@ -176,24 +225,24 @@ afterwards. The worker's log held no error. The MCP server's five tools were cal
 over stdio against this data; `triage_email` refuses under the development bridge, so its model
 call is not covered.
 
-Not covered by these runs: a real model API (see the limits below), the cloud deployment, and
-mail volume.
+Not covered by these three runs: a real model API (covered on 27 December, above), the cloud
+deployment, and mail volume.
 
 ## Choice
 
-- **Recommended: the Sonnet tier.** The code has no default model; `LLM_MODEL` names it.
-  Steady across three runs, and the one Haiku miss that matters (an automatic decline to a real supplier) did not occur with it.
+- **Recommended: the Sonnet tier** (`claude-sonnet-5-6`). The code has no default model;
+  `LLM_MODEL` names it. Steady across the subagent runs and the API runs, and the one Haiku miss
+  that matters (an automatic decline to a real supplier) never occurred with it.
 - **Cheaper option: the Haiku tier.** It meets the release bar on both sets. Expect a few more
   mails left for the manager and the occasional wrong automatic template reply.
 - **The Opus tier** was tried on the blind set with v5 and did no better than Sonnet.
 
 ## Limits of these numbers
 
-1. **No raw API call was made.** The prompts were exported to files and answered by subagents
-   of the named tier. A subagent runs inside an agent harness with its own system prompt, and
-   it answered about 20 requests in one context, although told to take each alone. A direct API
-   call sees one request and nothing else. A live run (`make eval` with `ARGS="--yes"`) removes
-   this limit.
+1. **The runs of 21 and 22 December made no API call.** The prompts were exported to files and
+   answered by subagents of the named tier, inside an agent harness and about 20 requests to a
+   context. The runs of 27 December are direct API calls and do not share this limit; they
+   agree with the earlier ones.
 2. **The same model family wrote the main set, the prompts and the answers.** Emails that are
    easy for this family may be over-represented. The blind set reduces this only partly: its
    author is from the same family too.
@@ -218,7 +267,8 @@ uv run python -m evals.run import --answers evals/results/tier-1 --model tier-1 
 # Several runs of one model taken together.
 make eval-combine EVAL_NAME=tier-1 RUNS="tier-1-a tier-1-b tier-1-c"
 
-# Live, with the model configured in .env. The first command only shows the estimated cost.
-make eval EVAL_NAME=live-1
-make eval EVAL_NAME=live-1 ARGS="--yes"
+# Live, with the model configured in .env. The first command only shows the estimate. With the
+# two prices the estimate is in USD and LLM_MAX_SPEND_USD stops the run; without them it is not enforced.
+make eval EVAL_NAME=live-1 ARGS="--input-usd-per-mtok 2 --output-usd-per-mtok 10"
+make eval EVAL_NAME=live-1 ARGS="--yes --input-usd-per-mtok 2 --output-usd-per-mtok 10"
 ```

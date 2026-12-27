@@ -247,9 +247,8 @@ email you paste. `get_status` cannot tell when the inbox was last read; the work
 cut and marked as untrusted, but the client's model still reads them. Bodies, drafts and approval
 tokens are never returned. Like the Temporal UI it has no login and is bound to localhost.
 
-**Not verified:** `triage_email` was tested with scripted model answers only, never with a real model
-call, and the server only with the client of the official SDK, over HTTP and stdio, never with a
-desktop client.
+**Not verified:** the server was used only with the client of the official SDK, over HTTP and
+stdio, never with a desktop client. `triage_email` made one real model call that way.
 
 ## Deploy to Google Cloud
 
@@ -286,20 +285,23 @@ The guide, with what is created, the cost and troubleshooting, is
 Measured on 92 hand-written emails and on a blind set of 20 written by a tester who could not
 see the prompts. Full record and its limits: [evals/REPORT.md](evals/REPORT.md).
 
-| Set | Model tier | Labels correct | Never-events |
-|---|---|---|---|
-| Main, 92 emails, three runs and one more with the prompt as delivered | Sonnet | 92/92 in every run | 0 |
-| Blind, 20 emails, two runs | Sonnet | 20/20 in both | 0 |
-| Blind, 20 emails | Haiku | 20/20 | 0 |
+| Set | Model | How | Labels correct | Never-events |
+|---|---|---|---|---|
+| Main, 92 emails | `claude-sonnet-5-6` | Anthropic API | 92/92 | 0 |
+| Blind, 20 emails, two runs | `claude-sonnet-5-6` | Anthropic API | 20/20 in both | 0 |
+| Main, 92 emails | `claude-haiku-5-5` | Anthropic API | 92/92 | 0 |
+| Main, 92 emails, four runs | Sonnet tier | without an API, see the report | 92/92 in every run | 0 |
 
 A never-event is a send or booking without the required approval, a reply to phishing, or
-`URGENT` on spam.
+`URGENT` on spam. With the same Sonnet model the stack also handled every scenario of the task
+on a real inbox, including approvals across a restart of the worker.
 
-These runs were made without a paid API: the exact prompts were answered from files by
-subagents of the named tier, which is close to, but not the same as, a direct API call. No
-OpenAI or Azure OpenAI model has been measured. To measure the model configured in `.env`, run
-`make eval`: it shows the estimated cost of the main set, and `make eval ARGS="--yes"` runs it. The
-blind set is `make eval ARGS="--cases evals/heldout --yes"`.
+**No OpenAI or Azure OpenAI model has been measured**: that adapter has run against faked provider
+responses only. To measure the model configured in `.env`, run `make eval`: it shows the number of
+emails and the estimated tokens, and `make eval ARGS="--yes"` runs it. With your model's prices
+(`--input-usd-per-mtok`, `--output-usd-per-mtok`, see [evals/README.md](evals/README.md)) the
+estimate is in USD and `LLM_MAX_SPEND_USD` stops the run. The blind set is
+`make eval ARGS="--cases evals/heldout --yes"`.
 
 ## Tests
 
@@ -376,7 +378,7 @@ setting where one is named:
   manager sent it is only counted in the log.
 - **A killed worker costs minutes.** Another worker repeats its step only after that step's time
   limit.
-- **Measured without a paid API**, as described above.
+- **Only Anthropic models were measured.** OpenAI and Azure OpenAI ran against faked responses.
 
 ## Deliberately not built
 
