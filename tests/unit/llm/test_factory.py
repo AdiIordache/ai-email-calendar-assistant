@@ -153,3 +153,18 @@ def test_a_missing_setting_is_named_in_a_permanent_error(
 ) -> None:
     with pytest.raises(PermanentError, match=missing):
         build_llm_client(_settings(provider, **overrides))
+
+
+def test_an_empty_openai_base_url_in_the_environment_means_the_default_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Docker Compose passes the empty OPENAI_BASE_URL= line of .env.example on as an empty
+    # variable, which the SDK would take as the address if the factory left the choice to it.
+    monkeypatch.setenv("OPENAI_BASE_URL", "")
+
+    client = build_llm_client(
+        _settings(LLMProvider.OPENAI, llm_model="gpt-test", openai_api_key="key")
+    )
+
+    assert isinstance(client, OpenAILLMClient)
+    assert str(client._client.base_url) == "https://api.openai.com/v1/"

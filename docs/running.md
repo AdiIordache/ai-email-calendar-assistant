@@ -5,8 +5,9 @@ PostgreSQL.
 
 ## Before the first start
 
-You need Docker with Compose v2, GNU make, and [uv](https://docs.astral.sh/uv/) for the sign-in
-step. The stack uses about 0.7 GB of memory when idle, and its limits add up to about 3 GB.
+You need Docker with Compose 2.21 or later, GNU make and `curl`, on macOS or Linux (on Windows, use
+WSL 2), and [uv](https://docs.astral.sh/uv/) for the sign-in step (not needed when you were given a
+filled `.env`). The stack uses about 0.7 GB of memory when idle, and its limits add up to about 3 GB.
 
 1. In a Google Cloud project, enable the **Gmail API** and the **Google Calendar API**. Set the
    OAuth consent screen to "In production" (in "Testing" the sign-in expires after 7 days). Create an

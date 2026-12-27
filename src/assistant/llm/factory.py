@@ -23,6 +23,9 @@ from assistant.llm.openai_client import OpenAILLMClient
 from assistant.ports import LLMClient, PermanentError
 
 _AZURE_SUFFIX = re.compile(r"(?i)/openai(/v1)?$")
+# Named here, not left to the SDK: the SDK would take an empty OPENAI_BASE_URL variable (the
+# empty line of .env.example, as Docker Compose passes it on) as the address.
+_OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 _AZURE_ENDPOINT_EXAMPLE = "https://<resource>.openai.azure.com"
 
 
@@ -44,7 +47,7 @@ def build_llm_client(settings: Settings, *, on_wait: Callable[[], None] | None =
             model = _required(settings.llm_model, "LLM_MODEL", provider)
             openai_client = AsyncOpenAI(
                 api_key=_required(settings.openai_api_key, "OPENAI_API_KEY", provider),
-                base_url=settings.openai_base_url.strip() or None,
+                base_url=settings.openai_base_url.strip() or _OPENAI_DEFAULT_BASE_URL,
                 timeout=timeout,
                 max_retries=0,
             )

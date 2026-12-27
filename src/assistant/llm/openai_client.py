@@ -1,7 +1,8 @@
 """LLMClient over OpenAI or Azure OpenAI Chat Completions with strict ``json_schema`` output.
 
-Chat Completions is the common path: Azure supports structured output there from api-version
-2024-08-01-preview and on the v1 endpoint. For Azure, ``model`` is the deployment name. No
+Chat Completions is the common path: Azure supports it on the v1 endpoint and, with a dated
+api-version, from 2024-10-21 (structured output and ``max_completion_tokens``, which is always
+sent, are both in it). For Azure, ``model`` is the deployment name. No
 sampling parameters are sent. Retries belong to Temporal, so the SDK client must be built with
 ``max_retries=0`` (the factory does this).
 """

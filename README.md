@@ -13,8 +13,9 @@ The assignment this answers is in [docs/TASK.md](docs/TASK.md).
 
 ## Quick start
 
-You need Docker with Compose v2 and GNU make. [uv](https://docs.astral.sh/uv/) is needed only for the
-one-time Google sign-in (`make auth`) and for the tests.
+You need Docker with Compose 2.21 or later, GNU make and `curl`, on macOS or Linux (on Windows, use
+WSL 2). [uv](https://docs.astral.sh/uv/) is needed only for the one-time Google sign-in (`make auth`)
+and for the tests.
 
 ```bash
 git clone https://github.com/AdiIordache/ai-email-calendar-assistant.git
@@ -23,7 +24,12 @@ cp .env.example .env      # fill in the Google client, the model provider and it
 make auth                 # one-time Google sign-in; put the printed line into .env
 make up                   # builds, checks the configuration, starts everything, waits for health
 make stack-check          # optional: tests the running stack end to end, changes nothing
+docker compose exec worker python -m assistant.worker --check --llm   # one real request to the model
 ```
+
+`make up` checks the configuration but does not call the model, so run the last line once: its
+`model` line must say `ok`. If port 8080 or 55432 is taken, change `TEMPORAL_UI_PORT` or
+`POSTGRES_PORT` in `.env`.
 
 **If you were given a filled `.env`** for an inbox, use it in place of the copy, set the model
 provider and its key in it, and skip `make auth`.
@@ -124,8 +130,8 @@ flowchart LR
 |---|---|---|
 | Control flow | A fixed workflow; at most two model calls per email (a retry or a failover repeats one) | The steps are known in advance, and an assistant that reads mail from strangers must not let that mail choose its actions |
 | Durable execution | Temporal (server, UI, Python SDK) | Crash-resume, retries, the multi-day approval wait and a trace per email without custom code |
-| Storage | PostgreSQL, one container shared with Temporal | Audit trail, action ledger, approvals, circuit breaker state; uniqueness constraints give exactly-once directly |
-| Model access | One small interface with adapters for Anthropic, OpenAI and Azure OpenAI | Swapping the provider is a change of three environment variables |
+| Storage | PostgreSQL, one container shared with Temporal | Audit trail, action ledger, approvals, circuit breaker state; uniqueness constraints keep an action from being recorded twice |
+| Model access | One small interface with adapters for Anthropic, OpenAI and Azure OpenAI | Swapping the provider is a change of three or four environment variables |
 | Mail and calendar | Gmail API (polling) and Google Calendar API | Polling needs no public address; push delivery is the growth path |
 | What an operator sees | The Temporal UI, and `make report` in the terminal | One page for every agent that runs on Temporal; no web page of our own to run or protect |
 
@@ -156,7 +162,7 @@ selects from a fixed list of actions, and nothing else:
 
 - **Resume:** each email is one workflow, named after the Gmail message id. A stopped worker
   continues where it was, including a wait for approval.
-- **Exactly once:** every send, label change and booking goes through a ledger with a
+- **No action twice**, within the [limits below](#known-limits): every send, label change and booking goes through a ledger with a
   uniqueness constraint; a send is looked up in Gmail before it is ever repeated. The one exception
   is the `NeedsReview` label after a failed run of an email: applying it twice does no harm.
 - **Retries:** exponential backoff for up to an hour per step, then one fresh hour, then the
@@ -345,6 +351,8 @@ setting where one is named:
   removes old rows; at one inbox that is megabytes a year.
 - **A restored backup can answer mail twice.** The restored database has forgotten what happened
   after the snapshot, so mail handled since then is handled again.
+- **Azure's content filter may refuse an email that contains an attack on the assistant.** Such
+  an email is labelled `NeedsReview`, without a primary label, and nothing is sent.
 - **Attachments are not read.** An invoice that is only an attachment is recognised from the
   email around it.
 - **Links are found with Python's HTML parser, not a browser's.** Two forms of malformed markup
@@ -403,3 +411,7 @@ stack. Each would add moving parts without helping the scenarios in the task.
 | `docs/` | the code map, running, operations, workflow, resilience, the assignment |
 
 Privacy note: [PRIVACY.md](PRIVACY.md).
+
+Shared for the evaluation of this assignment; no licence for other use is granted. The Temporal
+part of `docker-compose.yml` follows Temporal's official compose setup
+([temporalio/samples-server](https://github.com/temporalio/samples-server), MIT).
