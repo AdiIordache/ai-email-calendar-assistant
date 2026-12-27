@@ -13,7 +13,8 @@ The assignment this answers is in [docs/TASK.md](docs/TASK.md).
 
 ## Quick start
 
-You need Docker with Compose v2, GNU make and [uv](https://docs.astral.sh/uv/).
+You need Docker with Compose v2 and GNU make. [uv](https://docs.astral.sh/uv/) is needed only for the
+one-time Google sign-in (`make auth`) and for the tests.
 
 ```bash
 git clone https://github.com/AdiIordache/ai-email-calendar-assistant.git
@@ -23,6 +24,9 @@ make auth                 # one-time Google sign-in; put the printed line into .
 make up                   # builds, checks the configuration, starts everything, waits for health
 make stack-check          # optional: tests the running stack end to end, changes nothing
 ```
+
+**If you were given a filled `.env`** for an inbox, use it in place of the copy, set the model
+provider and its key in it, and skip `make auth`.
 
 Then send an email to the inbox. It is handled within about a minute.
 
